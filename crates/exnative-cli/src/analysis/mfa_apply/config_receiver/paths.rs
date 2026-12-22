@@ -4,6 +4,8 @@
 #[cfg(feature = "independent")]
 mod application;
 #[cfg(feature = "independent")]
+mod atom_lists;
+#[cfg(feature = "independent")]
 mod nested;
 mod optional;
 use crate::analysis::{EnvCell, EnvKey, ExprKind, TypedExpr};
@@ -32,6 +34,8 @@ struct Leaf {
 #[derive(Default)]
 pub(super) struct Paths {
     #[cfg(feature = "independent")]
+    pub(super) max_list: usize,
+    #[cfg(feature = "independent")]
     pub(super) replaced: std::collections::BTreeSet<(usize, Vec<String>)>,
     #[cfg(feature = "independent")]
     pub(super) origins: std::collections::BTreeMap<
@@ -43,6 +47,10 @@ pub(super) struct Paths {
     collected:
         std::collections::BTreeMap<usize, std::collections::BTreeMap<Vec<String>, Vec<String>>>,
     leaves: Vec<Leaf>,
+    #[cfg(feature = "independent")]
+    atom_lists: std::collections::BTreeMap<usize, Vec<String>>,
+    #[cfg(feature = "independent")]
+    written_lists: std::collections::BTreeMap<usize, Vec<atom_lists::Row>>,
     optional: std::collections::BTreeMap<usize, optional::Orders>,
     nested: std::collections::BTreeMap<
         usize,
@@ -90,6 +98,7 @@ impl Paths {
             // the old field only on its first occurrence in this call.
             // Later duplicates belong to the same incoming list.
             if keys.is_empty() {
+                self.atom_lists.remove(&cell);
                 fields.clear();
                 group =
                     (!write.optional && matches!(write.value, BootValue::Keyword)).then_some(cell);
@@ -207,6 +216,24 @@ impl Paths {
                 atoms: vec![atom.clone()],
             }),
             ExprKind::List { items, tail: None } => {
+                #[cfg(feature = "independent")]
+                {
+                    self.max_list = self.max_list.max(items.len());
+                }
+                #[cfg(feature = "independent")]
+                if keys.is_empty()
+                    && !items.is_empty()
+                    && let Some(atoms) = items
+                        .iter()
+                        .map(|item| match &item.kind {
+                            ExprKind::Atom(name) => Some(name.clone()),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                {
+                    self.atom_lists.insert(cell, atoms);
+                    return;
+                }
                 // Retain order only for complete keyword settings. An
                 // entry still occupies its slot if it holds no atoms.
                 let mut order = Vec::new();
@@ -255,6 +282,10 @@ impl Paths {
 
     pub(super) fn unbounded_source(&self, index: usize, path: Path) -> &'static str {
         let keys = self.keys(path);
+        #[cfg(feature = "independent")]
+        if keys.is_empty() && path.position.is_some() && self.written_lists.contains_key(&index) {
+            return "An application write";
+        }
         let last_unknown = path.collected
             && !path.further
             && self
@@ -338,6 +369,13 @@ impl Paths {
     }
 
     pub fn atoms(&self, index: usize, path: Path) -> Option<&[String]> {
+        #[cfg(feature = "independent")]
+        if let Some(row) = path.position
+            && self.keys(path).is_empty()
+            && self.list_len(index).is_some()
+        {
+            return self.row_atoms(index, row);
+        }
         if path.collected
             && !path.further
             && let Some(names) = self

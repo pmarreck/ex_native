@@ -7,9 +7,14 @@ mod batches;
 mod copies;
 #[cfg(feature = "independent")]
 mod iteration;
+#[cfg(feature = "independent")]
+pub(super) mod projection;
+mod updates;
 use super::paths::{Path, Paths};
 use crate::shapes::TypeKey;
 use std::collections::BTreeSet;
+use updates::exclude;
+pub(super) use updates::{insert, without};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key {
@@ -42,10 +47,12 @@ pub(super) enum Side {
 pub(super) enum Source {
     Parameter(usize, Vec<Selection>),
     #[cfg(feature = "independent")]
-    EveryParameter(usize, Vec<Selection>, Selection),
+    ItemParameter(usize, Vec<Selection>, iteration::Items, Option<TypeKey>),
     // A list of already selected values, not raw keyword pairs.
     #[cfg(feature = "independent")]
-    Values(Box<Source>),
+    Values(Side, Option<usize>, Box<Source>),
+    #[cfg(feature = "independent")]
+    Tail(usize, Box<Source>),
     // The caller supplies the ordered pairs. Defer map insertion
     // until then so a helper can select the last duplicate key.
     Collected(usize, Vec<Selection>, TypeKey, Vec<Selection>),
@@ -69,7 +76,8 @@ pub(super) enum Source {
     Pair(usize, Box<Source>),
     Member(Key, TypeKey, Box<Source>, Side),
     Guarded(BTreeSet<Test>, Box<Source>),
-    Without(Box<Source>, BTreeSet<Key>),
+    // A put prepends a pair. Deleting a key only removes pairs.
+    Without(Box<Source>, BTreeSet<Key>, bool),
     Literal(String),
     #[cfg(feature = "independent")]
     Stored(TypeKey, Option<Box<crate::analysis::app_env::WrittenAtom>>),
@@ -142,7 +150,7 @@ impl Source {
             Self::Guarded(tests, value) => value
                 .project_without(key, removed, paths)
                 .guarded(tests.iter().cloned()),
-            Self::Without(root, removed) => root.project_without(key, removed.clone(), paths),
+            Self::Without(root, removed, _) => root.project_without(key, removed.clone(), paths),
             Self::Parameter(_, keys)
             | Self::Collected(_, _, _, keys)
             | Self::FieldParameter(_, _, keys)
@@ -184,16 +192,19 @@ impl Source {
             ),
             Self::Parameter(index, keys) => (args[*index].clone(), keys),
             #[cfg(feature = "independent")]
-            Self::Values(items) => return Self::values(items.resolve_with(args, paths, collect)),
+            Self::Values(side, row, items) => {
+                return Self::elements(*side, *row, items.resolve_with(args, paths, collect));
+            }
             #[cfg(feature = "independent")]
-            Self::EveryParameter(index, prefix, selector) => {
+            Self::Tail(skip, inner) => {
+                return Self::tail(inner.resolve_with(args, paths, collect), *skip, paths);
+            }
+            #[cfg(feature = "independent")]
+            Self::ItemParameter(index, prefix, selector, fallback) => {
                 let input = Self::Parameter(*index, prefix.clone());
-                let selector = selector.in_caller(args);
-                let mut values = Sources::new();
-                for root in input.resolve_with(args, paths, collect) {
-                    root.matching_rows(&selector, paths, &mut values);
-                }
-                return values;
+                let roots = input.resolve_with(args, paths, collect);
+                let values = Self::items_in_caller(&roots, selector, args, paths);
+                return Self::with_fallback(values, *fallback);
             }
             #[cfg(feature = "independent")]
             Self::Batch(layout, item) => {
@@ -212,10 +223,11 @@ impl Source {
                 )
             }
             Self::FieldParameter(index, position, keys) => (field(*position, &args[*index]), keys),
-            Self::Without(root, removed) => {
+            Self::Without(root, removed, prepended) => {
                 return exclude(
                     root.resolve_with(args, paths, collect),
                     resolve_removed(removed, args),
+                    *prepended,
                 );
             }
             Self::Guarded(tests, value) => {
@@ -253,7 +265,7 @@ impl Source {
             _ => return Sources::from([self.clone()]),
         };
         for key in keys {
-            roots = exclude(roots, resolve_removed(&key.removed, args));
+            roots = exclude(roots, resolve_removed(&key.removed, args), false);
             roots = match &key.key {
                 Key::Parameter(index) => lookup(&roots, &args[*index], paths),
                 key => roots
@@ -394,67 +406,6 @@ pub(super) fn via(values: Sources) -> Sources {
         .collect()
 }
 
-// Map.pop! returns the original value and a map without that key.
-// Looking up the removed key can only select a default. Keep the
-// exclusion symbolic when a helper receives the key as an argument.
-pub(super) fn without(roots: Sources, keys: &Sources) -> Sources {
-    let Some(key) = single_key(keys) else {
-        return roots;
-    };
-    exclude(roots, BTreeSet::from([key]))
-}
-
-fn exclude(roots: Sources, removed: BTreeSet<Key>) -> Sources {
-    if removed.is_empty() {
-        return roots;
-    }
-    roots
-        .into_iter()
-        .map(|root| {
-            root.transform(|root| match root {
-                Source::Member(name, layout, value, side) => {
-                    let tests = removed.iter().map(|k| Test(name.clone(), k.clone(), false));
-                    Source::Member(name.clone(), layout, value, side).guarded(tests)
-                }
-                Source::Cell(..)
-                | Source::Parameter(..)
-                | Source::Collected(..)
-                | Source::FieldParameter(..)
-                | Source::Entry(..) => Source::Without(Box::new(root), removed.clone()),
-                Source::Without(inner, mut old) => {
-                    old.extend(removed.iter().cloned());
-                    Source::Without(inner, old)
-                }
-                other => other,
-            })
-        })
-        .collect()
-}
-
-// Track origin across a local map write. Only a matching lookup
-// exposes the inserted value. A call can supply either key later.
-pub(super) fn insert(roots: Sources, keys: &Sources, values: Sources, layout: TypeKey) -> Sources {
-    let mut result = without(roots, keys);
-    let names: BTreeSet<_> = keys.iter().map(Source::key).collect();
-    for name in names {
-        for value in &values {
-            // A recursive function can rebuild the same container. Each
-            // distinct enclosing layout occurs only once on a finite path.
-            if !matches!(value, Source::Literal(_) | Source::Unknown)
-                && !value.contains_layout(layout)
-            {
-                result.insert(Source::Member(
-                    name.clone(),
-                    layout,
-                    Box::new(value.clone()),
-                    Side::Both,
-                ));
-            }
-        }
-    }
-    result
-}
-
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Test(Key, Key, bool);
 
@@ -477,13 +428,13 @@ impl Source {
     fn contains_layout(&self, layout: TypeKey) -> bool {
         match self {
             #[cfg(feature = "independent")]
-            Self::Values(item) => item.contains_layout(layout),
+            Self::Values(_, _, item) | Self::Tail(_, item) => item.contains_layout(layout),
             #[cfg(feature = "independent")]
             Self::Batch(shape, item) => layout == *shape || item.contains_layout(layout),
             Self::Member(_, shape, item, _) => layout == *shape || item.contains_layout(layout),
             Self::Via(item)
             | Self::Pair(_, item)
-            | Self::Without(item, _)
+            | Self::Without(item, ..)
             | Self::Guarded(_, item) => item.contains_layout(layout),
             _ => false,
         }

@@ -6,6 +6,8 @@ mkdir cargo-fixture
 cd cargo-fixture
 
 cargo() {
+  # A broken test setup must not look like a rejected artifact.
+  test "${CARGO_INCREMENTAL-}" = 0 || return 67
   local manifest= artifacts= program
   while (( $# )); do
     case $1 in
@@ -33,7 +35,10 @@ export -f cargo
 for project in first second stale foreign wrong none duplicate; do
   mkdir "$project"
   status=0
-  project=$project bash -euo pipefail -c 'build_independent_program "$project"' || status=$?
+  project=$project CARGO_INCREMENTAL=1 bash -euo pipefail -c '
+    build_independent_program "$project"
+    test "$CARGO_INCREMENTAL" = 1
+  ' || status=$?
   case $project in
     first|second) test "$status" = 0 ;;
     *)

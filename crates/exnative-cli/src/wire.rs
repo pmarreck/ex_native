@@ -6,6 +6,17 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 
+#[cfg(feature = "independent")]
+#[derive(Clone)]
+pub(crate) struct KeywordNames {
+    pub atoms: std::collections::BTreeSet<String>,
+    pub unknown: bool,
+}
+#[cfg(feature = "independent")]
+pub(crate) type KeywordAssignment = BTreeMap<String, KeywordNames>;
+#[cfg(feature = "independent")]
+type MutableSettings = BTreeMap<(String, String), KeywordAssignment>;
+
 const VERSION: u16 = 2;
 // Bounds the allocation for a frame header read from an untrusted file. A
 // generated Phoenix application with its reachable dependency code needs
@@ -58,7 +69,7 @@ pub struct Project {
     #[cfg(feature = "independent")]
     pub runtime_writes: std::rc::Rc<[crate::direct::BootWrite]>,
     #[cfg(feature = "independent")]
-    pub mutable_settings: Option<std::collections::BTreeSet<(String, String)>>,
+    pub mutable_settings: Option<MutableSettings>,
     #[cfg(feature = "independent")]
     pub runtime_settings: Option<std::collections::BTreeSet<(String, String)>>,
     pub applications: Vec<String>,

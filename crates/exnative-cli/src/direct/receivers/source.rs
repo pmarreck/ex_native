@@ -9,7 +9,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Arguments {
     literals: BTreeMap<Argument, Position>,
-    keywords: BTreeMap<Argument, PairSites>,
+    lists: BTreeMap<Argument, ListSites>,
     pub(super) fields: BTreeMap<(Position, String), Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
 }
@@ -51,7 +51,7 @@ impl Flow {
     pub(in crate::direct) fn enter(&mut self, file: usize, forms: &Term) {
         self.file = file;
         self.source.literals.clear();
-        self.source.keywords.clear();
+        self.source.lists.clear();
         self.source.fields.clear();
         self.source.branches.clear();
         self.literal_returns.clear();
@@ -90,8 +90,8 @@ impl Flow {
                 }
             }
             for (index, arg) in args.iter().enumerate() {
-                if let Some(fields) = PairSites::read(arg) {
-                    self.source.keywords.insert(
+                if let Some(fields) = ListSites::read(arg) {
+                    self.source.lists.insert(
                         Argument {
                             site,
                             name: name.into(),
@@ -140,7 +140,7 @@ impl Flow {
     pub(in crate::direct) fn argument_sites(&self) -> ArgumentSites {
         ArgumentSites {
             atoms: self.source.literals.clone(),
-            keywords: self.source.keywords.clone(),
+            lists: self.source.lists.clone(),
         }
     }
 }
@@ -150,7 +150,7 @@ impl Flow {
 #[derive(Default)]
 pub(in crate::direct) struct ArgumentSites {
     atoms: BTreeMap<Argument, Position>,
-    keywords: BTreeMap<Argument, PairSites>,
+    lists: BTreeMap<Argument, ListSites>,
 }
 
 impl ArgumentSites {
@@ -174,25 +174,93 @@ impl ArgumentSites {
             };
             if let Some(&alias) = self.atoms.get(&key) {
                 locate_atom(alias, arg, refs);
-            } else if let Some(fields) = self.keywords.get(&key) {
+            } else if let Some(fields) = self.lists.get(&key) {
                 fields.locate(arg, refs);
             }
         }
     }
 }
 
+fn alias_at((line, column): Position, value: &str, refs: &References) -> bool {
+    refs.source.modules.get(value).is_some_and(|facts| {
+        facts.iter().any(|fact| {
+            !fact.assumed && !fact.typespec && (fact.line, fact.column) == (line, column)
+        })
+    })
+}
+
 fn locate_atom((line, column): Position, arg: &mut crate::wire::Expr, refs: &References) {
     if let crate::wire::Node::Atom { value, .. } = &arg.node
-        && refs.source.modules.get(value).is_some_and(|facts| {
-            facts.iter().any(|fact| {
-                !fact.assumed && !fact.typespec && (fact.line, fact.column) == (line, column)
-            })
-        })
+        && alias_at((line, column), value, refs)
     {
         arg.span.line = line as u32;
         arg.span.column = column as u32;
         arg.span.end_line = None;
         arg.span.end_column = None;
+    }
+}
+
+// An ordinary list can pass a handler to a writer through List.first
+// or a list pattern. Require the entire expanded list to match before
+// relocating any element. A literal atom has no alias site.
+#[derive(Clone)]
+enum ListSites {
+    Pairs(PairSites),
+    Atoms(Vec<AtomSite>),
+}
+#[derive(Clone)]
+enum AtomSite {
+    Other(FieldKey),
+    Alias(Position),
+}
+impl ListSites {
+    fn read(term: &Term) -> Option<Self> {
+        if let Some(fields) = PairSites::read(term) {
+            return Some(Self::Pairs(fields));
+        }
+        let mut atoms = Vec::new();
+        for item in list(term)? {
+            if let Some((head, meta, _)) = triple(item)
+                && atom(head) == Some("__aliases__")
+            {
+                atoms.push(AtomSite::Alias(position(meta)?));
+            } else {
+                atoms.push(AtomSite::Other(FieldKey::read(item)?));
+            }
+        }
+        atoms
+            .iter()
+            .any(|item| matches!(item, AtomSite::Alias(_)))
+            .then_some(Self::Atoms(atoms))
+    }
+
+    fn locate(&self, arg: &mut crate::wire::Expr, refs: &References) {
+        use crate::wire::Node;
+        let atoms = match self {
+            Self::Pairs(fields) => return fields.locate(arg, refs),
+            Self::Atoms(atoms) => atoms,
+        };
+        let Node::List { items, tail: None } = &mut arg.node else {
+            return;
+        };
+        if items.len() != atoms.len()
+            || !atoms
+                .iter()
+                .zip(items.iter())
+                .all(|(site, item)| match site {
+                    AtomSite::Other(key) => key.matches(item),
+                    AtomSite::Alias(pos) => {
+                        matches!(&item.node,Node::Atom{value,..} if alias_at(*pos,value,refs))
+                    }
+                })
+        {
+            return;
+        }
+        for (site, item) in atoms.iter().zip(items) {
+            if let AtomSite::Alias(pos) = site {
+                locate_atom(*pos, item, refs);
+            }
+        }
     }
 }
 
@@ -228,21 +296,7 @@ impl PairSites {
             let [key, value] = super::tuple(item) else {
                 return None;
             };
-            let key = match key {
-                Term::Atom(name) => FieldKey::Atom(name.clone()),
-                _ => {
-                    // A variable key keeps its own position through expansion.
-                    // Require that exact occurrence before relocating any value.
-                    let (head, meta, context) = triple(key)?;
-                    let name = atom(head)?;
-                    if let Some(args) = list(context) {
-                        FieldKey::Call(position(meta)?, name.into(), args.len())
-                    } else {
-                        atom(context)?;
-                        FieldKey::Variable(position(meta)?)
-                    }
-                }
-            };
+            let key = FieldKey::read(key)?;
             let field = if let Some((head, meta, _)) = triple(value)
                 && atom(head) == Some("__aliases__")
             {
@@ -259,17 +313,6 @@ impl PairSites {
     }
     fn locate(&self, arg: &mut crate::wire::Expr, refs: &References) {
         use crate::wire::Node;
-        let matches = |expected: &FieldKey, key: &crate::wire::Expr| {
-            let site = (key.span.line as usize, key.span.column as usize);
-            match (expected, &key.node) {
-                (FieldKey::Atom(name), Node::Atom { value, .. }) => name == value,
-                (FieldKey::Call(original, called, arity), Node::Call { name, args, .. }) => {
-                    *original == site && called == name && *arity == args.len()
-                }
-                (FieldKey::Variable(original), Node::Variable { .. }) => *original == site,
-                _ => false,
-            }
-        };
         let locate = |site: &Option<FieldSite>, value: &mut crate::wire::Expr| match site {
             Some(FieldSite::Alias(alias)) => locate_atom(*alias, value, refs),
             Some(FieldSite::Nested(fields)) => fields.locate(value, refs),
@@ -284,7 +327,7 @@ impl PairSites {
                     .fields
                     .iter()
                     .zip(entries.iter())
-                    .all(|((expected, _), (key, _))| matches(expected, key))
+                    .all(|((expected, _), (key, _))| expected.matches(key))
             {
                 for ((_, site), (_, value)) in self.fields.iter().zip(entries) {
                     locate(site, value);
@@ -296,7 +339,7 @@ impl PairSites {
             return;
         };
         if items.len() != self.fields.len() || !self.fields.iter().zip(items.iter()).all(|((expected, _), item)| {
-            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if matches(expected, key)))
+            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if expected.matches(key)))
         }) {
             return;
         }
@@ -337,5 +380,36 @@ pub(super) fn walk<'a>(term: &'a Term, visit: &mut impl FnMut(&'a Term, &'a Term
             }
         }
         _ => (),
+    }
+}
+impl FieldKey {
+    fn read(key: &Term) -> Option<Self> {
+        Some(match key {
+            Term::Atom(name) => FieldKey::Atom(name.clone()),
+            _ => {
+                // A variable key keeps its own position through expansion.
+                // Require that exact occurrence before relocating any value.
+                let (head, meta, context) = triple(key)?;
+                let name = atom(head)?;
+                if let Some(args) = list(context) {
+                    FieldKey::Call(position(meta)?, name.into(), args.len())
+                } else {
+                    atom(context)?;
+                    FieldKey::Variable(position(meta)?)
+                }
+            }
+        })
+    }
+    fn matches(&self, key: &crate::wire::Expr) -> bool {
+        use crate::wire::Node;
+        let site = (key.span.line as usize, key.span.column as usize);
+        match (self, &key.node) {
+            (FieldKey::Atom(name), Node::Atom { value, .. }) => name == value,
+            (FieldKey::Call(original, called, arity), Node::Call { name, args, .. }) => {
+                *original == site && called == name && *arity == args.len()
+            }
+            (FieldKey::Variable(original), Node::Variable { .. }) => *original == site,
+            _ => false,
+        }
     }
 }

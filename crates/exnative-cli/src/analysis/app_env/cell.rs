@@ -23,6 +23,15 @@ pub struct WrittenAtom {
     pub column: usize,
 }
 
+/// Each dispatch needs its own evidence, even when several expressions
+/// read the same keyword. More than one path can reach a single dispatch.
+#[cfg(feature = "independent")]
+pub(in crate::analysis) struct DeferredDirectory {
+    pub span: crate::diagnostic::Span,
+    pub branches: BTreeSet<String>,
+    pub verified: bool,
+}
+
 pub struct EnvCell {
     #[cfg(feature = "independent")]
     pub replaced_defaults: BTreeSet<Vec<String>>,
@@ -31,6 +40,13 @@ pub struct EnvCell {
     /// A reached application write outside the generated startup loader.
     #[cfg(feature = "independent")]
     pub(in crate::analysis) written_by_application: bool,
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) keyword_assignments: Option<crate::wire::KeywordAssignment>,
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) keyword_read: bool,
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) deferred_directories:
+        BTreeMap<(crate::analysis::FunctionId, String, String), DeferredDirectory>,
     /// Individual write layouts retain field choices lost in a storage union.
     #[cfg(feature = "independent")]
     pub(in crate::analysis) application_writes:
@@ -40,7 +56,7 @@ pub struct EnvCell {
     /// Distinguish duplicate fields even when their atom values are equal.
     pub keyword_receivers: BTreeMap<Vec<String>, BTreeSet<(Option<bool>, usize)>>,
     /// Only the exact field used for dispatch counts, even with repeated atoms.
-    pub pair_receivers: BTreeMap<(usize, usize), String>,
+    pub element_receivers: BTreeMap<(usize, Option<usize>), String>,
     pub name: EnvKey,
     /// Storage layout: the configured value and every stored value.
     pub layout: Type,
@@ -58,6 +74,11 @@ pub(in crate::analysis) enum ReceiverSource {
     Fixed {
         key: String,
         atom: String,
+    },
+    #[cfg(feature = "independent")]
+    Written {
+        key: String,
+        direct: bool,
     },
     #[cfg(feature = "independent")]
     Startup {

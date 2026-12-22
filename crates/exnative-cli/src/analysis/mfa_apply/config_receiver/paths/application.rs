@@ -8,10 +8,15 @@ impl Paths {
         mut self,
         cells: &[EnvCell],
         shapes: &crate::shapes::Shapes,
+        startup: &mut std::collections::BTreeMap<usize, Vec<String>>,
     ) -> Self {
         for (cell, entry) in cells.iter().enumerate() {
             if !entry.application_writes.is_empty() {
-                self.ordered.remove(&cell);
+                if let Some(order) = self.ordered.remove(&cell)
+                    && !self.optional.contains_key(&cell)
+                {
+                    startup.insert(cell, order);
+                }
                 self.optional.remove(&cell);
                 self.nested.remove(&cell);
             }
@@ -37,10 +42,15 @@ impl Paths {
                     }
                     continue;
                 }
+                self.list_layout(cell, layout.ty(), shapes);
                 self.written_value(cell, Vec::new(), layout.ty(), shapes, &mut Vec::new());
             }
         }
         self
+    }
+
+    pub(in super::super) fn restore_order(&mut self, cell: usize, order: Vec<String>) {
+        self.ordered.insert(cell, order);
     }
 
     pub(in super::super) fn has_field(&self, cell: usize, names: &[String]) -> bool {

@@ -1534,3 +1534,305 @@ runtime dispatch under decision 0011.
 The extended script passed 60 checks and the stored settings script
 passed 89. The two key choices again matched pinned Mix in all 12
 native and actor runs, including stderr.
+
+### Iterating values selected by the caller
+
+When the caller passes Keyword.get_values into another function, the
+loop consumes modules directly. Previously the compiler only looked
+for pairs at that parameter. It accepted both a missing startup
+handler and a missing middle handler that pinned Elixir called.
+Carry the distinction through forwarding functions until the caller
+supplies the list. Preserve the selected configuration location even
+when another entry contains an equal atom.
+
+Both targets rejected the missing and unrestricted handlers. The
+valid label identified only the expected alias. The 68 checks and
+89 stored settings assertions passed. Both key choices produced the
+same 29 lines and stderr as pinned Mix on both targets with one, two
+and four workers.
+
+The preceding default Nix compiler also emitted the same Rust,
+Cargo inputs, reachability and source maps as the focused compiler
+for all 60 native and 202 actor programs. With only Nix on PATH it
+built the binary codec and GenServer defaults examples. Both matched
+pinned Elixir with an empty runtime PATH, including the actor's
+compile-time output and runtime output at all three worker counts.
+
+### Endpoints and reductions over selected values
+
+List.first, List.last, hd and list patterns can supply a module.
+The first and last values can have the same spelling at different
+locations. Attribute each endpoint to the corresponding expression.
+Track the input to a reduction separately from its seed. The source
+runs before the initial accumulator. For an into comprehension the
+seed runs first. Pinned Elixir confirmed both orders.
+
+A projection with no known origin must retain its atom layout when
+used in a write. The initial implementation lost that fallback when
+a helper took the first element of an ordinary list. Pinned Mix called
+the module from MODULE in ten variations, including writers and
+readers in separate helpers. The revised compiler rejects unbounded
+choices while preserving the original location of a literal handler.
+
+Plain lists need the same treatment. A review found that a write to
+a list could leave the startup rows active. Pinned Mix called Missing.W
+from the new list while the compiler accepted the startup handler.
+The compiler now checks the written elements. It uses the element type
+when the write has no individual row information. The new probes also
+exercise the difference between taking a tail after Keyword.put and
+after Keyword.delete. A put prepends a pair. After deletion the first
+surviving pair belongs to the old list. A snapshot read before a later
+write keeps its original order when the write cannot reach dispatch.
+
+List.first evaluates its arguments in order, including a fallback.
+Reading and discarding a direct getter result adds no module demand.
+The tests distinguish a discarded read from a saved result invoked
+after a replacement. A copied element retains its original location.
+
+The 130 focused assertions cover both targets. They include first and
+last positions, a missing middle value in a reduction, direct and
+forwarded writes, and equal literals at both ends of a list. All 89
+prior stored settings assertions and 16 positive compilation checks passed.
+The executable produced the same 31 lines and stderr as pinned Mix in all 12 comparisons.
+
+### Source roles in the default Linux AMD64 compiler on December 19, 2026
+
+The 262 entries in `projectSourceArgs` cover 213 source files. Run
+`explain-reachability` with each file, target and entry point using
+the default compiler with an empty command search path. Removing
+`source_aliases` from each report must give the complete reachability
+object emitted for that application. All 262 matched. The standalone
+compiler also reproduced the generated Rust, Cargo files, source maps
+and reachability reports from the focused compiler for all 262.
+
+For an independent check, use Elixir 1.20.5 with OTP 28.5.0.8 to
+parse each distinct file with columns and token metadata. Run
+`tests/parser/alias_oracle.exs` separately on the same files.
+It compiled all 213. Join the quoted positions and trace events
+by file, line and column, using file and line for module definitions.
+Keep distinct module names at the same definition site. One
+`defimpl` defines both the Integer and Float implementations.
+
+| Source of the module name | Distinct occurrences |
+| --- | ---: |
+| Alias reference events | 3,216 |
+| Defined modules | 438 |
+| Literal directive targets | 15 |
+| Total | 3,669 |
+
+The quoted forms contain 3,662 alias nodes. Five `as:` bindings
+introduce names and five quoted references are template data.
+The two calls inside `unquote` in the before-compile fixture still
+count. Ten definitions use explicit atoms and seven implementation
+modules come from six `defimpl` forms. These account for the
+difference between alias nodes and reported occurrences.
+
+Classify calls, structs, definitions, directives, behaviours and
+`use` by their enclosing form. The two child IDs are names. Other
+argument occurrences are values. Comparing file, line, column,
+module atom and role for each program gave 4,625 matches including
+repeated targets. Across distinct source sites there were 2,223
+confirmed calls and 48 confirmed struct uses. A source call only
+counts as confirmed if expansion keeps the same module and site.
+For example, a Process call rewritten to an Erlang primitive
+retains its source role without that confirmation.
+
+Of the 636 value occurrences, 297 supply a receiver. In 43 program
+reports the same module atom occurs both as a receiver argument and
+as an ordinary value. The source and trace checks establish the
+names and syntactic roles. The paired positive and negative handler
+tests establish which values can actually supply a receiver.
+
+The default compiler built the binary codec and the GenServer
+defaults program with only Nix on the command search path. The
+executables matched the separate reference with an unavailable
+command path, including both output streams and all three actor
+worker counts. The compiler and both programs passed the build
+input and runtime closure checks. The validator uses the pinned
+PCRE2 10.50 fork. The separate runtime serializer uses PCRE2 10.47.
+
+The preferSafe compiler produced the same 262 complete reports as
+the default compiler, including every occurrence and receiver flag.
+A separate control found an outstanding precision issue for fixed
+lists. Selecting the second item of a list with a missing first
+module can reject the program even when only the second item is
+called. The same problem affects List.last after tl. Preserve the
+selected position while retaining all possible rows for a recursive
+walk.
+
+### List positions and recursive calls
+
+A pattern can discard the first module and call the second. A
+two-item prefix can bind the suffix starting at the third. Carry the
+position through helper calls and keep each write separate from the
+startup list. A tail call can revisit the same helper with a shorter
+list. The analysis stops adding offsets once it reaches the longest
+known list. A joined element type without a known position can still
+supply any element.
+
+Pinned Mix called the second module after a missing first entry and
+the last module after a two-item prefix. A recursive walk called
+both valid handlers before failing on Missing.Late. The original
+compiler rejected the valid selections and missed that final call.
+The new controls check three separate source locations when a walk
+visits three equal atoms. Taking only the second item selects one
+location. A neighboring variable or local call must match its
+original occurrence before the compiler assigns an alias position.
+
+Both targets passed all 34 position checks. Both output streams
+matched pinned Mix for two environment values with one, two and four
+workers on each target. All 130 overwrite assertions and 89 prior
+stored settings assertions passed as well. Keyword.get_values still
+needs a separate check because it counts only matching keys.
+
+### Positions after Keyword.get_values
+
+A label between two handlers does not advance the index in the
+result of Keyword.get_values. Count the occurrences of the selected
+key before each row, separately for each possible order. Defer
+selection through a helper until its caller supplies the key. With
+an unknown order, retain all possible values for a later position.
+
+The separate Mix probe called the valid second handler in three
+forms. Traversing the suffix called that handler and then failed on
+Missing.Third. The compiler previously reported Missing.First for
+all six probes. Both targets now select the expected source location
+or diagnose Missing.Third. The 46 position assertions include these
+12 cases. The 13 lines of output and the error stream matched Mix
+on native and actor targets for both environment values with one,
+two and four workers. All 219 previous overwrite and stored settings
+assertions passed.
+
+### Module references in emitted packages
+
+The Rust frontend now writes the source alias array to
+`source-aliases.json` in the output directory of `emit-rust`.
+Both commands use the same function to classify each occurrence.
+`reachability.json` keeps its previous format. A frontend frame has
+no original alias table, so that input produces no alias file.
+
+Across the 262 source programs, every new file contained the exact
+array from `explain-reachability`. All generated Rust, Cargo files,
+source maps and reachability objects matched the preceding compiler.
+The separate configuration probe checks three occurrences of the same
+module in a single list. The alias at column 40 supplies the receiver.
+The aliases at columns 25 and 55 remain data. Both targets passed
+all 48 checks for list positions and source locations.
+
+### Reproducing the source comparison
+
+Run `nix build .#legacyPackages.x86_64-linux.projectRoleComparison`
+for the default profile. The `independentFrontend` and
+`preferSafe-independentFrontend` checks both include the comparison.
+The program manifest comes from `projectSourceArgs` and the role
+files come from the same Rust compilation as the executable tests.
+The separate reference reads the parser suite's compiler traces.
+It matches each source by basename and contents, rejecting a missing
+or ambiguous match. The trace must include a successful compilation
+of every source.
+
+Compare the exact multiset of positions, names and syntactic roles
+for each entry. Pinned Elixir must also trace each call or struct at
+its corresponding function name or percent sign. These events say
+what Elixir saw. To verify what survived Rust expansion, the checker
+also requires the observed coverage of 2,223 distinct confirmed calls,
+297 receiver arguments and 43 programs using one name as both receiver
+and data. Every struct in this corpus is confirmed. Focused tests
+check individual forwarding and configuration choices. In particular,
+a rewritten Process call can have a trace and no confirmation.
+
+The focused comparison matched all 4,625 rows. Its controls reject
+missing, repeated, moved and misclassified aliases, changed names,
+invalid flags and omitted programs. Other controls clear confirmed
+calls or erase a receiver used alongside an equal data atom.
+
+Both source test builds had 1,354 input derivations each. The
+repository walker and the Nix store query produced identical lists.
+Only the separate reference contained the VM, Elixir and the two
+trace and role oracles. The suite injects these dependencies under
+a generated application and under a source test build to verify
+that the input check rejects both paths.
+
+### Recursive configuration writes
+
+Follow ordinary and tail calls backwards from the entry. At a branch,
+combine the reads that can reach each arm. A whole-setting assignment
+stops later reads from observing an older value. For a recursive call
+with the same continuation, start with no reads crossing the cycle and
+accumulate them until they stop changing. Only the final walk determines
+the set of reachable writes. The finite set of read sites bounds the
+possible demands.
+
+An empty input can return without a write. Preserve the original rows
+in that case and select positions separately in each possible assignment.
+A base clause that always writes before returning can replace all the
+original rows. An escaped callback or concurrent writer prevents this
+proof. The compiler still checks the possible modules in those cases.
+
+The position fixture exercises a base clause that reads the previous
+iteration's write. It must diagnose Missing.Inside. For an optional
+write with identical handlers, report the original and replacement
+occurrences separately. The stored-settings fixture previously expected
+the original router to supply a receiver after both calls overwrote it.
+Pinned Elixir ran even with Missing.Startup in that position. The test
+now checks the two actual sources, then exercises the original router
+directly and requires the missing-module diagnostic on that path.
+
+### Receivers in exception handlers
+
+A rescue observes the last assignment completed before the failure.
+Walk a protected block backwards, adding handler reads at each possible
+failure. A direct literal store cannot raise, so it replaces the value
+that a later rescue sees. A possible exception before the store keeps
+the startup value live. Fall back to the conservative set when a nested
+writer or controller might fail during the assignment.
+
+The separate Mix run raised through Missing.Rescue after the write.
+The compiler formerly named Missing.Raw. Both targets now distinguish
+that case from raising before the assignment. The position fixture also
+uses mutually recursive functions and a forwarding getter. Its 21 output
+lines and empty error stream matched pinned Elixir for two input values,
+both targets and one, two and four workers.
+
+### Source role verification in both release profiles on December 19, 2026
+
+Both independent frontend checks passed with the source role comparison.
+In the default and preferSafe builds, all 262 programs matched the
+expected standard output and error streams. The full set of emitted
+alias files also matched in each build. The separate emission comparison
+preserved the generated Rust, Cargo manifests, source maps and
+reachability reports. This completes the corpus comparison. Coverage of
+unrestricted configuration writes remains a separate task.
+
+### Separate configuration reads at dispatch
+
+Preserve the specialized function and input expression along with the
+configuration path. A caller may pass the same field to several lookups.
+Each lookup needs evidence for its own generated branches, including
+when the lookup is in a helper.
+
+A generated startup loader executes before the entry point. Separate its
+assignments from application replacements when no caller can reenter it
+and it neither escapes nor reads the selected value. Shared callees remain
+in the caller analysis.
+
+### GenServer directory projections after writes
+
+For actor addresses, keep a field only if each assignment supplies it.
+Use the first matching keyword and keep ordinary data in its original
+representation. A numeric retry count must not obscure the directory.
+A numeric directory cannot borrow an atom from an earlier configuration
+or from a later duplicate.
+
+Check the candidates again against the writes that reach each dispatch.
+If a lookup loses its evidence, fail at its own span before emission.
+In a control build, changing the identity of the third lookup in
+`query/0` rejected that expression on line 21 even though two other
+lookups of the same field retained their evidence.
+
+The actor program and the separate Mix run agreed on saved and current
+values, including a numeric sibling. A registration probe using
+`GenServer.start/3` and `:gen_server.start/4` matched the reference
+output and error stream with one, two and four workers. The committed
+directory tests also cover missing names, unbounded writes, loader
+replacements and computed keys used with `Keyword.fetch!/2`.

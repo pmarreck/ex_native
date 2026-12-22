@@ -34,6 +34,7 @@ pub(super) fn summaries<'a>(
                 })
                 .collect();
             let mut trace = Trace {
+                owner: id,
                 #[cfg(feature = "independent")]
                 writes: writer
                     .filter(|p| p.runtime_loader.as_ref() != Some(&id.module))
@@ -42,8 +43,12 @@ pub(super) fn summaries<'a>(
                 lists: BTreeMap::new(),
                 #[cfg(feature = "independent")]
                 item: Default::default(),
+                #[cfg(feature = "independent")]
+                for_source: Default::default(),
                 shapes,
                 map_fields: BTreeMap::new(),
+                #[cfg(feature = "independent")]
+                prefixes: BTreeMap::new(),
                 literals: BTreeMap::new(),
                 entries: BTreeMap::new(),
                 captures: BTreeMap::new(),
@@ -81,11 +86,12 @@ pub(super) fn summaries<'a>(
     }
     known
 }
+type Selected<'a> = BTreeMap<((usize, Path), super::Site<'a>), &'a Span>;
 pub(super) fn receivers<'a>(
     shapes: &crate::shapes::Shapes,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
     paths: &Paths,
-) -> BTreeMap<(usize, Path), &'a Span> {
+) -> Selected<'a> {
     summaries(
         shapes,
         functions,
@@ -95,11 +101,11 @@ pub(super) fn receivers<'a>(
     )
     .into_values()
     .flat_map(|summary| summary.receivers)
-    .flat_map(|(origin, span)| {
+    .flat_map(|((origin, site), span)| {
         origin
             .receivers(paths)
             .into_iter()
-            .map(move |key| (key, span))
+            .map(move |key| ((key, site), span))
     })
     .collect()
 }

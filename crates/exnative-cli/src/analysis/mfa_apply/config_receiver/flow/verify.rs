@@ -25,11 +25,8 @@ impl Program {
         let paths = paths.hydrate(&self.application_env, project.runtime_writes.iter());
         #[cfg(feature = "independent")]
         let paths = writes::include(self, project, paths);
-        for ((index, path), span) in receivers(&self.shapes, &self.functions, &paths) {
+        for (((index, path), _site), span) in receivers(&self.shapes, &self.functions, &paths) {
             let cell = &mut self.application_env[index];
-            let EnvKey::Application(app, key) = &cell.name else {
-                continue;
-            };
             let Some(atoms) = paths.atoms(index, path) else {
                 continue;
             };
@@ -47,12 +44,47 @@ impl Program {
             if paths.replaced.contains(&(index, keys.to_vec())) {
                 cell.replaced_defaults.insert(keys.to_vec());
             }
+            #[cfg(feature = "independent")]
+            if keys.is_empty()
+                && paths.list_len(index).is_some()
+                && let Some(row) = path.position
+            {
+                paths.record_row(index, row, cell);
+            }
+            let EnvKey::Application(app, key) = &cell.name else {
+                continue;
+            };
             if atoms.is_empty() {
                 return Err(Diagnostic::error(
                     "EXN-CONFIG-MODULE",
                     unbounded(app, key, keys, paths.unbounded_source(index, path)),
                 )
                 .at(span));
+            }
+            #[cfg(feature = "independent")]
+            if !cell.deferred_directories.is_empty()
+                && let [field] = keys
+            {
+                let site = (_site.0.clone(), _site.1.to_owned(), field.clone());
+                if let Some(proof) = cell.deferred_directories.get_mut(&site) {
+                    proof.verified = true;
+                    for atom in atoms {
+                        if !proof.branches.contains(atom) {
+                            return Err(if compiled_module(project, atom, definitions.iter()) {
+                                Diagnostic::error(
+                                    "EXN-GENSERVER",
+                                    "expected a known set of via directories",
+                                )
+                            } else {
+                                Diagnostic::error(
+                                    "EXN-CONFIG-MODULE",
+                                    missing_module(app, key, keys, atom),
+                                )
+                            }
+                            .at(&proof.span));
+                        }
+                    }
+                }
             }
             if let Some(key) = keys.last() {
                 for row in paths.selected_rows(index, path, key) {
@@ -80,6 +112,20 @@ impl Program {
                     missing_module(app, key, keys, atom),
                 )
                 .at(span));
+            }
+        }
+        #[cfg(feature = "independent")]
+        for cell in &self.application_env {
+            if let Some(proof) = cell
+                .deferred_directories
+                .values()
+                .find(|proof| !proof.verified)
+            {
+                return Err(Diagnostic::error(
+                    "EXN-GENSERVER",
+                    "expected a known set of via directories",
+                )
+                .at(&proof.span));
             }
         }
         Ok(())

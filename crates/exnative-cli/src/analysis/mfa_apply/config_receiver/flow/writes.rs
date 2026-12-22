@@ -110,9 +110,17 @@ impl<'a> Trace<'a, '_> {
 pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Paths {
     let cells = &program.application_env;
     let shapes = &program.shapes;
-    let mut paths = paths.with_application_writes(cells, shapes);
+    let mut startup = BTreeMap::new();
+    let mut paths = paths.with_application_writes(cells, shapes, &mut startup);
     if !cells.iter().any(|cell| cell.written_by_application) {
         return paths;
+    }
+    for function in program.functions.values() {
+        function.body.walk(&mut |e| {
+            if let ExprKind::List { items, tail: None } = &e.kind {
+                paths.max_list = paths.max_list.max(items.len());
+            }
+        });
     }
     let summaries = super::summary::summaries(shapes, &program.functions, &paths, Some(project));
     let writes: Writes = summaries
@@ -134,6 +142,41 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
     }
     let usage = super::sequence::usage(program, &summaries, &writes);
     paths.replace_defaults(usage.replacements(&writes, &copied, &paths));
+    for cell in 0..cells.len() {
+        let Some((sites, keep_startup)) = usage.list_sites(cell) else {
+            continue;
+        };
+        if copied.contains(&cell) {
+            continue;
+        }
+        if sites.is_empty() {
+            // No assignment can reach a receiver. A snapshot taken
+            // before the write still has the original keyword order.
+            if let Some(order) = startup.remove(&cell) {
+                paths.restore_order(cell, order);
+            }
+            continue;
+        }
+        let mut assigned = BTreeSet::new();
+        let mut rows = BTreeSet::new();
+        for (target, source, site) in &writes {
+            if cell == *target
+                && sites.contains(&site.store)
+                && usage.allows(cell, *site, Side::Both)
+                && let Source::Values(side, row, item) = source
+                && let Source::Stored(ty, origin) = item.as_ref()
+            {
+                assigned.insert(site.store);
+                rows.insert((*side, *row, *ty, origin.as_deref().cloned()));
+            }
+        }
+        if &assigned == sites {
+            paths.replace_rows(cell, keep_startup);
+            for (side, row, ty, origin) in rows {
+                paths.list_row(cell, side, row, ty.ty(), origin, shapes);
+            }
+        }
+    }
     for (cell, source, site) in &writes {
         if !cells[*cell].written_by_application {
             continue;
@@ -197,7 +240,7 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
         let mut candidates = paths.application_fields();
         candidates.extend(paths.replaced.iter().cloned());
         for summary in summaries.values() {
-            for source in summary.receivers.keys() {
+            for (source, _) in summary.receivers.keys() {
                 if let Source::Cell(cell, _, path, _) = source
                     && let Some(names) =
                         path.iter().map(|k| k.literal()).collect::<Option<Vec<_>>>()

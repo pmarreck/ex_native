@@ -241,7 +241,14 @@ impl Analyzer<'_> {
         if self.project.runtime_loader.is_some() {
             self.check_configured_operand(first)?;
         }
-        let Some(names) = self.shapes.exact_atoms(provider).cloned() else {
+        let names = self.shapes.exact_atoms(provider).cloned();
+        #[cfg(feature = "independent")]
+        let names = if matches!(selector, Selector::Via(_)) {
+            self.written_directories(first, names)?
+        } else {
+            names
+        };
+        let Some(names) = names else {
             return Err(self.reject(
                 "EXN-GENSERVER",
                 "expected a known set of via directories",

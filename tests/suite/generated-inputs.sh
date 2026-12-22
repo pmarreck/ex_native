@@ -29,6 +29,8 @@ run() { bash "$check" closure "$PWD/walk" "${controls[@]}"; }
 run
 for contaminated in "$program" "$runner"; do
   for dependency in "$base-expander-recordings.drv" "$base-evaluator-recordings.drv" \
+      "$base-parser-oracle.drv" "$base-parser-alias-oracle.drv" "$base-project-role-oracle.drv" \
+      "$base-project-source-oracle.drv" "$base-project-source-oracle-a.drv" \
       "$base-parser-alias-join-frames.drv" "$base-compiled-frontend.drv" \
       "$base-erlang-reference-project.drv" "${base%-exnative}-elixir-1.20.drv" \
       "${base%-exnative}-erlang-28.drv"; do

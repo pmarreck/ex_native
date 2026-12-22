@@ -61,6 +61,10 @@ exn emit-rust independent-use.ex --actor --out-dir using-actor
 build_independent_program using-actor
 using-actor/target/debug/exnative-application | diff -u expected -
 exn explain-reachability independent-use.ex --native >using.json
+jq -e --slurpfile roles independent-use/source-aliases.json \
+  --slurpfile report independent-use/reachability.json '
+    $roles == [.source_aliases] and $report == [del(.source_aliases)]
+  ' using.json
 jq -e '.source_aliases |
   any(.atom == "Elixir.Injected.Shadow.Layouts" and .confirmed_call) and
   any(.atom == "Elixir.Injected.Helpers" and .role == "use" and (.assumed | not)) and

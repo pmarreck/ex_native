@@ -9,6 +9,8 @@ mod paths;
 mod sources;
 #[cfg(feature = "independent")]
 mod startup_keyword;
+#[cfg(feature = "independent")]
+mod written_keyword;
 
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
 use crate::analysis::app_env::ReceiverSource;
@@ -49,7 +51,20 @@ impl Analyzer<'_> {
             }
             ExprKind::Case { clauses, .. } => {
                 for clause in clauses {
-                    self.module_cells(&clause.body, out)
+                    let mut branch = BTreeSet::new();
+                    self.module_cells(&clause.body, &mut branch);
+                    for (cell, source) in branch {
+                        // Another branch may supply a value unrelated to
+                        // configuration. A branch alone cannot bound it.
+                        #[cfg(feature = "independent")]
+                        let source = match source {
+                            ReceiverSource::Written { key, .. } => {
+                                ReceiverSource::Written { key, direct: false }
+                            }
+                            other => other,
+                        };
+                        out.insert((cell, source));
+                    }
                 }
             }
             ExprKind::EnvRead { cell, present, .. }
@@ -81,6 +96,16 @@ impl Analyzer<'_> {
             ExprKind::KeywordGet { .. } | ExprKind::Call(..) => {
                 if let Some(origin) = self.keyword_origin(expr) {
                     out.insert(origin);
+                    #[cfg(feature = "independent")]
+                    return;
+                }
+                #[cfg(feature = "independent")]
+                if let Some((cell, entries)) = self.computed_keywords(expr) {
+                    out.extend(
+                        entries
+                            .into_iter()
+                            .map(|(key, atom)| (cell, ReceiverSource::Fixed { key, atom })),
+                    );
                 }
             }
             _ => (),
@@ -151,6 +176,8 @@ impl Analyzer<'_> {
             };
             let (keys, atom) = match &projection {
                 ReceiverSource::Fixed { key, atom } => (vec![key.clone()], atom),
+                #[cfg(feature = "independent")]
+                ReceiverSource::Written { .. } => continue,
                 #[cfg(feature = "independent")]
                 ReceiverSource::Startup { .. } => unreachable!("loader validation is deferred"),
                 ReceiverSource::Setting => {

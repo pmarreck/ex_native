@@ -2,6 +2,18 @@
 //! has a more precise rule than the callee's generic return summary.
 use super::{FunctionId, Sources, Trace, TypedExpr, insert, lookup, pair, without};
 
+// Keep snapshot identity and the backwards demand proof in agreement.
+#[cfg(feature = "independent")]
+pub(super) fn direct_getter(body: &TypedExpr) -> Option<usize> {
+    if let super::ExprKind::EnvRead { cell, present, .. } = &body.kind
+        && matches!(present.kind, super::ExprKind::EnvValue)
+    {
+        Some(*cell)
+    } else {
+        None
+    }
+}
+
 impl<'a> Trace<'a, '_> {
     pub(super) fn call(
         &mut self,
@@ -37,7 +49,7 @@ impl<'a> Trace<'a, '_> {
                     self.record(*cell, site, values);
                 }
             }
-            for (source, &span) in &callee.receivers {
+            for ((source, site), &span) in &callee.receivers {
                 let origins = source.resolve_with(args, self.paths, &|index, output, values| {
                     self.overlay_argument(
                         index.and_then(|i| inputs.get(i)),
@@ -47,7 +59,7 @@ impl<'a> Trace<'a, '_> {
                     )
                 });
                 for origin in origins {
-                    self.receivers.entry(origin).or_insert(span);
+                    self.receivers.entry((origin, *site)).or_insert(span);
                 }
             }
         }
@@ -116,11 +128,10 @@ impl<'a> Trace<'a, '_> {
         #[cfg(feature = "independent")]
         if self.writes.is_some()
             && let Some(f) = self.functions.get(id)
-            && let super::ExprKind::EnvRead { cell, present, .. } = &f.body.kind
-            && matches!(present.kind, super::ExprKind::EnvValue)
+            && let Some(cell) = direct_getter(&f.body)
         {
             return Sources::from([super::Source::Cell(
-                *cell,
+                cell,
                 None,
                 Vec::new(),
                 Some(std::ptr::from_ref(expr)),

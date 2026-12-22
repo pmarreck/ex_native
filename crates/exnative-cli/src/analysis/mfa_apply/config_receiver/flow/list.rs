@@ -19,6 +19,24 @@ impl<'a> Trace<'a, '_> {
         let mut entries = Vec::new();
         #[cfg(feature = "independent")]
         let mut batches = Vec::new();
+        #[cfg(feature = "independent")]
+        if self.writes.is_some() && tail.is_none() && items.iter().all(|item| item.ty.is_atom()) {
+            // An ordinary list may supply a module to a writer through
+            // a parameter. Keep the literal locations until the caller
+            // chooses an endpoint, even if the same atom occurs twice.
+            use super::super::sources::Side;
+            for (i, item) in items.iter().enumerate() {
+                let side = match (i == 0, i + 1 == items.len()) {
+                    (true, true) => Side::Both,
+                    (true, false) => Side::First,
+                    (false, true) => Side::Last,
+                    (false, false) => Side::Each,
+                };
+                let values = self.visit(item, vars, subjects);
+                roots.extend(super::Source::elements(side, Some(i), values));
+            }
+            return roots;
+        }
         for item in items {
             if let ExprKind::Tuple(pair) = &item.kind
                 && let [key, value] = pair.as_slice()

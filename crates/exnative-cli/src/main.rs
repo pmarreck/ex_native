@@ -383,6 +383,15 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 core_math.as_deref(),
             )
             .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
+            #[cfg(feature = "independent")]
+            if options.frontend_frame.is_none() {
+                let file = path.join("source-aliases.json");
+                let aliases = direct::source_aliases(&program, &references);
+                let table = serde_json::to_vec_pretty(&aliases).map_err(internal)?;
+                fs::write(&file, table).map_err(|error| {
+                    build_error(format!("cannot write {}: {error}", file.display()))
+                })?;
+            }
         }
         Action::Build => {
             let path = match options.output {

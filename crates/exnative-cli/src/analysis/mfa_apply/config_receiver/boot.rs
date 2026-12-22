@@ -95,6 +95,7 @@ impl Analyzer<'_> {
             use super::ReceiverSource;
             let keys = match projection {
                 ReceiverSource::Setting => Vec::new(),
+                ReceiverSource::Written { .. } => continue,
                 ReceiverSource::Fixed { key, .. } | ReceiverSource::Startup { key } => vec![key],
             };
             let Some(atoms) = paths
@@ -162,6 +163,7 @@ impl Analyzer<'_> {
 
 impl Analyzer<'_> {
     pub(in crate::analysis) fn record_application_write(&mut self, cell: usize, value: &TypedExpr) {
+        self.remember_fields(cell, value);
         let cell = &mut self.env.cells[cell];
         cell.written_by_application = true;
         // The write pass retains keyword order. A union of the literal

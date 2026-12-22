@@ -6,9 +6,11 @@ mod calls;
 mod collect;
 #[cfg(feature = "independent")]
 mod concat;
+mod inputs;
 #[cfg(feature = "independent")]
 mod iteration;
 mod list;
+mod project;
 #[cfg(feature = "independent")]
 mod sequence;
 mod summary;
@@ -26,6 +28,11 @@ use crate::diagnostic::Span;
 use crate::wire::Project;
 use std::collections::BTreeMap;
 
+// Preserve the exact consuming expression across summary substitution.
+// A different call on the same cell cannot discharge this site's proof.
+type Site<'a> = (&'a FunctionId, &'a str);
+type Receivers<'a> = BTreeMap<(Source, Site<'a>), &'a Span>;
+
 #[derive(Default)]
 struct Summary<'a> {
     returned: Sources,
@@ -33,18 +40,23 @@ struct Summary<'a> {
     writes: writes::Writes,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
-    receivers: BTreeMap<Source, &'a Span>,
+    receivers: Receivers<'a>,
 }
 
 struct Trace<'a, 'b> {
+    owner: &'a FunctionId,
     #[cfg(feature = "independent")]
     writes: Option<writes::Writes>,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
     #[cfg(feature = "independent")]
     item: Sources,
+    #[cfg(feature = "independent")]
+    for_source: Sources,
     shapes: &'b crate::shapes::Shapes,
     map_fields: BTreeMap<usize, Sources>,
+    #[cfg(feature = "independent")]
+    prefixes: BTreeMap<usize, (usize, Sources)>,
     // A literal right operand guarantees overwrites even when bound to a variable.
     literals: BTreeMap<u32, &'a TypedExpr>,
     // One trace borrows one immutable lowered body. Match an expression
@@ -55,50 +67,10 @@ struct Trace<'a, 'b> {
     known: &'b BTreeMap<FunctionId, Summary<'a>>,
     dependencies: std::collections::BTreeSet<FunctionId>,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
-    receivers: BTreeMap<Source, &'a Span>,
+    receivers: Receivers<'a>,
 }
 
 impl<'a> Trace<'a, '_> {
-    fn literal(&self, expr: &'a TypedExpr) -> Option<&'a TypedExpr> {
-        match &expr.kind {
-            ExprKind::Map(_) | ExprKind::List { .. } => Some(expr),
-            ExprKind::Variable(version) => self.literals.get(version).copied(),
-            ExprKind::Tuple(_) if self.captures.contains_key(&std::ptr::from_ref(expr)) => {
-                Some(expr)
-            }
-            _ => None,
-        }
-    }
-
-    fn visit(
-        &mut self,
-        expr: &'a TypedExpr,
-        vars: &BTreeMap<u32, Sources>,
-        subjects: &[Sources],
-    ) -> Sources {
-        let result = self.trace(expr, vars, subjects);
-        #[cfg(feature = "independent")]
-        if self.writes.is_some() && expr.ty.is_atom() {
-            return result
-                .into_iter()
-                .map(|v| match v {
-                    Source::Literal(name) => Source::Stored(
-                        expr.ty.canonical_key(),
-                        Some(Box::new(crate::analysis::app_env::WrittenAtom {
-                            name,
-                            file: expr.span.file.clone(),
-                            line: expr.span.line as usize,
-                            column: expr.span.column as usize,
-                        })),
-                    ),
-                    Source::Unknown => Source::Stored(expr.ty.canonical_key(), None),
-                    other => other,
-                })
-                .collect();
-        }
-        result
-    }
-
     fn trace(
         &mut self,
         expr: &'a TypedExpr,
@@ -139,22 +111,7 @@ impl<'a> Trace<'a, '_> {
                 let Some(values) = subjects.get(*subject) else {
                     return Sources::from([Source::Unknown]);
                 };
-                // Variant tests choose a representation. Only a field
-                // projection removes the success tuple around the value.
-                let mut projected = values.clone();
-                for step in steps {
-                    match step {
-                        MatchStep::Variant(_)
-                        | MatchStep::Variants(_)
-                        | MatchStep::TupleFields(_) => (),
-                        MatchStep::Field(i @ (0 | 1)) => projected = field(*i, &projected),
-                        MatchStep::MapValue(id) | MatchStep::OwnedMapValue(id) => {
-                            projected = self.map_fields.get(id).cloned().unwrap_or_default();
-                        }
-                        _ => return Sources::from([Source::Unknown]),
-                    }
-                }
-                projected
+                self.project(values, steps)
             }
             ExprKind::Project {
                 value,
@@ -233,6 +190,48 @@ impl<'a> Trace<'a, '_> {
                 result.extend(pair(1, self.visit(&fields[1], vars, subjects)));
                 result
             }
+            #[cfg(feature = "independent")]
+            ExprKind::ListAccess(crate::analysis::ListAccess::Tail, value) => {
+                Source::tail(self.visit(value, vars, subjects), 1, self.paths)
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ListAccess(crate::analysis::ListAccess::Head, value) => {
+                Source::list_projection(
+                    &self.visit(value, vars, subjects),
+                    Some(crate::analysis::ListEnd::First),
+                    self.paths,
+                )
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ListEndpoint {
+                list, end, default, ..
+            } => {
+                let mut values = Source::list_projection(
+                    &self.visit(list, vars, subjects),
+                    Some(*end),
+                    self.paths,
+                );
+                if let Some(other) = default {
+                    values.extend(self.visit(other, vars, subjects));
+                }
+                values
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ForReduce {
+                source,
+                initial,
+                body,
+                ..
+            } => {
+                let incoming = self.visit(source, vars, subjects);
+                self.visit(initial, vars, subjects);
+                let outer = std::mem::replace(&mut self.for_source, incoming);
+                self.visit(body, vars, subjects);
+                self.for_source = outer;
+                Sources::from([Source::Unknown])
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ForSource { .. } => self.for_source.clone(),
             #[cfg(feature = "independent")]
             ExprKind::ForLoop {
                 source,
@@ -399,16 +398,26 @@ impl<'a> Trace<'a, '_> {
                 if let Some(index) = module_subject {
                     for origin in &values[*index] {
                         self.receivers
-                            .entry(origin.clone())
+                            .entry((origin.clone(), (self.owner, inputs[*index].id.as_str())))
                             .or_insert(&inputs[*index].span);
                     }
                 }
                 let mut returned = Sources::new();
                 for clause in clauses {
                     let outer = std::mem::take(&mut self.map_fields);
+                    #[cfg(feature = "independent")]
+                    let prefixes = std::mem::take(&mut self.prefixes);
                     let mut shadowed = Vec::new();
                     let mut local = vars.clone();
                     for check in &clause.checks {
+                        #[cfg(feature = "independent")]
+                        if let MatchCheck::ListPrefix { id, len, value, .. }
+                        | MatchCheck::ListFields { id, len, value, .. } = check
+                        {
+                            let roots = self.visit(value, vars, &values);
+                            self.prefixes.insert(*id, (*len, roots));
+                            continue;
+                        }
                         if let MatchCheck::MapField { value, key, id, .. }
                         | MatchCheck::MapFields { value, key, id, .. } = check
                         {
@@ -443,6 +452,10 @@ impl<'a> Trace<'a, '_> {
                     }
                     returned.extend(self.visit(&clause.body, &local, &values));
                     self.map_fields = outer;
+                    #[cfg(feature = "independent")]
+                    {
+                        self.prefixes = prefixes;
+                    }
                     for (version, previous) in shadowed.into_iter().rev() {
                         self.literals.remove(&version);
                         if let Some(entries) = previous {
@@ -452,7 +465,12 @@ impl<'a> Trace<'a, '_> {
                 }
                 returned
             }
-            ExprKind::Call(id, inputs) => {
+            ExprKind::Call(id, inputs)
+            | ExprKind::TailCall {
+                target: id,
+                args: inputs,
+                ..
+            } => {
                 #[cfg(feature = "independent")]
                 if self.writes.is_some() && self.is_concat(id) {
                     match inputs.as_slice() {

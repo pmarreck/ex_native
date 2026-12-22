@@ -34,7 +34,7 @@ if [[ ! -s $work/runners ]]; then
 fi
 cat "$work/programs" "$work/runners" >"$work/roots"
 bash "$walker" "$work/roots" >"$work/inputs"
-forbidden='elixir|erlang|exnative-(compiled-frontend|frontend|parser-oracle|parser-alias-join-frames|expander-recordings|evaluator-recordings|erlang-reference-project)'
+forbidden='elixir|erlang|exnative-(compiled-frontend|frontend|(parser(-alias)?|project-(source|role))-oracle|parser-alias-join-frames|expander-recordings|evaluator-recordings|erlang-reference-project)'
 grep -E "/[a-z0-9]{32}-($forbidden)(-|[.])" "$work/inputs" >"$work/rejected" || test "$?" = 1
 if [[ -s $work/rejected ]]; then
   echo 'A generated program depends on the VM or reference data' >&2

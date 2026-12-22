@@ -11,6 +11,20 @@ impl Usage {
         paths: &super::super::Paths,
     ) -> BTreeSet<(usize, Vec<String>)> {
         use super::super::super::sources::Key;
+        // Copying one field protects that field from pruning. It
+        // cannot expose a different key in the same startup list.
+        let protects = |cell: usize, key: &str| {
+            copied.contains(&cell)
+                && writes
+                    .iter()
+                    .any(|(_, value, _)| match value.copied_root() {
+                        Some(Source::Cell(i, _, keys, _)) if cell == *i => keys
+                            .first()
+                            .is_none_or(|field| field.unresolved() || field.may_read(key)),
+                        Some(Source::Entry(i, ..)) => cell == *i,
+                        _ => false,
+                    })
+        };
         let mut fields = BTreeMap::<_, BTreeSet<Site>>::new();
         let mut computed = BTreeSet::new();
         let mut first = BTreeSet::new();
@@ -26,8 +40,8 @@ impl Usage {
                 computed.insert((*cell, site.store));
             }
             if self.reaching.contains_key(cell)
-                && !copied.contains(cell)
                 && let Source::Member(Key::Literal(key), _, value, side) = source
+                && !protects(*cell, key)
                 && matches!(value.as_ref(), Source::Stored(..))
                 && self.allows(*cell, *site, Side::Both)
             {
@@ -62,7 +76,7 @@ impl Usage {
         if !self.lists.is_empty() {
             for (cell, keys) in paths.application_fields() {
                 if let [key] = keys.as_slice()
-                    && !copied.contains(&cell)
+                    && !protects(cell, key)
                     && let Some(sites) = self.reaching.get(&cell)
                 {
                     for site in sites {

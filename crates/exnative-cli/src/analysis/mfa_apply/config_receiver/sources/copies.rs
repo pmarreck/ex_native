@@ -5,11 +5,18 @@ use super::{Key, Path, Paths, Position, Selection, Side, Source, Sources};
 use std::collections::BTreeSet;
 
 impl Source {
-    pub(in super::super) fn copied_cell(&self) -> Option<usize> {
+    pub(in super::super) fn copied_root(&self) -> Option<&Self> {
         match self {
-            Self::Cell(cell, ..) | Self::Entry(cell, ..) => Some(*cell),
-            Self::Member(_, _, inner, _) | Self::Without(inner, _) => inner.copied_cell(),
+            Self::Cell(..) | Self::Entry(..) => Some(self),
+            Self::Member(_, _, inner, _) | Self::Without(inner, ..) => inner.copied_root(),
             _ => None,
+        }
+    }
+
+    pub(in super::super) fn copied_cell(&self) -> Option<usize> {
+        match self.copied_root()? {
+            Self::Cell(cell, ..) | Self::Entry(cell, ..) => Some(*cell),
+            _ => unreachable!(),
         }
     }
 
@@ -24,20 +31,16 @@ impl Source {
                 continue;
             }
             reached.extend(current.direct_receivers(paths));
-            let (cell, keys, collected) = match &current {
+            let (cell, keys, position) = match &current {
                 Self::Via(inner) => {
                     pending.insert(*inner.clone());
                     continue;
                 }
-                Self::Cell(cell, position, keys, _) => (
-                    cell,
-                    keys.as_slice(),
-                    matches!(position, Some(Position::Collected)),
-                ),
+                Self::Cell(cell, position, keys, _) => (cell, keys.as_slice(), *position),
                 Self::Entry(cell, name, keys)
                     if !keys.is_empty() && keys[0].literal().as_ref() == Some(name) =>
                 {
-                    (cell, &keys[1..], false)
+                    (cell, &keys[1..], None)
                 }
                 _ => continue,
             };
@@ -49,7 +52,13 @@ impl Source {
                 for (depth, key) in keys.iter().enumerate() {
                     incoming = incoming
                         .into_iter()
-                        .flat_map(|source| source.copied_field(key, collected && depth == 0, paths))
+                        .flat_map(|source| {
+                            source.copied_field(
+                                key,
+                                if depth == 0 { position } else { None },
+                                paths,
+                            )
+                        })
                         .collect();
                 }
                 pending.extend(incoming);
@@ -58,7 +67,20 @@ impl Source {
         reached
     }
 
-    fn copied_field(&self, field: &Selection, collected: bool, paths: &Paths) -> Sources {
+    fn copied_field(
+        &self,
+        field: &Selection,
+        position: Option<Position>,
+        paths: &Paths,
+    ) -> Sources {
+        if position == Some(Position::Every) {
+            // A copied middle value is invisible to endpoint lookups.
+            // A loop must still check the original setting it came from.
+            let mut rows = Sources::new();
+            self.matching_rows(field, paths, &mut rows);
+            return rows;
+        }
+        let collected = position == Some(Position::Collected);
         if let Self::Member(name, _, _, side) = self {
             if field.removed.contains(name)
                 || *side == Side::Each

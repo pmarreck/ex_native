@@ -1,4 +1,4 @@
-//! A whole-cell write replaces the previous value. Walk straight-line
+//! A whole-cell write replaces the previous value. Walk sequential
 //! code backwards to find which reads can still see each write. Read
 //! identity follows the snapshot, even if dispatch happens much later.
 use super::super::sources::{Position, Selection, Side};
@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 type Site = *const TypedExpr;
 // The same batch expression can write several distinct settings. Preserve
 // each complete list even if it has no members to trace through a call.
+mod handlers;
 mod list;
+mod recursion;
 mod replacements;
 pub(super) use list::List;
 pub(super) type Lists = BTreeMap<(usize, Site), List>;
@@ -54,6 +56,11 @@ pub(super) struct Usage {
     startup: BTreeMap<usize, Demand>,
 }
 impl Usage {
+    // Whole-row reads have no field selector and set unknown. Retain
+    // startup rows if even one such read can precede the first write.
+    pub(super) fn list_sites(&self, cell: usize) -> Option<(&BTreeSet<Site>, bool)> {
+        Some((self.reaching.get(&cell)?, self.startup.get(&cell)?.unknown))
+    }
     fn record(&mut self, cell: usize, expr: &TypedExpr, after: Demand) {
         self.demand
             .entry((cell, std::ptr::from_ref(expr)))
@@ -124,7 +131,9 @@ pub(super) fn usage(
         .collect();
     let candidates: BTreeSet<_> = writes
         .iter()
-        .filter_map(|(cell, source, _)| matches!(source, Source::Member(..)).then_some(*cell))
+        .filter_map(|(cell, source, _)| {
+            matches!(source, Source::Member(..) | Source::Values(..)).then_some(*cell)
+        })
         .chain(lists.keys().map(|(cell, _)| *cell))
         .collect();
     let mut result = Usage::default();
@@ -142,34 +151,38 @@ pub(super) fn usage(
                             .all(|ty| program.shapes.list_element(*ty).is_some())
                 });
         let mut reads = BTreeMap::<Site, Demand>::new();
-        for summary in summaries.values() {
-            for source in summary.receivers.keys() {
-                let mut source = source;
-                while let Source::Via(inner) = source {
-                    source = inner;
+        let receivers = summaries
+            .values()
+            .flat_map(|s| s.receivers.keys().map(|(source, _)| source));
+        let copies = writes
+            .iter()
+            .filter_map(|(_, source, _)| source.copied_root());
+        for source in receivers.chain(copies) {
+            let mut source = source;
+            while let Source::Via(inner) = source {
+                source = inner;
+            }
+            if let Source::Cell(index, position, keys, Some(site)) = source
+                && *index == cell
+            {
+                // Symbolic helper keys contribute when a caller
+                // instantiates them, just as in Source::receivers.
+                if keys.iter().any(|key| key.unresolved()) {
+                    continue;
                 }
-                if let Source::Cell(index, position, keys, Some(site)) = source
-                    && *index == cell
-                {
-                    // Symbolic helper keys contribute when a caller
-                    // instantiates them, just as in Source::receivers.
-                    if keys.iter().any(|key| key.unresolved()) {
-                        continue;
-                    }
-                    let use_at = reads.entry(*site).or_default();
-                    if let Some(key) = keys.first() {
-                        use_at.fields.insert(key.clone());
-                    } else {
-                        use_at.unknown = true;
-                    }
-                    match position {
-                        Some(Position::Collected) => use_at.last = true,
-                        None => use_at.first = true,
-                        Some(Position::Row(_) | Position::Every) => {
-                            use_at.first = true;
-                            use_at.last = true;
-                            use_at.every = true;
-                        }
+                let use_at = reads.entry(*site).or_default();
+                if let Some(key) = keys.first() {
+                    use_at.fields.insert(key.clone());
+                } else {
+                    use_at.unknown = true;
+                }
+                match position {
+                    Some(Position::Collected) => use_at.last = true,
+                    None => use_at.first = true,
+                    Some(Position::Row(_) | Position::Every) => {
+                        use_at.first = true;
+                        use_at.last = true;
+                        use_at.every = true;
                     }
                 }
             }
@@ -211,7 +224,7 @@ struct Proof<'a> {
     reads: BTreeMap<Site, Demand>,
     writes: Usage,
     relevant: BTreeSet<FunctionId>,
-    active: BTreeSet<FunctionId>,
+    recursion: recursion::Cycles,
     cache: BTreeMap<(FunctionId, Demand), Demand>,
 }
 impl<'a> Proof<'a> {
@@ -228,7 +241,7 @@ impl<'a> Proof<'a> {
                     {
                         relevant.insert(id.clone());
                     }
-                    ExprKind::Call(callee, _) => {
+                    ExprKind::Call(callee, _) | ExprKind::TailCall { target: callee, .. } => {
                         callers
                             .entry(callee.clone())
                             .or_default()
@@ -242,9 +255,6 @@ impl<'a> Proof<'a> {
                         } else {
                             unsupported = true;
                         }
-                    }
-                    ExprKind::TailCall { target, .. } => {
-                        escaped.insert(target.clone());
                     }
                     ExprKind::ActorSpawn { .. }
                     | ExprKind::ActorHibernate { .. }
@@ -262,6 +272,24 @@ impl<'a> Proof<'a> {
             });
             if unsupported {
                 return None;
+            }
+        }
+        // The generated startup loader runs exactly once before entry.
+        // Its writes already contributed to the initial choices. Keep
+        // refusing the proof for a loader called from the program, a
+        // loader that dispatches through this cell, or a call into a
+        // relevant helper (the caller closure below will add it back).
+        if let Some(loader) = &program.prelude
+            && loader != &program.entry
+            && !callers.contains_key(loader)
+            && !escaped.contains(loader)
+        {
+            let mut dispatch = false;
+            program.functions.get(loader)?.body.walk(&mut |e| {
+                dispatch |= reads.contains_key(&std::ptr::from_ref(e));
+            });
+            if !dispatch {
+                relevant.remove(loader);
             }
         }
         let mut pending = relevant.clone();
@@ -286,22 +314,20 @@ impl<'a> Proof<'a> {
             reads,
             writes: Usage::default(),
             relevant,
-            active: BTreeSet::new(),
+            recursion: recursion::Cycles::default(),
             cache: BTreeMap::new(),
         };
-        let startup = proof.call(&program.entry, Demand::default())?;
-        if !startup.unknown {
-            proof.writes.startup.insert(cell, startup);
-            proof.writes.reaching.insert(
-                cell,
-                proof
-                    .writes
-                    .demand
-                    .iter()
-                    .filter_map(|((_, site), usage)| (*usage != Demand::default()).then_some(*site))
-                    .collect(),
-            );
-        }
+        let startup = proof.solve()?;
+        proof.writes.startup.insert(cell, startup);
+        proof.writes.reaching.insert(
+            cell,
+            proof
+                .writes
+                .demand
+                .iter()
+                .filter_map(|((_, site), usage)| (*usage != Demand::default()).then_some(*site))
+                .collect(),
+        );
         // A callback or secondary entry may access the same writer with a
         // different continuation. Require coverage of every relevant body.
         let visited: BTreeSet<_> = proof.cache.keys().map(|(id, _)| id.clone()).collect();
@@ -315,12 +341,11 @@ impl<'a> Proof<'a> {
         if let Some(before) = self.cache.get(&key) {
             return Some(before.clone());
         }
-        if !self.active.insert(id.clone()) {
-            return None;
+        if let Some(estimate) = self.recursion.enter(&key) {
+            return Some(estimate);
         }
-        let before = self.visit(&self.program.functions.get(id)?.body, after);
-        self.active.remove(id);
-        let before = before?;
+        let before = self.visit(&self.program.functions.get(id)?.body, after)?;
+        self.recursion.leave(&key, &before);
         self.cache.insert(key, before.clone());
         Some(before)
     }
@@ -332,15 +357,24 @@ impl<'a> Proof<'a> {
                     after = self.visit(item, after)?;
                 }
             }
-            ExprKind::Call(id, args) => {
+            ExprKind::Call(id, args)
+            | ExprKind::TailCall {
+                target: id, args, ..
+            } => {
                 // A helper whose body is the write itself can be reused.
                 // Keep the demand at each invocation separate.
                 let mut before = self.call(id, after.clone())?;
                 // Visit the getter first to check its children and record
                 // coverage. A direct getter has no other relevant effects.
-                if let Some(read) = self.reads.get(&site) {
+                if let Some(f) = self.program.functions.get(id)
+                    && super::calls::direct_getter(&f.body) == Some(self.cell)
+                {
+                    // Only this invocation's result can create new demand.
+                    // Reading and discarding it does not dispatch through it.
                     before = after.clone();
-                    before.add(read.clone());
+                    if let Some(read) = self.reads.get(&site) {
+                        before.add(read.clone());
+                    }
                 }
                 if let Some(f) = self.program.functions.get(id)
                     && self
@@ -361,19 +395,22 @@ impl<'a> Proof<'a> {
             }
             ExprKind::Case {
                 subjects, clauses, ..
-            } if clauses.len() == 1 => {
-                let clause = &clauses[0];
-                if clause
-                    .checks
-                    .iter()
-                    .flat_map(|c| c.expressions())
-                    .chain(&clause.guards)
-                    .chain(clause.bindings.iter().map(|(_, v)| v))
-                    .any(|v| self.touches(v))
-                {
-                    return None;
+            } if !clauses.is_empty() => {
+                let mut before = Demand::default();
+                for clause in clauses {
+                    if clause
+                        .checks
+                        .iter()
+                        .flat_map(|c| c.expressions())
+                        .chain(&clause.guards)
+                        .chain(clause.bindings.iter().map(|(_, v)| v))
+                        .any(|v| self.touches(v))
+                    {
+                        return None;
+                    }
+                    before.add(self.visit(&clause.body, after.clone())?);
                 }
-                after = self.visit(&clause.body, after)?;
+                after = before;
                 for input in subjects.iter().rev() {
                     after = self.visit(input, after)?;
                 }
@@ -413,6 +450,46 @@ impl<'a> Proof<'a> {
                     after = self.visit(arg, after)?;
                 }
             }
+            ExprKind::TryHandle {
+                body,
+                success,
+                rescues,
+                caught,
+            } => {
+                let mut handlers = Demand::default();
+                for handler in rescues
+                    .iter()
+                    .map(|r| &r.body)
+                    .chain(caught.iter().map(|(_, h)| h.as_ref()))
+                {
+                    handlers.add(self.visit(handler, after.clone())?);
+                }
+                let normal = match success {
+                    Some(success) => self.visit(success, after)?,
+                    None => Demand::default(),
+                };
+                after = self.protected(body, normal, &handlers)?;
+            }
+            ExprKind::ListAccess(_, value) => after = self.visit(value, after)?,
+            ExprKind::ListEndpoint { list, default, .. } => {
+                // List.first/2 and List.last/2 evaluate both arguments,
+                // even when there is an element. Visit in reverse order.
+                if let Some(fallback) = default {
+                    after = self.visit(fallback, after)?;
+                }
+                after = self.visit(list, after)?;
+            }
+            ExprKind::ForReduce {
+                source,
+                initial,
+                body,
+                ..
+            } => {
+                // The first generator runs before the reducer seed.
+                after.add(self.nested_reads(body)?);
+                after = self.visit(initial, after)?;
+                after = self.visit(source, after)?;
+            }
             ExprKind::ForCollect { body, seed, .. } => {
                 // The seed and outermost source are evaluated once, even
                 // if the loop body never runs. A nested writer inside a
@@ -444,7 +521,9 @@ impl<'a> Proof<'a> {
         let mut effect = false;
         expr.walk(&mut |e| {
             effect |= match &e.kind {
-                ExprKind::Call(id, _) => self.relevant.contains(id),
+                ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. } => {
+                    self.relevant.contains(id)
+                }
                 ExprKind::EnvBatchWrite { cells, .. } => cells.iter().any(|(c, _)| *c == self.cell),
                 ExprKind::EnvWrite { cell, .. } => *cell == self.cell,
                 ExprKind::EnvRead { cell, .. } if *cell == self.cell => {

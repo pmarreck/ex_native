@@ -209,7 +209,7 @@ impl<'a> Trace<'a, '_> {
                 Some(ExprKind::Tuple(fields)) => fields.as_slice(),
                 _ => &[],
             };
-            for (receiver, &span) in &summary.receivers {
+            for ((receiver, site), &span) in &summary.receivers {
                 let origins = receiver.resolve_with(&args, self.paths, &|index, layout, values| {
                     self.overlay_argument(
                         index.and_then(|i| fields.get(i)),
@@ -219,7 +219,7 @@ impl<'a> Trace<'a, '_> {
                     )
                 });
                 for origin in origins {
-                    self.receivers.entry(origin).or_insert(span);
+                    self.receivers.entry((origin, *site)).or_insert(span);
                 }
             }
         }

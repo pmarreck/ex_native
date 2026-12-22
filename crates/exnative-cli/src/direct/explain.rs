@@ -5,6 +5,13 @@ use exnative_syntax::aliases::Role;
 use serde_json::json;
 pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Result<String> {
     let mut report = serde_json::to_value(&program.reachability)?;
+    report["source_aliases"] = source_aliases(program, files).into();
+    serde_json::to_string_pretty(&report)
+}
+
+// The same table accompanies emitted source and the interactive report.
+// Keep it separate from runtime metadata and generated Rust.
+pub(crate) fn source_aliases(program: &Program, files: &[References]) -> Vec<serde_json::Value> {
     let mut occurrences = Vec::new();
     let written: std::collections::BTreeSet<_> = program
         .application_env
@@ -118,12 +125,12 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
                 // knows which nested field receives this particular alias.
                 let selected = || {
                     refs.boot.iter().chain(refs.settings.iter().map(|(_, write)| write)).find_map(|write| {
-                        if !fact.assumed && let Some(field) = write.pair_sites.get(&site)
+                        if !fact.assumed && let Some(field) = write.element_sites.get(&site)
                             && let [app, key] = write.path.as_slice()
                             && project::runtime::last_setting(files, &write.path).is_some_and(|(_, w)| std::ptr::eq(w, write))
                             && program.application_env.iter().any(|cell| {
                                 matches!(&cell.name, EnvKey::Application(a, k) if a == app && k == key)
-                                    && cell.pair_receivers.get(field) == Some(module)
+                                    && cell.element_receivers.get(field) == Some(module)
                             })
                         { return Some(write.path.as_slice()); }
                         let BootValue::Choices(names) = &write.value else {
@@ -155,6 +162,5 @@ pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Re
             }
         }
     }
-    report["source_aliases"] = occurrences.into();
-    serde_json::to_string_pretty(&report)
+    occurrences
 }

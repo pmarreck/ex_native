@@ -10,7 +10,7 @@ mod entry;
 mod enumerable;
 mod explain;
 mod exports;
-pub(crate) use explain::explain;
+pub(crate) use explain::{explain, source_aliases};
 mod expressions;
 mod float_frames;
 mod function;

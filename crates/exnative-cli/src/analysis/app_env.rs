@@ -30,7 +30,7 @@ mod operation;
 pub use operation::EnvOp;
 mod cell;
 #[cfg(feature = "independent")]
-pub(super) use cell::WrittenAtom;
+pub(super) use cell::{DeferredDirectory, WrittenAtom};
 pub use cell::{EnvCell, EnvKey};
 pub(super) use cell::{ReceiverOrigins, ReceiverSource};
 
@@ -453,13 +453,19 @@ impl Analyzer<'_> {
             #[cfg(feature = "independent")]
             written_by_application: false,
             #[cfg(feature = "independent")]
+            keyword_assignments: None,
+            #[cfg(feature = "independent")]
+            keyword_read: false,
+            #[cfg(feature = "independent")]
+            deferred_directories: Default::default(),
+            #[cfg(feature = "independent")]
             replaced_defaults: Default::default(),
             #[cfg(feature = "independent")]
             written_receivers: Default::default(),
             #[cfg(feature = "independent")]
             application_writes: Default::default(),
             module_receivers: Default::default(),
-            pair_receivers: Default::default(),
+            element_receivers: Default::default(),
             keyword_receivers: Default::default(),
             name: env_key.clone(),
             layout,

@@ -4,7 +4,9 @@
 build_independent_program() {
   local package=$1 artifacts="$PWD/cargo-target"
   local binary="$artifacts/debug/exnative-application"
-  cargo build --offline --frozen --manifest-path "$package/Cargo.toml" \
+  # Each fixture requires a fresh application. Keep Cargo's shared
+  # dependencies, but skip rustc's per-application incremental cache.
+  CARGO_INCREMENTAL=0 cargo build --offline --frozen --manifest-path "$package/Cargo.toml" \
     --target-dir "$artifacts" --message-format=json-render-diagnostics >"$package/build.jsonl"
   jq -se --arg manifest "$PWD/$package/Cargo.toml" --arg binary "$binary" '
     [.[] | select(.reason == "compiler-artifact" and .target.name == "exnative-application")] |

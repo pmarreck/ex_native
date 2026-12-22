@@ -339,7 +339,7 @@ pub(crate) enum BootValue {
 
 #[derive(Clone)]
 pub(crate) struct BootWrite {
-    pub(crate) pair_sites: BTreeMap<(usize, usize), (usize, usize)>,
+    pub(crate) element_sites: BTreeMap<(usize, usize), (usize, Option<usize>)>,
     pub(crate) path: Vec<String>,
     pub(crate) value: BootValue,
     pub(crate) optional: bool,

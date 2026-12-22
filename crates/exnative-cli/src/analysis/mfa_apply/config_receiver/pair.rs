@@ -281,8 +281,8 @@ impl Analyzer<'_> {
             ));
         }
         self.env.cells[cell]
-            .pair_receivers
-            .insert(field, atom.clone());
+            .element_receivers
+            .insert((field.0, Some(field.1)), atom.clone());
         Ok(Some(atom))
     }
 }
@@ -388,9 +388,21 @@ impl Analyzer<'_> {
     // A heterogeneous keyword list has one element layout. Its selected
     // entry can be more precise, but only for an immutable configured list.
     pub(super) fn keyword_input<'b>(
-        &self,
+        &'b self,
         expr: &'b TypedExpr,
     ) -> Option<(&'b TypedExpr, &'b String)> {
+        let (list, key) = self.keyword_operands(expr)?;
+        let key = match &key.kind {
+            ExprKind::Atom(key) => key,
+            _ => self
+                .shapes
+                .exact_atoms(key.ty)
+                .filter(|names| names.len() == 1)?
+                .first()?,
+        };
+        Some((list, key))
+    }
+    fn keyword_operands<'b>(&self, expr: &'b TypedExpr) -> Option<(&'b TypedExpr, &'b TypedExpr)> {
         let (list, key) = match &expr.kind {
             ExprKind::KeywordGet { list, key, .. } => (&**list, &**key),
             ExprKind::Call(id, args)
@@ -410,11 +422,50 @@ impl Analyzer<'_> {
             }
             _ => return None,
         };
-        let ExprKind::Atom(key) = &key.kind else {
-            return None;
-        };
         Some((list, key))
     }
+    // A computed fetch! can return only a first matching value. A
+    // missing key raises. For get, a missing key would return the
+    // fallback, so require every possible key to be present.
+    #[cfg(feature = "independent")]
+    pub(super) fn computed_keywords(
+        &self,
+        expr: &TypedExpr,
+    ) -> Option<(usize, BTreeMap<String, String>)> {
+        if self.target != crate::analysis::Target::Actor || self.keyword_input(expr).is_some() {
+            return None;
+        }
+        let (list, key) = self.keyword_operands(expr)?;
+        let keys = self
+            .read_key_choices(key)
+            .or_else(|| self.shapes.exact_atoms(key.ty).cloned());
+        let source = self.pair_list(list)?;
+        let mut entries = BTreeMap::new();
+        for item in self
+            .fixed_pairs(source.cell)?
+            .get(source.offset..source.end)?
+        {
+            let ExprKind::Tuple(pair) = &item.kind else {
+                return None;
+            };
+            let [k, v] = pair.as_slice() else { return None };
+            let ExprKind::Atom(k) = &k.kind else {
+                return None;
+            };
+            if entries.contains_key(k) || keys.as_ref().is_some_and(|set| !set.contains(k)) {
+                continue;
+            }
+            let ExprKind::Atom(value) = &v.kind else {
+                return None;
+            };
+            entries.insert(k.clone(), value.clone());
+        }
+        if matches!(expr.kind, ExprKind::KeywordGet { .. }) && entries.len() != keys?.len() {
+            return None;
+        }
+        (!entries.is_empty()).then_some((source.cell, entries))
+    }
+
     fn fixed_keyword(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
         let (list, key) = self.keyword_input(expr)?;
         let source = self.pair_list(list)?;
@@ -444,6 +495,10 @@ impl Analyzer<'_> {
         if let Some((cell, key)) = self.startup_keyword(expr) {
             return Some((cell, ReceiverSource::Startup { key }));
         }
+        #[cfg(feature = "independent")]
+        if let Some((cell, key)) = self.written_keyword(expr) {
+            return Some((cell, ReceiverSource::Written { key, direct: true }));
+        }
         let (cell, key, atom) = self.fixed_keyword(expr)?;
         Some((cell, ReceiverSource::Fixed { key, atom }))
     }
@@ -458,6 +513,18 @@ impl Analyzer<'_> {
         #[cfg(feature = "independent")]
         if let Some((cell, key)) = self.startup_keyword(expr) {
             return self.startup_keyword_type(cell, key);
+        }
+        #[cfg(feature = "independent")]
+        if let Some((cell, key)) = self.written_keyword(expr) {
+            return self.written_keyword_type(cell, &key);
+        }
+        #[cfg(feature = "independent")]
+        if let Some((_, fields)) = self.computed_keywords(expr) {
+            let members = fields
+                .values()
+                .map(|v| self.shapes.atom(v))
+                .collect::<Vec<_>>();
+            return Some(self.shapes.union(members));
         }
         let (_, _, atom) = self.fixed_keyword(expr)?;
         Some(self.shapes.atom(&atom))

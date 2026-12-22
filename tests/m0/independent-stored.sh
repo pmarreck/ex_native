@@ -391,15 +391,20 @@ defmodule MyApp do
     Application.put_env(:my_app, :backup, read(:router))
     invoke()
   end
+  def initial, do: invoke()
 end
 EX
 for target in native actor; do
   exn check copied-settings --"$target"
-  # Identical atoms also appear under middle and under the backup
-  # label. Only source and router provide a callable handler.
+  # The first call uses the source setting. The second uses the literal
+  # in Keyword.put. Both overwrite the initial router before dispatch.
   exn explain-reachability copied-settings --"$target" |
-    jq -e '[.source_aliases[] | select(.config_receiver) | [.line, .column, .atom]] | sort ==
-      [[2,35,"Elixir.MyApp.Handler"], [4,35,"Elixir.MyApp.Handler"]]'
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+      [.line, .column, .atom, .config_receiver, .receiver_argument]] | sort ==
+      [[2,35,"Elixir.MyApp.Handler",true,false], [11,48,"Elixir.MyApp.Handler",false,true]]'
+  exn explain-reachability copied-settings --"$target" --entry MyApp.initial/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver) | [.line, .column, .atom]] ==
+      [[4,35,"Elixir.MyApp.Handler"]]'
   for entry in last selected cycle; do
     setting=backup
     if [[ $entry == last ]]; then setting=source; fi
@@ -412,6 +417,18 @@ for target in native actor; do
       (.message | startswith("configuration names module Missing.Handler\n(config :my_app, :" + $setting + ", key path [:handler])"))'
   done
 done
+
+sed -i 's/:router, handler: MyApp.Handler/:router, handler: Missing.Startup/' copied-settings/config/config.exs
+for target in native actor; do
+  exn check copied-settings --"$target"
+  if exn check copied-settings --"$target" --entry MyApp.initial/0 --diagnostics json >stdout 2>stderr; then
+    echo "accepted the initial missing router ($target)" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e '.code == "EXN-CONFIG-MODULE" and
+    (.message | startswith("configuration names module Missing.Startup\n(config :my_app, :router, key path [:handler])"))'
+done
+sed -i 's/:router, handler: Missing.Startup/:router, handler: MyApp.Handler/' copied-settings/config/config.exs
 
 cat >copied-settings/config/runtime.exs <<'EX'
 import Config

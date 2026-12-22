@@ -1322,3 +1322,35 @@ models. Recursive diffs and Nix path hashes matched for 452 reference
 and comparison output pairs and 40 Cargo product and script pairs.
 Two preliminary comparison outputs matched as well. Their timings are
 excluded. Every program, worker count and rejection check still runs.
+
+### Fresh application builds on Linux AMD64
+
+The independent test helper shares a Cargo target directory. Each
+fixture has to produce a fresh application from its own manifest.
+Set `CARGO_INCREMENTAL=0` on that Cargo invocation only. This avoids
+writing rustc incremental state while retaining the shared dependency
+artifacts and the full development profile. The harness checks the
+manifest, executable and freshness for every build. The setup check
+uses a distinct failure status so a missing environment setting cannot
+satisfy a test for a rejected artifact.
+
+The sample comprises kept-native, module-exports-native,
+server-supervisor-choice, server-forwarded-callback,
+server-system-replace-wide and server-alias-packets. Use the project
+source script and the same compiler in each pair. Each sample starts
+with a new target directory shared between its six applications.
+Run the old helper, new helper, new helper and old helper in order,
+three times per profile. The table sums user and system CPU seconds
+for six samples per helper with three Cargo jobs. The percentage
+applies to these fixtures only.
+
+| Profile | Prior helper | New helper | Reduction |
+| --- | ---: | ---: | ---: |
+| default | 252.626 | 196.913 | 22.1% |
+| safe | 265.230 | 214.737 | 19.0% |
+
+All 144 builds produced fresh binaries with matching features, debug
+assertions, overflow checks and full debug information. Each sample
+checked for incremental files in the old build and their absence in
+the new one. All actor tests checked both streams with one, two and
+four workers. The 144 output and error pairs matched the reference.

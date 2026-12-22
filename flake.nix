@@ -1185,7 +1185,7 @@
         # Publish generated Elixir separately from the tested programs.
         # The comparison reads these sources only after compilation has
         # succeeded without an Elixir executable.
-        outputs = [ "out" "scriptSources" ];
+        outputs = [ "out" "scriptSources" ] ++ pkgs.lib.optional (name == "project-source") "roleReports";
         nativeBuildInputs = [ independentCompiler rust pkgs.jq ];
       } ''
         export CARGO_HOME="$TMPDIR/cargo"
@@ -1545,7 +1545,35 @@
         "string-io-get-until ${./tests/project/string-io-get-until/get_until.ex} actor NativeStringIoGetUntil.main"
       ];
       projectSourceNative = independentTest "project-source" projectSourceScript
-        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${dynamicRegexPcre2.out}/lib ${pkgs.lib.concatStringsSep " " projectSourceArgs}" "";
+        "rust ${supervisorVariants} ${dynamicFloatShort}/lib ${dynamicRegexPcre2.out}/lib ${pkgs.lib.concatStringsSep " " projectSourceArgs}" ''
+          mkdir "$roleReports"
+          while read -r name _; do
+            cp "$name/source-aliases.json" "$roleReports/$name.json"
+            if grep -Ern 'AtomSet|atom_set|source_aliases|config_receiver|receiver_argument|written_receivers' "$name/src"; then
+              echo "compiler analysis escaped into generated Rust for $name" >&2
+              exit 1
+            else
+              test "$?" = 1
+            fi
+          done <${projectSourceManifest}
+        '';
+      projectSourceManifest = pkgs.writeText "project-source-programs" (pkgs.lib.concatMapStrings (line: line + "\n") projectSourceArgs);
+      # This comparison consumes reports after compilation. The compiler
+      # and application derivations have no reference to either oracle.
+      projectRoleOracle = pkgs.runCommand "exnative-project-role-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/parser/project_roles.exs} ${projectSourceManifest} ${parserCorpusTests} ${parserAliasOracle}/tests.txt > "$out"
+      '';
+      projectRoleComparison = pkgs.runCommand "exnative-project-role-comparison" {
+        nativeBuildInputs = [ pkgs.jq ];
+        passthru = { inherit projectRoleOracle; };
+      } ''
+        bash ${./tests/parser/project-roles.sh} ${./tests/parser/project-roles.jq} ${projectRoleOracle} ${projectSourceNative.roleReports}
+        touch "$out"
+      '';
       # Keep the same Elixir compiler and fresh VM per entry. Partition by
       # stable name so a new fixture doesn't invalidate every reference.
       projectSourceOracle =
@@ -1585,7 +1613,7 @@
         touch "$out"
       '';
       independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
-        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh} ${./tests/m0/independent-destinations.sh} ${./tests/m0/independent-branches.sh} ${./tests/m0/independent-stored.sh} ${./tests/m0/independent-overwrite.sh}"
+        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh} ${./tests/m0/independent-destinations.sh} ${./tests/m0/independent-branches.sh} ${./tests/m0/independent-stored.sh} ${./tests/m0/independent-overwrite.sh} ${./tests/m0/independent-positions.sh}"
         ''cp forwarded.out "$out"'';
       independentProjectFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
@@ -1639,6 +1667,7 @@
         test -f ${applicationComparison}
         test -f ${erlangSourceComparison}
         test -f ${projectSourceComparison}
+        test -f ${projectRoleComparison}
         test -f ${independentEnumerable}
         # The installed compiler's closure cannot reveal a VM used to
         # generate its tables. Check both builds, including the labeled CLI.
@@ -1670,7 +1699,7 @@
             ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
             ++ pkgs.lib.concatMap builtins.attrValues closureFamilies)}
         bash ${./nix/derivation-closure.sh} roots > inputs
-        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-windows-amd64-frontend-fixture|exnative-frontend|exnative-compiled-frontend|exnative-parser-oracle|exnative-parser-alias-join-frames|exnative-evaluator-recordings|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
+        if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-windows-amd64-frontend-fixture|exnative-frontend|exnative-compiled-frontend|exnative-(parser(-alias)?|project-(source|role))-oracle|exnative-parser-alias-join-frames|exnative-evaluator-recordings|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
           exit 1
         fi
@@ -10764,7 +10793,7 @@
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';
-        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison registryComparison erlangSourceComparison projectSourceComparison independentStandalone independentProjects independentEnumerable;
+        inherit caPilot upstreamDirect upstreamDirectComparison applicationComparison reportComparison registryComparison erlangSourceComparison projectSourceComparison projectRoleComparison independentStandalone independentProjects independentEnumerable;
       };
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {

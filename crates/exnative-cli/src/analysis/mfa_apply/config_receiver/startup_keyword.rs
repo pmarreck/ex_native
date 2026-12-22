@@ -34,14 +34,24 @@ impl Analyzer<'_> {
         let EnvKey::Application(app, setting) = &entry.name else {
             return None;
         };
-        if self
-            .project
-            .mutable_settings
-            .as_ref()?
-            .contains(&(app.clone(), setting.clone()))
+        if entry.written_by_application
+            || self
+                .project
+                .mutable_settings
+                .as_ref()?
+                .contains_key(&(app.clone(), setting.clone()))
         {
             return None;
         }
+        self.startup_supplies(*cell, key)
+            .then(|| (*cell, key.clone()))
+    }
+
+    pub(super) fn startup_supplies(&self, cell: usize, key: &str) -> bool {
+        let entry = &self.env.cells[cell];
+        let EnvKey::Application(app, setting) = &entry.name else {
+            return false;
+        };
         // A missing key can reach Keyword.get's fallback unless the
         // loader always sets it. A later replacement of the parent
         // invalidates that proof, even when the replacement is optional.
@@ -64,30 +74,33 @@ impl Analyzer<'_> {
             }
         }
         if !written || (!assigned && !preserves_initial) {
-            return None;
+            return false;
         }
         if assigned {
-            return Some((*cell, key.clone()));
+            return true;
         }
 
         // An optional write is also safe if this exact key starts
         // with an atom. The joined choices include that initial value.
-        let ExprKind::List { items, tail: None } = &entry.initial.as_ref()?.kind else {
-            return None;
+        let Some(ExprKind::List { items, tail: None }) = entry.initial.as_ref().map(|e| &e.kind)
+        else {
+            return false;
         };
         for item in items {
             let ExprKind::Tuple(pair) = &item.kind else {
-                return None;
+                return false;
             };
-            let [k, v] = pair.as_slice() else { return None };
+            let [k, v] = pair.as_slice() else {
+                return false;
+            };
             if matches!(&k.kind,ExprKind::Atom(name) if name==key) {
                 let ExprKind::Atom(_) = &v.kind else {
-                    return None;
+                    return false;
                 };
-                return Some((*cell, key.clone()));
+                return true;
             }
         }
-        None
+        false
     }
 
     pub(super) fn startup_keyword_type(&mut self, cell: usize, key: String) -> Option<Type> {
@@ -109,7 +122,8 @@ impl Project {
     // Entry analysis can encounter a read before a later write, and
     // equal storage layouts cannot prove that the value stayed fixed.
     // Inspect reached code and withdraw the proof for each such cell.
-    // Each additional pass excludes at least one more configured key.
+    // Each extra pass discovers a setting, loses a guaranteed key,
+    // or widens the possible names for a key in the finite input.
     pub(crate) fn analyze_configured(
         &mut self,
         definitions: &[Function],
@@ -119,27 +133,31 @@ impl Project {
         self.mutable_settings = Some(Default::default());
         loop {
             let program = crate::analysis::analyze(definitions, self, entry.clone(), target)?;
-            if !self
-                .runtime_writes
-                .iter()
-                .any(|write| write.path.len() == 3)
-            {
-                return Ok(program);
-            }
-            let excluded = self.mutable_settings.as_mut().expect("configured analysis");
-            let count = excluded.len();
+            let settings = self.mutable_settings.as_mut().expect("configured analysis");
+            let mut changed = false;
             for cell in &program.application_env {
                 if cell.written_by_application
                     && let EnvKey::Application(app, key) = &cell.name
-                    && self
-                        .runtime_writes
-                        .iter()
-                        .any(|w| matches!(w.path.as_slice(),[a,k,_] if a==app && k==key))
+                    && (cell.keyword_read
+                        || self
+                            .runtime_writes
+                            .iter()
+                            .any(|w| matches!(w.path.as_slice(), [a,k,_] if a==app && k==key)))
                 {
-                    excluded.insert((app.clone(), key.clone()));
+                    let id = (app.clone(), key.clone());
+                    let writes = cell.keyword_assignments.clone().unwrap_or_default();
+                    match settings.entry(id) {
+                        std::collections::btree_map::Entry::Vacant(slot) => {
+                            slot.insert(writes);
+                            changed = true;
+                        }
+                        std::collections::btree_map::Entry::Occupied(mut slot) => {
+                            changed |= super::written_keyword::merge(slot.get_mut(), writes);
+                        }
+                    }
                 }
             }
-            if excluded.len() == count {
+            if !changed {
                 return Ok(program);
             }
         }

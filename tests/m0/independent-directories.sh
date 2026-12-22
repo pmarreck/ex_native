@@ -320,13 +320,11 @@ for write in 'Application.put_env(:my_app, :options, directory: MyApp.Other, lab
   # parser corpus: captured directory-writes
   sed '/^    first =/i\    '"$write" nested/lib/main.ex >changed/lib/main.ex
   capture_parser_source directory-writes changed/lib/main.ex
-  if exn check changed --actor --diagnostics json >stdout 2>stderr; then
-    echo "accepted stale startup directory after $write" >&2
-    exit 1
-  fi
-  tail -n1 stderr | jq -e '.code=="EXN-GENSERVER" and .message=="expected a known set of via directories"'
+  sed 's/MyApp.Handler/MyApp.Other/g;s/:handler)/:options, key path [:directory])/' expected-config-error >expected
+  reject_directory "the changed directory after $write" changed
 done
 
+sed 's/MyApp.Handler/MyApp.Missing/g;s/:handler)/:options, key path [:directory])/' expected-config-error >expected
 sed -i 's/MyApp.Second/MyApp.Missing/' nested/config/runtime.exs
 reject_directory 'a missing nested startup choice' nested
 sed -i 's/MyApp.Missing/String.to_atom(System.get_env("DIR", "Elixir.MyApp.Directory"))/' nested/config/runtime.exs
@@ -375,3 +373,188 @@ for workers in 1 2 4; do
   test ! -s stderr
   printf '%s\n' put batch | diff -u - actual
 done
+
+# An address saved before a change uses its original directory. The
+# current lookup must use the first directory in the new list, even
+# when the same field appears twice or an adjacent label is missing.
+mkdir -p updates/{config,lib}
+cp directories/mix.exs updates/
+cat >updates/config/config.exs <<'EX'
+import Config
+config :my_app, :options, directory: MyApp.Directory, label: MyApp.Second
+EX
+cat >updates/lib/main.ex <<'EX'
+defmodule MyApp.Directory do
+  def whereis_name(key) do
+    IO.inspect({:original, key})
+    self()
+  end
+end
+defmodule MyApp.Second do
+  def whereis_name(key) do
+    IO.inspect({:second, key})
+    self()
+  end
+end
+defmodule MyApp do
+  def lookup(address), do: GenServer.whereis(address)
+  def query do
+    key = :directory
+    dir = Keyword.fetch!(Application.fetch_env!(:my_app, :options), key)
+    IO.inspect(lookup({:via, dir, :fetch}) == self())
+    get = Keyword.get(Application.fetch_env!(:my_app, :options), :directory)
+    IO.inspect(GenServer.whereis({:via, get, :get}) == self())
+    IO.inspect(GenServer.whereis({:via, Application.fetch_env!(:my_app, :options)[:directory], :access}) == self())
+  end
+  def replace do
+    Application.put_env(:my_app, :options, directory: MyApp.Second, label: Missing.Data, directory: Missing.Shadowed)
+    query()
+  end
+  def main do
+    saved = Application.fetch_env!(:my_app, :options)[:directory]
+    replace()
+    IO.inspect(lookup({:via, saved, :saved}) == self())
+    Application.put_all_env(my_app: [options: [directory: MyApp.Directory, label: MyApp.Second]])
+    query()
+  end
+  def unknown do
+    Application.put_env(:my_app, :options, directory: String.to_atom(System.get_env("DIRECTORY", "Elixir.MyApp.Second")))
+    query()
+  end
+  def maybe do
+    if System.get_env("CHANGE") == "yes" do
+      Application.put_env(:my_app, :options, directory: MyApp.Second)
+    else
+      :ok
+    end
+    query()
+  end
+  def earlier do
+    dir = Application.fetch_env!(:my_app, :options)[:directory]
+    Application.put_env(:my_app, :options, directory: Missing.After)
+    IO.inspect(GenServer.whereis({:via, dir, :saved}) == self())
+  end
+  def overwritten do
+    Application.put_env(:my_app, :options, directory: String.to_atom(System.get_env("DIRECTORY", "Elixir.Missing.Stale")))
+    replace()
+  end
+  def mixed do
+    Application.put_env(:my_app, :options, directory: String.to_atom(System.get_env("DIRECTORY", "Elixir.Missing.Stale")))
+    dir = if System.get_env("CHANGE") == "yes", do: Application.fetch_env!(:my_app, :options)[:directory], else: MyApp.Second
+    GenServer.whereis({:via, dir, :choice})
+  end
+  def omitted do
+    Application.put_env(:my_app, :options, label: MyApp.Second)
+    dir = Application.fetch_env!(:my_app, :options)[:directory]
+    GenServer.whereis({:via, dir, :omitted})
+  end
+  def computed do
+    key = String.to_atom(System.get_env("KEY", "directory"))
+    dir = Keyword.fetch!(Application.fetch_env!(:my_app, :options), key)
+    IO.inspect(lookup({:via, dir, :computed}) == self())
+  end
+end
+EX
+exn emit-rust updates --actor --out-dir changed-address
+build_independent_program changed-address
+cat >expected <<'OUT'
+{:second, :fetch}
+true
+{:second, :get}
+true
+{:second, :access}
+true
+{:original, :saved}
+true
+{:original, :fetch}
+true
+{:original, :get}
+true
+{:original, :access}
+true
+OUT
+for workers in 1 2 4; do
+  env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" \
+    changed-address/target/debug/exnative-application >actual 2>stderr
+  test ! -s stderr
+  diff -u expected actual
+done
+jq -e '[.[] | select(.config_receiver or .receiver_argument) |
+  [.line,.column,.atom,.config_receiver,.receiver_argument]] | sort ==
+  [[2,38,"Elixir.MyApp.Directory",true,false],
+   [24,55,"Elixir.MyApp.Second",false,true],
+   [31,59,"Elixir.MyApp.Directory",false,true],
+   [57,114,"Elixir.MyApp.Second",false,true]]' changed-address/source-aliases.json
+
+# The explicit alternative in mixed/0 is a receiver in the source,
+# regardless of which entry is run. Check it alongside reached writes.
+check_update() {
+  exn explain-reachability updates --actor --entry "MyApp.$1/0" |
+    jq -e --argjson expected "$2" '
+      [.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line,.column,.atom]] | sort == ($expected + [[57,114,"Elixir.MyApp.Second"]])'
+}
+reject_update() {
+  if exn check updates --actor --entry "MyApp.$1/0" --diagnostics json >stdout 2>stderr; then
+    echo "accepted an invalid configured directory in $1" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+  diff -u expected actual
+}
+check_update earlier '[[2,38,"Elixir.MyApp.Directory"]]'
+check_update overwritten '[[24,55,"Elixir.MyApp.Second"]]'
+check_update maybe '[[2,38,"Elixir.MyApp.Directory"],[40,57,"Elixir.MyApp.Second"]]'
+sed 's|config/runtime.exs|An application write|;s/:directory)/:options, key path [:directory])/' expected-unbounded-directory >expected
+reject_update unknown
+reject_update mixed
+echo 'error[EXN-GENSERVER]: expected a known set of via directories' >expected
+reject_update omitted
+
+# Keyword.fetch! only returns values for existing keys. Both names can
+# supply the module, even though the second is data under a fixed key.
+check_update computed '[[2,38,"Elixir.MyApp.Directory"],[2,62,"Elixir.MyApp.Second"]]'
+exn emit-rust updates --actor --entry MyApp.computed/0 --out-dir computed-address
+build_independent_program computed-address
+for workers in 1 2 4; do
+  for key in label directory; do
+    env -i PATH=/unavailable KEY="$key" EXN_WORKER_THREADS="$workers" \
+      computed-address/target/debug/exnative-application >actual 2>stderr
+    test ! -s stderr
+    name=original
+    if [[ $key == label ]]; then name=second; fi
+    printf '{:%s, :computed}\ntrue\n' "$name" | diff -u - actual
+  done
+done
+sed -i 's/label: MyApp.Second/label: Missing.Label/' updates/config/config.exs
+sed 's/MyApp.Handler/Missing.Label/g;s/:handler)/:options, key path [:label])/' expected-config-error >expected
+reject_update computed
+check_update earlier '[[2,38,"Elixir.MyApp.Directory"]]'
+
+# A numeric sibling widens the list but cannot supply a directory.
+# A numeric directory shadows the later atom and must fail closed.
+sed -i 's/label: Missing.Label/retries: 3/' updates/config/config.exs
+sed -i 's/label: Missing.Data, directory: Missing.Shadowed/retries: 1, directory: Missing.Shadowed/' updates/lib/main.ex
+check_update replace '[[24,55,"Elixir.MyApp.Second"]]'
+sed -i 's/directory: MyApp.Second, retries: 1/directory: 42, retries: 1/' updates/lib/main.ex
+echo 'error[EXN-GENSERVER]: expected a known set of via directories' >expected
+reject_update replace
+sed -i 's/directory: 42, retries: 1/directory: MyApp.Second, label: Missing.Data/' updates/lib/main.ex
+sed -i 's/retries: 3/label: Missing.Label/' updates/config/config.exs
+
+# A definite overwrite removes the missing startup receiver. A saved
+# read or a conditional assignment still needs it.
+sed -i 's/directory: MyApp.Directory/directory: Missing.Startup/' updates/config/config.exs
+check_update replace '[[24,55,"Elixir.MyApp.Second"]]'
+sed 's/MyApp.Handler/Missing.Startup/g;s/:handler)/:options, key path [:directory])/' expected-config-error >expected
+reject_update maybe
+reject_update main
+
+# The same overwrite rules apply after a separate runtime loader.
+cat >updates/config/runtime.exs <<'EX'
+import Config
+config :my_app, :options, directory: Missing.Boot
+EX
+check_update replace '[[24,55,"Elixir.MyApp.Second"]]'
+sed 's/MyApp.Handler/Missing.Boot/g;s/:handler)/:options, key path [:directory])/' expected-config-error >expected
+reject_update maybe

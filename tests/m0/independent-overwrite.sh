@@ -14,6 +14,9 @@ cat >overwrite/config/config.exs <<'EX'
 import Config
 config :my_app, :router, handler: Missing.Default, label: MyApp.Handler
 config :my_app, :other, handler: Missing.Second
+config :my_app, :mods, [MyApp.Handler, Missing.Raw]
+config :my_app, :identical, [MyApp.Handler, MyApp.Handler]
+config :my_app, :reverse, [Missing.Raw, MyApp.Handler]
 EX
 cat >overwrite/lib/main.ex <<'EX'
 defmodule MyApp.Handler do
@@ -137,6 +140,11 @@ defmodule MyApp do
     all(input())
     set_list([handler: MyApp.Handler, handler: MyApp.Handler, handler: MyApp.Handler])
     all(input())
+    labels()
+    via(input(), :handler)
+    for mod <- selected(input(), :handler), reduce: :ok do
+      _ -> invoke(mod)
+    end
     :ok
   end
 
@@ -183,6 +191,148 @@ defmodule MyApp do
     opts = input()
     labels()
     all(opts)
+  end
+
+  defp run_selected(modules) do
+    for mod <- modules, do: IO.puts(apply(mod, :run, []))
+  end
+  defp feed(items), do: run_selected(items)
+  defp selected(opts, k), do: Keyword.get_values(opts, k)
+  defp via(opts, k), do: feed(selected(opts, k))
+
+  def startup_feed, do: via(input(), :handler)
+  def startup_label, do: via(input(), :label)
+  def missing_feed do
+    set(Missing.Middle)
+    via(input(), :handler)
+  end
+  def unbounded_feed do
+    set(String.to_atom(System.get_env("MODULE", "Elixir.MyApp.Handler")))
+    run_selected(Keyword.get_values(input(), :handler))
+  end
+
+  defp invoke(mod), do: IO.puts(apply(mod, :run, []))
+  defp first_of(opts, k), do: List.first(selected(opts, k))
+  defp last_of(items), do: List.last(items)
+  defp external, do: String.to_atom(System.get_env("MODULE", "Elixir.MyApp.Handler"))
+
+  def selected_ends do
+    set(Missing.Middle)
+    invoke(first_of(input(), :handler))
+    invoke(last_of(selected(input(), :handler)))
+  end
+  def first_bad do
+    set_list([handler: Missing.Handler, handler: MyApp.Handler])
+    invoke(first_of(input(), :handler))
+  end
+  def last_bad do
+    set_list([handler: MyApp.Handler, handler: Missing.Handler])
+    invoke(last_of(selected(input(), :handler)))
+  end
+  def selected_head, do: invoke(hd(selected(input(), :handler)))
+  def selected_pattern do
+    [mod | _] = selected(input(), :handler)
+    invoke(mod)
+  end
+  def reduce_bad do
+    set(Missing.Middle)
+    Enum.reduce(selected(input(), :handler), :ok, fn mod, _ -> invoke(mod) end)
+  end
+  def head_write do
+    set(hd([external()]))
+    all(input())
+  end
+  def first_write do
+    set(List.first([external()]))
+    all(input())
+  end
+  def last_write do
+    set(List.last([external()]))
+    all(input())
+  end
+  def pattern_write do
+    [handler | _] = [external()]
+    set(handler)
+    all(input())
+  end
+
+  defp store_first(items), do: set(List.first(items))
+  defp store_head([mod | _]), do: set(mod)
+
+  def wrapped_write do
+    store_first([external()])
+    all(input())
+  end
+  def wrapped_head do
+    store_head([external()])
+    all(input())
+  end
+  def wrapped_return do
+    set(last_of([external()]))
+    all(input())
+  end
+  def wrapped_known do
+    store_first([MyApp.Handler, Missing.Label, MyApp.Handler])
+    all(input())
+  end
+  def wrapped_missing do
+    store_first([Missing.Middle])
+    all(input())
+  end
+
+  defp walker([]), do: :ok
+  defp walker([mod | more]) do
+    invoke(mod)
+    walker(more)
+  end
+  def rec_mid do
+    set(Missing.Middle)
+    walker(selected(input(), :handler))
+  end
+  def second do
+    set(Missing.Middle)
+    [_, mod | _] = selected(input(), :handler)
+    invoke(mod)
+  end
+  def seed_write do
+    for mod <- selected(input(), :handler), reduce: set(MyApp.Handler) do
+      _ -> invoke(mod)
+    end
+  end
+  def nested do
+    for outer <- selected(input(), :handler), reduce: :ok do
+      _ ->
+        for inner <- selected(input(), :label), reduce: :ok do
+          _ -> invoke(inner)
+        end
+        invoke(outer)
+    end
+  end
+  def discarded do
+    _ = List.first(selected(input(), :absent), MyApp.Handler)
+    set(MyApp.Handler)
+    all(input())
+  end
+  def none do
+    set(List.first(selected(input(), :absent), MyApp.Handler))
+    all(input())
+  end
+  def plain, do: invoke(hd([Missing.Plain]))
+  defp mods, do: Application.fetch_env!(:my_app, :mods)
+  def head_raw, do: invoke(hd(mods()))
+  def last_raw, do: invoke(List.last(mods()))
+  def each_raw, do: run_selected(mods())
+  def write_raw do
+    set(hd(mods()))
+    all(input())
+  end
+  def write_bad do
+    set(List.last(mods()))
+    all(input())
+  end
+  def identical do
+    handlers = Application.fetch_env!(:my_app, :identical)
+    invoke(List.last(handlers))
   end
 
   def put_other do
@@ -251,6 +401,39 @@ defmodule MyApp do
     Application.put_env(:my_app, :router, [{:label, Missing.Label}, {key, handler}])
     first()
   end
+
+  def w_hd do
+    Application.put_env(:my_app, :mods, [Missing.W])
+    invoke(hd(mods()))
+  end
+  def w_last do
+    Application.put_env(:my_app, :mods, [MyApp.Handler, Missing.W])
+    invoke(List.last(mods()))
+  end
+  def w_good do
+    Application.put_env(:my_app, :mods, [Missing.W, MyApp.Handler])
+    invoke(List.last(mods()))
+  end
+  def w_walk do
+    Application.put_env(:my_app, :mods, [Missing.W])
+    walker(mods())
+  end
+  def w_unknown do
+    Application.put_env(:my_app, :mods, [field()])
+    invoke(hd(mods()))
+  end
+  def tl_raw, do: invoke(hd(tl(mods())))
+  def tl_good, do: invoke(hd(tl(Application.fetch_env!(:my_app, :reverse))))
+  def via_delete do
+    opts = Keyword.delete(input(), :x)
+    set(MyApp.Handler)
+    all(tl(opts))
+  end
+  def via_put do
+    opts = Keyword.put(input(), :x, MyApp.Handler)
+    set(MyApp.Handler)
+    all(tl(opts))
+  end
 end
 
 defmodule MyApp.Fallback do
@@ -277,7 +460,49 @@ for target in native actor; do
         [.line, .column, .atom]] | sort == [[103, 53, "Elixir.MyApp.Handler"], [103, 91, "Elixir.MyApp.Handler"]]'
   exn explain-reachability overwrite --"$target" --entry MyApp.edited/0 |
     jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument)] == []'
-  for entry in put_other put_pairs put_copied delete_other \
+  exn explain-reachability overwrite --"$target" --entry MyApp.startup_label/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line, .column, .atom]] == [[2, 59, "Elixir.MyApp.Handler"]]'
+  exn explain-reachability overwrite --"$target" --entry MyApp.selected_ends/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line, .column, .atom]] | sort == [[103, 53, "Elixir.MyApp.Handler"], [103, 91, "Elixir.MyApp.Handler"]]'
+  exn explain-reachability overwrite --"$target" --entry MyApp.wrapped_known/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line, .column, .atom]] | sort == [[103, 53, "Elixir.MyApp.Handler"], [103, 91, "Elixir.MyApp.Handler"],
+        [254, 18, "Elixir.MyApp.Handler"]]'
+  for entry in selected_ends wrapped_known plain none discarded w_good tl_good via_delete; do
+    exn check overwrite --"$target" --entry "MyApp.$entry/0" --diagnostics json
+  done
+  exn explain-reachability overwrite --"$target" --entry MyApp.head_raw/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line, .column, .atom]] == [[4, 25, "Elixir.MyApp.Handler"]]'
+  exn explain-reachability overwrite --"$target" --entry MyApp.identical/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line, .column, .atom]] == [[5, 45, "Elixir.MyApp.Handler"]]'
+  exn explain-reachability overwrite --"$target" --entry MyApp.write_raw/0 |
+    jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
+        [.line, .column, .atom]] | sort == [[4, 25, "Elixir.MyApp.Handler"],
+        [103, 53, "Elixir.MyApp.Handler"], [103, 91, "Elixir.MyApp.Handler"]]'
+  for entry in w_hd w_last w_walk w_unknown; do
+    if exn check overwrite --"$target" --entry "MyApp.$entry/0" --diagnostics json >stdout 2>stderr; then
+      echo "accepted a written module through $entry ($target)" >&2
+      exit 1
+    fi
+    tail -n1 stderr | jq -e --arg entry "$entry" '.code == "EXN-CONFIG-MODULE" and
+      (.message | startswith((if $entry == "w_unknown" then "An application write computes a module for"
+        else "configuration names module Missing.W" end) + "\n(config :my_app, :mods)"))'
+  done
+  for entry in last_raw each_raw write_bad tl_raw; do
+    if exn check overwrite --"$target" --entry "MyApp.$entry/0" --diagnostics json >stdout 2>stderr; then
+      echo "accepted Missing.Raw through $entry ($target)" >&2
+      exit 1
+    fi
+    tail -n1 stderr | jq -e '.code == "EXN-CONFIG-MODULE" and
+      (.message | startswith("configuration names module Missing.Raw\n(config :my_app, :mods)"))'
+  done
+  for entry in via_put rec_mid second seed_write nested wrapped_write wrapped_head wrapped_return wrapped_missing \
+               first_bad last_bad selected_head selected_pattern reduce_bad head_write first_write last_write pattern_write \
+               startup_feed missing_feed unbounded_feed put_other put_pairs put_copied delete_other \
                startup runtime reader reader_many setter through_list unbounded fail_label fail_except fail_runtime snapshot_read \
                every all_values duplicates map_missing before_delete optional batch first_unknown last_unknown last_missing computed; do
     if exn check overwrite --"$target" --entry "MyApp.$entry/0" --diagnostics json >stdout 2>stderr; then
@@ -287,12 +512,12 @@ for target in native actor; do
     tail -n1 stderr | jq -e --arg entry "$entry" '
       .code == "EXN-CONFIG-MODULE" and
       (.message | startswith(
-        (if $entry == "computed" or $entry == "unbounded" then "An application write computes a module for"
-         elif (["every","all_values","duplicates","reader","reader_many","setter","through_list"] | index($entry)) then "configuration names module Missing.Middle"
+        (if (["computed","unbounded","unbounded_feed","head_write","first_write","last_write","pattern_write","wrapped_write","wrapped_head","wrapped_return"] | index($entry)) then "An application write computes a module for"
+         elif (["every","all_values","duplicates","reader","reader_many","setter","through_list","missing_feed","reduce_bad","wrapped_missing","rec_mid","second"] | index($entry)) then "configuration names module Missing.Middle"
          elif $entry == "put_copied" then "configuration names module Missing.Second"
          elif $entry == "batch" then "configuration names module Missing.Wrong"
          elif ($entry | startswith("fail_")) then "configuration names module Missing.Label"
-         elif (["optional","before_delete","startup","runtime","snapshot_read","put_other","put_pairs","delete_other"] | index($entry)) then "configuration names module Missing.Default"
+         elif (["via_put","optional","before_delete","startup","runtime","snapshot_read","put_other","put_pairs","delete_other","startup_feed","selected_head","selected_pattern","seed_write","nested"] | index($entry)) then "configuration names module Missing.Default"
          else "configuration names module Missing.Handler" end) +
         "\n(config :my_app, " + (if $entry == "batch" or $entry == "put_copied" then ":other" else ":router" end) + ", key path [:" +
         (if ($entry | startswith("fail_")) then "label" else "handler" end) + "])"))'
