@@ -2670,15 +2670,29 @@ networking	instructions	17235354	17486846	env EXN_WORKER_THREADS=4 exnative-appl
 networking	instructions	3347135573	3346546063	elixir -r networking/active-udp.ex -e NativeActiveUdp.main()
 networking	instructions	180432720	181196607	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	199979132	201552247	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2927326466	2927602889	elixir -r networking/http-server.ex -e NativeHttpServer.main()
+networking	instructions	19557994	20703681	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	20986388	22377705	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2575378172	2576612584	elixir -r networking/inet-text.ex -e NativeInetText.main()
 networking	instructions	37304005	39990011	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	37962362	40639777	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	31560601	34736460	exnative-application-0.0.0
+networking	instructions	2608202118	2609108096	elixir -r networking/decode-packet.ex -e NativeDecodePacket.main()
+networking	instructions	10934162	11356132	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	10926939	11243574	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3962981	4257795	exnative-application-0.0.0
+networking	instructions	3017509977	3016946408	elixir -r networking/decode-http.ex -e NativeDecodeHttp.main()
+networking	instructions	67936184	72263042	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	67492493	71499756	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	61586352	65972027	exnative-application-0.0.0
 networking	instructions	2887686749	2887684367	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 networking	instructions	3304383560	3304606517	exn emit-rust networking/inet-dns.ex --actor --entry NativeInetDns.lookup_only/0 --out-dir lookup
 networking	instructions	3183132309	3183135362	exn emit-rust networking/passive-tcp.ex --actor --entry NativePassiveTcp.main/0 --out-dir passive
 networking	instructions	3311898675	3311810262	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.parse_only/0 --out-dir parse
 networking	instructions	3310047002	3310020686	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.format_only/0 --out-dir format
+networking	instructions	3194937025	3194937355	exn emit-rust networking/decode-packet.ex --native --entry NativeDecodePacket.line_only/0 --out-dir NativeDecodePacket.line_only
+networking	instructions	3195184040	3195080976	exn emit-rust networking/decode-packet.ex --native --entry NativeDecodePacket.length_only/0 --out-dir NativeDecodePacket.length_only
+networking	instructions	3257553166	3257549869	exn emit-rust networking/decode-http.ex --native --entry NativeDecodeHttp.header_only/0 --out-dir NativeDecodeHttp.header_only
 networking	instructions	2312696174	2312707868	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
 networking	instructions	2307557354	2307558491	exn check networking/passive-udp.ex --native --entry NativePassiveUdp.main/0 --diagnostics json
 networking	instructions	2942556714	2942555752	exn check networking/reuseaddr-tcp.ex --actor --entry NativeTcpReuseaddr.not_boolean/0 --diagnostics json
@@ -2707,6 +2721,8 @@ networking	instructions	3060652997	3060653072	exn check networking/socket-option
 networking	instructions	3060653166	3060653104	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.get_priority/0 --diagnostics json
 networking	instructions	3059653012	3059655235	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 networking	instructions	3059548291	3059549661	exn check networking/socket-options.ex --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
+networking	instructions	3083335932	3083334130	exn check networking/decode-packet.ex --native --entry NativeDecodePacket.other_type/0 --diagnostics json
+networking	instructions	3083381297	3083384602	exn check networking/decode-packet.ex --native --entry NativeDecodePacket.any_type/0 --diagnostics json
 networking	instructions	3138213829	3138371263	exn check networking/socket-owner.ex --actor --entry NativeSocketOwner.not_a_pid/0 --diagnostics json
 networking	backstop	120	-	ten times the longest command, 2 s: exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 numeric	instructions	2095761845	2095973556	elixir -r fixtures/bitwise.ex -e BoundedBitwise.main()

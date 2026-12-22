@@ -88,7 +88,8 @@ impl Effects {
             ExprKind::ListAccess(..)
             | ExprKind::ListLength { .. }
             | ExprKind::BifArgumentError { .. }
-            | ExprKind::DynamicTupleElement { .. } => {
+            | ExprKind::DynamicTupleElement { .. }
+            | ExprKind::DecodePacket(_) => {
                 self.raw_classes.insert("ArgumentError");
             }
             ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
@@ -428,7 +429,9 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
         ExprKind::Raise(RaiseKind::Runtime | RaiseKind::ExplicitRuntime, ..) => {
             Some(Ok("RuntimeError".to_owned()))
         }
-        ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError".to_owned())),
+        ExprKind::Raise(RaiseKind::Argument, ..) | ExprKind::DecodePacket(_) => {
+            Some(Ok("ArgumentError".to_owned()))
+        }
         ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
             Some(Ok("ArgumentError".to_owned()))
         }

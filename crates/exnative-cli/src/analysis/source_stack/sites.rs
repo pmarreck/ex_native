@@ -222,6 +222,12 @@ impl Analyzer<'_> {
                     builtin_arguments.extend([retained(*arguments)]);
                     has_badarg = true;
                 }
+                ExprKind::DecodePacket(call) => {
+                    if let Some(arguments) = call.actor_arguments {
+                        builtin_arguments.extend([retained(arguments)]);
+                        has_badarg = true;
+                    }
+                }
                 ExprKind::BadMap { value, arguments }
                     if self.shapes.is_sendable(value.ty) && self.shapes.is_sendable(arguments.ty) =>
                 {

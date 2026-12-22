@@ -225,6 +225,7 @@ fn actor_failure(expression: &TypedExpr) -> bool {
                 ..
             }
         )
+        || matches!(&expression.kind, ExprKind::DecodePacket(call) if call.actor_arguments.is_some())
         || matches!(
             &expression.kind,
             ExprKind::MapPut {

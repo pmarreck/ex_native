@@ -8622,6 +8622,24 @@
           cargoVendor = bigintVendor;
           ryu = floatShort;
         };
+        decode-packet = applicationTargetWith "actor" networkFixtures "decode-packet" "NativeDecodePacket.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        decode-packet-native = applicationTargetWith "native" networkFixtures "decode-packet" "NativeDecodePacket.main/0" {
+          cargoVendor = bigintVendor;
+        };
+        decode-http = applicationTargetWith "actor" networkFixtures "decode-http" "NativeDecodeHttp.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        decode-http-native = applicationTargetWith "native" networkFixtures "decode-http" "NativeDecodeHttp.main/0" {
+          cargoVendor = bigintVendor;
+        };
+        http-server = applicationTargetWith "actor" networkFixtures "http-server" "NativeHttpServer.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
       };
       actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];

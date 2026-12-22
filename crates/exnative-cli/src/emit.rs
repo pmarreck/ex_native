@@ -7,6 +7,7 @@ mod binary_pattern;
 mod bit_build;
 mod case;
 mod comprehension;
+mod decode_packet;
 mod diagnostic_text;
 mod equality;
 mod erlang_error;
@@ -75,10 +76,10 @@ mod window;
 use crate::analysis::UnitSource;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
-    Active, ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout,
-    GivenOption, InetCall, InetOperation, InetTextCall, InetTextOperation, IpFamily, MathLibrary,
-    OptionLiteral, RawErrorKind, SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp,
-    UdpCall, UdpOperation,
+    Active, ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, DecodePacketCall,
+    FailureLayout, GivenOption, HttpLineTypes, HttpTypes, InetCall, InetOperation, InetTextCall,
+    InetTextOperation, IpFamily, MathLibrary, OptionLiteral, PacketType, RawErrorKind,
+    SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp, UdpCall, UdpOperation, UriTypes,
 };
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, ChardataMode, Clock, CollectionArm,
@@ -562,6 +563,7 @@ pub fn package(
             || finite_atom_words
             || split_words
             || filenames
+            || capabilities.contains_key("packet-decoding")
             || capabilities.contains_key("working-directory-binary")
             || capabilities.contains_key("home-directory-binary")
             || capabilities.contains_key("read-file")
@@ -769,6 +771,7 @@ pub fn package(
         || capabilities.contains_key("utf8-string-validation")
         || parsing
         || capabilities.contains_key("inet-address-parsing")
+        || capabilities.contains_key("packet-decoding")
         || formatting
         || pattern_runtime
         || capabilities.contains_key("dot-field-errors")
@@ -1691,6 +1694,16 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if capabilities.contains_key("inet-address-parsing") {
         rust.push_str("\nmod inet_parse_runtime {\n");
         rust.push_str(include_str!("runtime/inet_parse.rs"));
+        rust.push_str("\n}\n");
+    }
+    if capabilities.contains_key("packet-decoding") {
+        rust.push_str("\nmod decode_packet_runtime {\n");
+        rust.push_str(include_str!("runtime/decode_packet.rs"));
+        rust.push_str("\n}\n");
+    }
+    if capabilities.contains_key("http-packet-decoding") {
+        rust.push_str("\nmod decode_packet_http_runtime {\n");
+        rust.push_str(include_str!("runtime/decode_packet_http.rs"));
         rust.push_str("\n}\n");
     }
     if capabilities.contains_key("inet-address-formatting") {
@@ -4109,6 +4122,9 @@ fn expression<'a>(
         }
         ExprKind::InetText(call) => {
             inet_text::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
+        ExprKind::DecodePacket(call) => {
+            decode_packet::emit(expr, call, indices, rust, line, mappings, representation)
         }
         ExprKind::SocketOptions(call) => {
             socket_options::emit(expr.ty, call, indices, rust, line, mappings, representation)

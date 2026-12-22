@@ -22,6 +22,7 @@ mod bit_fold;
 mod collectable;
 mod collection_extrema;
 mod collection_zip;
+mod decode_packet;
 pub mod dictionary;
 mod enumerable;
 mod etf;
@@ -137,6 +138,7 @@ pub use app_env::{
 };
 pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
 pub use bit_build::{BitPart, BitPartKind};
+pub use decode_packet::{DecodePacketCall, HttpLineTypes, HttpTypes, PacketType, UriTypes};
 pub use dictionary::DictAction;
 #[cfg(feature = "independent")]
 pub(crate) use gen_server::directory_operation;
@@ -337,6 +339,7 @@ pub enum Adapter {
     Inet(InetAdapter),
     InetText(InetTextAdapter),
     SocketOptions(SocketOptionsAdapter),
+    DecodePacket,
     Enumerable(enumerable::Callback),
     EnumerableFunctionReduce,
     Random(RandomOp),
@@ -1071,6 +1074,7 @@ impl Adapter {
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang", "yield", 0) => Some(Self::ActorYield),
+            ("erlang", "decode_packet", 3) => Some(Self::DecodePacket),
             ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader { kernel: false }),
             ("exnative_bif", "kernel_group_leader", 0) => {
                 Some(Self::ActorGroupLeader { kernel: true })
@@ -2340,6 +2344,7 @@ impl Adapter {
             Self::Inet(adapter) => adapter.name,
             Self::InetText(adapter) => adapter.name,
             Self::SocketOptions(adapter) => adapter.name,
+            Self::DecodePacket => "erlang.decode_packet/3",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorIdentityText(ActorIdentityKind::Pid) => "erlang.pid_to_list/1",
             Self::ActorIdentityText(ActorIdentityKind::Reference) => "erlang.ref_to_list/1",
@@ -2828,6 +2833,7 @@ impl Adapter {
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
             Self::InetText(adapter) => adapter.capability(),
+            Self::DecodePacket => "packet-decoding",
             Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
             Self::IodataLength => "iodata",
             Self::RangeNew { step: false } => "range-construction",
@@ -3571,6 +3577,7 @@ impl TypedExpr {
             } => (items, &[], None),
             ExprKind::WriteBinaryFile { operands, .. } => (operands.as_slice(), &[], None),
             ExprKind::FileInfo(call) => (call.operands.as_slice(), &[], None),
+            ExprKind::DecodePacket(call) => (call.args.as_slice(), &[], None),
             ExprKind::FilesystemPairOperation { paths, .. }
             | ExprKind::SafeRelativePath { paths, .. }
             | ExprKind::WildcardFiles(WildcardCall {
@@ -4875,6 +4882,7 @@ pub enum ExprKind {
     Inet(InetCall),
     InetText(InetTextCall),
     SocketOptions(SocketOptionsCall),
+    DecodePacket(Box<DecodePacketCall>),
     ActorMakeRef,
     ActorIdentityText(ActorIdentityKind, Box<TypedExpr>),
     ActorAlias(Option<Box<TypedExpr>>),
@@ -9904,6 +9912,7 @@ impl Analyzer<'_> {
             Adapter::InetText(adapter) => {
                 return Ok(self.lower_inet_text(adapter, args.collect()));
             }
+            Adapter::DecodePacket => return self.lower_decode_packet(args.collect()),
             Adapter::SocketOptions(adapter) => {
                 return self.lower_socket_options(adapter, args.collect(), span);
             }

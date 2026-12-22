@@ -40,12 +40,20 @@ compare socket-endings NativeSocketEndings.main
 compare active-tcp NativeActiveTcp.main
 compare active-owner NativeActiveOwner.main
 compare active-udp NativeActiveUdp.main
-compare inet-text NativeInetText.main
 # The calls that do no I/O need no actors.
-inet_text=$(jq -er '."inet-text-native".executable' "$paths") || exit
-run 0 "$inet_text"
-expect_bytes "$stderr" ''
-diff -u beam.out "$stdout" || die 'inet-text differed on the native target'
+compare_native() {
+    local fixture=$1 executable
+    compare "$@"
+    executable=$(jq -er --arg fixture "$fixture-native" '.[$fixture].executable' "$paths") || exit
+    run 0 "$executable"
+    expect_bytes "$stderr" ''
+    diff -u beam.out "$stdout" || die "$fixture differed on the native target"
+}
+
+compare http-server NativeHttpServer.main
+compare_native inet-text NativeInetText.main
+compare_native decode-packet NativeDecodePacket.main
+compare_native decode-http NativeDecodeHttp.main
 
 http_server=$(jq -er '."http-loopback".executable' "$paths") || exit
 coproc HTTP_SERVER {
@@ -101,6 +109,17 @@ done
 if grep -Eq 'mod inet_(format_)?runtime \{' parse/src/main.rs ||
     grep -Eq 'mod inet_(parse_)?runtime \{' format/src/main.rs; then
     die 'unreached address code reached a native package'
+fi
+
+# The packet type decides which code and which types a call needs.
+for call in decode-packet:NativeDecodePacket.{line,length}_only decode-http:NativeDecodeHttp.header_only; do
+    fixture=${call%:*} entry=${call#*:}
+    run 0 exn emit-rust "$sources/$fixture.ex" --native --entry "$entry/0" --out-dir "$entry"
+    jq -e '.dependencies == []' "$entry/reachability.json" >/dev/null || die "$entry added dependencies"
+done
+if grep -Eq 'mod decode_packet_http_runtime \{|"http_' NativeDecodePacket.{line,length}_only/src/main.rs ||
+    grep -Eq '"http_(request|response)", ' NativeDecodeHttp.header_only/src/main.rs; then
+    die 'a call has code for packets that it cannot find'
 fi
 
 run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main/0 --diagnostics json
@@ -161,6 +180,11 @@ run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions
 last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
 run 1 exn check "$sources/socket-options.ex" --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TARGET 'inet.getopts/2 requires the actor target; build with --actor'
+for entry in other_type any_type; do
+    run 1 exn check "$sources/decode-packet.ex" --native --entry "NativeDecodePacket.$entry/0" --diagnostics json
+    last_diagnostic EXN-UNSUPPORTED \
+        'erlang.decode_packet/3 currently requires a literal packet type, which may be :raw, :line, :http, :http_bin, :httph, :httph_bin, 0, 1, 2 or 4'
+done
 run 1 exn check "$sources/socket-owner.ex" --actor --entry NativeSocketOwner.not_a_pid/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local PID'
-printf 'Passive and active TCP and UDP, socket owners and options, host names and addresses as text over IPv4 and IPv6 matched pinned Elixir with one and four actor workers\n'
+printf 'Passive and active TCP and UDP, socket owners and options, host names, addresses as text over IPv4 and IPv6, packets and an HTTP server matched pinned Elixir with one and four actor workers\n'

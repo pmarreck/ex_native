@@ -214,7 +214,7 @@ fn append_characters(value: &str, ty: Type, representation: Representation<'_>) 
 
 /// A referenced term as a number, or None if it is another term or out of
 /// range.
-fn number_option(
+pub(super) fn number_option(
     value: &str,
     ty: Type,
     primitive: &str,
