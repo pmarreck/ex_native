@@ -96,6 +96,14 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    #[cfg(feature = "independent")]
+    pub(super) fn named(name: String) -> Self {
+        Self {
+            key: Key::Literal(name),
+            removed: BTreeSet::new(),
+        }
+    }
+
     pub(super) fn literal(&self) -> Option<String> {
         match &self.key {
             Key::Literal(name) if self.removed.is_empty() => Some(name.clone()),

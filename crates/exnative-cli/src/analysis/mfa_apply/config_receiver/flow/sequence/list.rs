@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 #[derive(Clone)]
 pub(in super::super) struct List {
     pub(super) single: bool,
+    pub(super) saved_map: bool,
     // A map update proves only the key it inserts. The rest of the
     // map can have an open layout.
     pub(super) map_put: Option<MapPut>,
@@ -72,6 +73,7 @@ impl List {
             });
         Self {
             single: items.len() == 1,
+            saved_map: false,
             map_put: None,
             names,
             rows,
@@ -93,6 +95,7 @@ impl List {
             .collect::<Option<_>>()?;
         Some(Self {
             single: false,
+            saved_map: false,
             map_put: None,
             names: Some(names),
             rows: None,
@@ -107,7 +110,18 @@ impl List {
     pub(in super::super) fn map_put(key: String, inherited: bool) -> Self {
         Self {
             single: false,
+            saved_map: false,
             map_put: Some(MapPut { key, inherited }),
+            names: None,
+            rows: None,
+        }
+    }
+
+    pub(in super::super) fn saved_map() -> Self {
+        Self {
+            single: false,
+            saved_map: true,
+            map_put: None,
             names: None,
             rows: None,
         }
@@ -146,20 +160,35 @@ impl super::Usage {
 
     // Replacing a startup field alone does not prove presence. A
     // replacement may omit it, whereas a Map.put establishes the key.
-    pub(in super::super) fn always_inserts(&self, cell: usize, key: &str) -> bool {
-        // Even if every store supplies the key, a conditional path
-        // may read the startup map without performing any store.
+    pub(in super::super) fn always_inserts(&self, cell: usize, key: &str, read: usize) -> bool {
+        // A separate snapshot can escape as a whole map and set
+        // unknown. Only a startup path to this particular read can
+        // expose its default. Require at least one proven store below.
+        if self.sees_startup(cell, read) {
+            return false;
+        }
+        let mut seen = false;
+        for &site in self.reaching.get(&cell).into_iter().flatten() {
+            if self
+                .demand
+                .get(&(cell, site))
+                .is_some_and(|d| d.snapshots.contains(&read))
+            {
+                seen = true;
+                if !self.lists.get(&(cell, site)).is_some_and(|list| {
+                    list.map_put.as_ref().is_some_and(|put| put.key == key)
+                        || list.names.as_ref().is_some_and(|names| names.contains(key))
+                }) {
+                    return false;
+                }
+            }
+        }
+        seen
+    }
+
+    pub(in super::super) fn sees_startup(&self, cell: usize, read: usize) -> bool {
         self.startup
             .get(&cell)
-            .is_some_and(|before| !before.reads(key))
-            && self.reaching.get(&cell).is_some_and(|sites| {
-                !sites.is_empty()
-                    && sites.iter().all(|site| {
-                        self.lists.get(&(cell, *site)).is_some_and(|list| {
-                            list.map_put.as_ref().is_some_and(|put| put.key == key)
-                                || list.names.as_ref().is_some_and(|names| names.contains(key))
-                        })
-                    })
-            })
+            .is_some_and(|d| d.snapshots.contains(&read))
     }
 }

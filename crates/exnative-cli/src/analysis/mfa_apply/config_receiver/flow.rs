@@ -16,6 +16,8 @@ mod mailbox;
 mod project;
 #[cfg(feature = "independent")]
 mod sequence;
+#[cfg(feature = "independent")]
+pub(super) use sequence::printed;
 mod summary;
 mod verify;
 #[cfg(feature = "independent")]
@@ -68,6 +70,8 @@ struct Trace<'a, 'b> {
     // by identity even when synthetic expressions share its source id.
     entries: BTreeMap<*const TypedExpr, Vec<(Sources, Sources)>>,
     captures: BTreeMap<*const TypedExpr, Vec<Sources>>,
+    // Case subjects that are concrete closures with a known environment.
+    closure_inputs: BTreeMap<(usize, Option<usize>), *const TypedExpr>,
     paths: &'b Paths,
     known: &'b BTreeMap<FunctionId, Summary<'a>>,
     dependencies: std::collections::BTreeSet<FunctionId>,
@@ -136,6 +140,17 @@ impl<'a> Trace<'a, '_> {
                 let Some(values) = subjects.get(*subject) else {
                     return Sources::from([Source::Unknown]);
                 };
+                let (member, fields) = match steps.as_slice() {
+                    [MatchStep::Variant(id), rest @ ..] => (Some(*id), rest),
+                    rest => (None, rest),
+                };
+                if let [MatchStep::Field(index), rest @ ..] = fields
+                    && let Some(site) = self.closure_inputs.get(&(*subject, member))
+                    && let Some(capture) =
+                        self.captures.get(site).and_then(|items| items.get(*index))
+                {
+                    return self.project(capture, rest);
+                }
                 self.project(values, steps)
             }
             ExprKind::Project {

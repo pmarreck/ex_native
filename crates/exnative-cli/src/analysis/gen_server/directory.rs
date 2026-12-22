@@ -5,6 +5,7 @@ use super::{Analyzer, Diagnostic, ExprKind, FunctionId, TypedExpr, api::StartOpt
 
 pub(in crate::analysis) enum Selector {
     Module(usize),
+    Registry,
     Via(usize),
 }
 
@@ -232,22 +233,46 @@ impl Analyzer<'_> {
         use crate::analysis::{CaseClause, Comparison, MatchCheck, MatchFailure, Projection, Type};
         let index = match selector {
             Selector::Module(i) | Selector::Via(i) => i,
+            Selector::Registry => 0,
         };
         let first = &args[index];
-        // A missing directory can fail while lowering whereis_name/1,
-        // before the final receiver pass sees the configuration cell.
-        self.configured_receiver(first, &[])?;
-        #[cfg(feature = "independent")]
-        if self.project.runtime_loader.is_some() {
-            self.check_configured_operand(first)?;
-        }
         let failure = match selector {
             Selector::Via(_) => "expected a known set of via directories",
             Selector::Module(_) => "GenServer needs a literal callback module",
+            Selector::Registry => "Registry.dispatch needs a known set of callback modules",
         };
         let names = self.shapes.exact_atoms(provider).cloned();
         #[cfg(feature = "independent")]
-        let names = if matches!(selector, Selector::Module(_))
+        let written = if matches!(selector, Selector::Via(_)) {
+            None
+        } else {
+            // Registry passes [module, function, extra...]. The callback
+            // receives the entries followed by those extra arguments.
+            let export = if matches!(selector, Selector::Registry) {
+                self.shapes
+                    .singleton_atom(args[1].ty)
+                    .map(|name| (name.to_owned(), args.len() - 1))
+            } else {
+                None
+            };
+            self.written_callback(first, names.as_ref(), export, failure)?
+        };
+        #[cfg(not(feature = "independent"))]
+        let written = None;
+        // Resolving a callback needs its definition before the final
+        // receiver pass. A provisional branch set is verified there.
+        let names = if written.is_some() {
+            written
+        } else {
+            self.configured_receiver(first, &[])?;
+            #[cfg(feature = "independent")]
+            if self.project.runtime_loader.is_some() {
+                self.check_configured_operand(first)?;
+            }
+            names
+        };
+        #[cfg(feature = "independent")]
+        let names = if matches!(selector, Selector::Module(_) | Selector::Registry)
             && let Some(selected) = self.local_keyword_modules(first)
         {
             let owner = self
@@ -265,7 +290,20 @@ impl Analyzer<'_> {
             self.configured_server_modules(first, names, failure)?
         };
         let Some(names) = names else {
-            return Err(self.reject("EXN-GENSERVER", failure, &first.span));
+            let code = if matches!(selector, Selector::Registry) {
+                "EXN-REGISTRY-UNSUPPORTED"
+            } else {
+                "EXN-GENSERVER"
+            };
+            return Err(self.reject(code, failure, &first.span));
+        };
+        #[cfg(feature = "independent")]
+        let names = {
+            let mut names = names;
+            if !matches!(selector, Selector::Via(_)) {
+                self.defer_map_callbacks(first, &mut names, failure)?;
+            }
+            names
         };
         let expr = |suffix: &str, ty, kind| TypedExpr {
             id: format!("{}.directory.{suffix}", first.id),

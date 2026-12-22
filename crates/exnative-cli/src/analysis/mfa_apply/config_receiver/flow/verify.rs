@@ -67,13 +67,14 @@ impl Program {
                 .at(span));
             }
             #[cfg(feature = "independent")]
-            if !cell.deferred_server_modules.is_empty()
-                && let [field] = keys
-            {
-                let site = (_site.0.clone(), _site.1.to_owned(), field.clone());
+            if !cell.deferred_server_modules.is_empty() {
+                let site = (_site.0.clone(), _site.1.to_owned(), keys.to_vec());
                 if let Some(proof) = cell.deferred_server_modules.get_mut(&site) {
                     proof.verified = true;
                     for atom in atoms {
+                        if let Some(error) = proof.invalid_exports.remove(atom) {
+                            return Err(error);
+                        }
                         if !proof.branches.contains(atom) {
                             return Err(if compiled_module(project, atom, definitions.iter()) {
                                 Diagnostic::error("EXN-GENSERVER", proof.failure)

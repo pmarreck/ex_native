@@ -2391,3 +2391,153 @@ marking a lookup default. An unrestricted key can miss a finite map.
 The tests compare native and actor calls on both sides of a replacement,
 including the diagnostic for an unavailable startup module. The runtime
 cases agree with pinned Elixir for a new key, a startup key and a miss.
+
+### Reading an added field through a saved map
+
+A read before an insertion can select the caller's default even when
+a later read must use the inserted value. Compare the writes that can
+reach each read separately. Check insertion, whole-map replacement
+and restoration of a removed field. The tests compare both calls
+against pinned Elixir and reject missing modules at the written key.
+
+### Registry callbacks from application settings
+
+Resolve the callback module at the point Registry.dispatch captures it.
+Require every reachable value to have a compiled branch. Preserve a saved
+value and decline to assume an ordering when another process writes the
+setting. Exercise both worker and GenServer writes. Compare the evaluation
+order of all three tuple elements and the selected callbacks with pinned Elixir.
+
+### Registry callback exports after a write
+
+Resolve record/2 only on modules that can receive the callback. Keep
+the resolution error for a saved read or conditional replacement. A
+setting overwritten with a missing module must identify that write,
+even when the startup module is missing or lacks the export.
+
+### Map argument warnings
+
+Compare incompatible map arguments with pinned Elixir 1.20.5 by
+function, line and column. The independent checker uses expanded
+calls, including the rewrites of Map.keys/1 and Map.values/1. A
+non-map literal in the container position warns. A list used as a
+key or a parameter of unknown type does not. The program can still
+rescue BadMapError when warnings are allowed.
+
+### Computed Registry fields and saved reads
+
+A finite selector over guaranteed map fields keeps the path of each
+candidate until dispatch. Reading a separate label from the same
+snapshot does not keep a replaced callback live. Reading the original
+callback or passing the whole map to another function can still do so.
+
+Compare both choices against pinned Elixir. Test removal of an optional
+field with a fallback and with a required lookup that raises KeyError.
+The negative cases check the full configuration diagnostic, including
+the key that names the missing or unrestricted module.
+
+A helper forwarding either Map.get/3 or :maps.get/3 into GenServer.start/2
+regressed when the field analysis discarded the known receiver set.
+Both selected keys exist, so the missing fallback never supplies the
+callback. Preserve the receiver set if a projection cannot refine it.
+Both APIs retain the two expected aliases and match pinned Elixir on
+both keys at one, two and four workers.
+
+### Runtime keys and missing callback fields
+
+When a runtime key selects among known module atoms, keep missing
+candidates tied to the fields that can supply them. The final analysis
+must account for every omitted candidate before generating code. Keep
+a caller fallback separate from an identically named configured module.
+
+Compare a runtime key with both available fields and with an absent
+key. Check replacements and the diagnosis of a newly inserted field.
+Recheck optional and required lookups after a complete replacement
+removes an invalid initial module.
+
+### Configured modules captured by closures
+
+Follow the environment of the specific closure invoked when a field
+supplies the receiver of apply/3. Replacing the application setting
+does not change the map or the atom a closure already captured.
+
+Compare seven outputs with pinned Elixir. Check both targets at one,
+two and four workers, including two closures reading different fields
+and a missing module printed as data. Require the complete configuration
+diagnostic in five receiver cases per target.
+
+### Registry callbacks returned by local closures
+
+For a single required field or captured atom, identify the input of
+the invoked function that supplies the result. Check the provisional
+callback exports against the final reaching values before emission.
+
+Compare seven Registry dispatches with pinned Elixir at one, two and
+four workers. Check captures before and after a replacement, including
+a missing module that survives only as ordinary callback data. Check
+the exact diagnostic in five missing receiver cases.
+
+### Configuration reads at invocation and saved map restores
+
+A direct local invocation observes the setting when the function
+runs. Track uses of closure values separately from their call edges.
+Keep the conservative order check for passing a closure elsewhere.
+Identify such uses once per program during receiver analysis.
+
+A saved map can replace a temporary write. Keep any earlier store
+that supplied the snapshot, an intervening read or a branch where
+restoration is conditional. For a captured map used as the input
+of a single Map.put, follow the capture to the parameter by position.
+A second use in either scope can still expose the previous handler. Compare thirteen results with pinned
+Elixir, including Registry dispatch. Check both targets for the twelve
+non-Registry outcomes and require eleven full diagnostics per target.
+
+### Conditional callback fields
+
+Follow every possible result of a local closure. Check each selected
+field in its own configuration setting, retaining literal alternatives
+and their source positions. Match an expanded literal to the original
+closure result using the source arrow and module name. Exclude the
+condition, guards and arguments carrying the same atom as data. Reject
+unbounded alternatives.
+
+Compare both outcomes of four Registry calls with pinned Elixir.
+Run each with one, two and four workers. Check every receiver location,
+six configuration errors and one unsupported dynamic callback.
+
+### Choosing a callback before invocation
+
+An invocation can select a closure before reading its captures.
+Match the dispatch tag to the closure that built the environment.
+Keep its setting and field independent of the other choices.
+Check all possible return values before resolving the callback.
+
+Compare seven examples against pinned Elixir with both selector values
+and one, two and four workers. Check exact source positions, including
+a literal return whose atom also appears as data. Check ten configuration
+errors, two unknown choices and three invalid literal targets.
+
+### Callback results through apply/2
+
+A projection from a captured map can also reach Registry.dispatch
+through apply/2. An argument count mismatch raises before entering
+the function. Its captured field does not supply a callback.
+
+Compare ten examples with pinned Elixir at both selector values.
+Run each at one, two and four workers. Cover empty and nonempty
+argument lists, a rescued BadArityError, fourteen configuration
+errors, three unknown choices and three invalid literal targets.
+
+### Configured closures for OTP startup
+
+A callback selected by a closure can supply GenServer or Supervisor
+startup. For a registered Erlang call the name precedes the callback.
+Keep that argument order and check each field at the consuming call.
+A write to a label field leaves the callback intact. An unbounded write
+to the callback itself must report its setting and field.
+
+Both selector values, a direct read, a replaced callback, a sibling
+write, a registered Erlang server and both supervisor APIs matched
+pinned Elixir at one, two and four workers. The negative cases compare
+the complete diagnostics for six missing modules and one unrestricted
+write. The source roles exclude an equal module atom in a label field.

@@ -247,19 +247,75 @@ impl Analyzer<'_> {
         let Ok([module, function, arguments]) = <[TypedExpr; 3]>::try_from(fields) else {
             return Err(unsupported(self));
         };
-        let (Some(module), Some(function)) = (
-            self.literal_module(&module)
-                .or(self.callback_module(&module)?),
-            self.literal_module(&function)
-                .or_else(|| self.callback_function(&function)),
-        ) else {
+        let function_expr = function;
+        let Some(function) = self
+            .literal_module(&function_expr)
+            .or_else(|| self.callback_function(&function_expr))
+            .or_else(|| {
+                self.shapes
+                    .singleton_atom(function_expr.ty)
+                    .map(str::to_owned)
+            })
+        else {
             return Err(unsupported(self));
         };
         let ExprKind::List { items, tail: None } = arguments.kind else {
             return Err(unsupported(self));
         };
-        let target = FunctionId::new(&self.project.module_id(&module), &function, items.len() + 1);
-        self.resolve_call(&target, true, &dispatcher.span)?;
+        let (ty, kind) = if let Some(name) = self
+            .literal_module(&module)
+            .or(self.callback_module(&module)?)
+        {
+            let (ty, kind) = self.registry_callback(&name, &function, items, &dispatcher.span)?;
+            if matches!(
+                function_expr.kind,
+                ExprKind::Atom(_) | ExprKind::Variable(_)
+            ) {
+                (ty, kind)
+            } else {
+                let callback = TypedExpr {
+                    id: format!("{}.callback", dispatcher.id),
+                    span: dispatcher.span.clone(),
+                    ty,
+                    kind,
+                };
+                (ty, ExprKind::Block(vec![function_expr, callback]))
+            }
+        } else {
+            // Capture the module before evaluating the extra arguments.
+            // Branch on the captured value only after all effects have run.
+            let ty = module.ty;
+            let inputs = [module, function_expr].into_iter().chain(items).collect();
+            self.select_server_module(
+                ty,
+                super::gen_server::Selector::Registry,
+                inputs,
+                |analyzer, name, mut args| {
+                    analyzer.registry_callback(
+                        &name,
+                        &function,
+                        args.split_off(2),
+                        &dispatcher.span,
+                    )
+                },
+            )?
+        };
+        Ok(TypedExpr {
+            ty,
+            kind,
+            ..dispatcher
+        })
+    }
+
+    fn registry_callback(
+        &mut self,
+        module: &str,
+        function: &str,
+        items: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let target = FunctionId::new(&self.project.module_id(module), function, items.len() + 1);
+        self.resolve_call(&target, true, span)?;
         self.record_capability("registry-mfa-dispatch", "Registry.dispatch/3,4");
         let (ty, kind) = if items.is_empty() {
             (self.shapes.function(target, true), ExprKind::FunctionRef)
@@ -270,11 +326,7 @@ impl Analyzer<'_> {
                 ExprKind::Tuple(items),
             )
         };
-        Ok(TypedExpr {
-            ty,
-            kind,
-            ..dispatcher
-        })
+        Ok((ty, kind))
     }
 }
 

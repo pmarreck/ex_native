@@ -59,3 +59,24 @@ A separate control checked a private helper forwarding a signed float
 to integer division. Both signs already warned at the same call site in
 Elixir and the independent compiler. A negative integer and a float
 passed to addition remained valid.
+
+## Definite type predicates in conditionals
+
+The Rust frontend uses the type_check metadata from expansion to
+recognize an if. The evaluator answers unary Erlang type predicates on
+literals. The check also handles negation and atom patterns in an
+explicit case. It leaves the expression and its effects in the program.
+It does not infer the types of unknown parameters or evaluate calls
+inside containers.
+
+Both targets matched Elixir 1.20.5 on the text and line numbers of
+seven constant conditions and four case warnings in one comparison.
+The cases include a pattern incompatible with the result and a final
+wildcard after all possible values have matched. With warnings treated
+as errors both independent checks failed as intended.
+
+A separate function printed once from the else branch and once from
+the case catch-all. Its output matched on both targets with one, two
+and four workers. Elixir warned at the first condition in this function.
+ExNative also reported the impossible case pattern later in the same
+function. Both warnings describe definite results.

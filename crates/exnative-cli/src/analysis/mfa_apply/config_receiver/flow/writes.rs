@@ -59,7 +59,18 @@ impl<'a> Trace<'a, '_> {
                 ExprKind::EnvironmentArgument { index, .. } => inputs[index].clone(),
                 _ => self.visit(value, vars, subjects),
             };
-            if let Some(list) = self.literal(actual)
+            if let Some(input) = self.literal(actual)
+                && super::calls::direct_getter(input) == Some(cell)
+                && matches!(&input.kind,ExprKind::EnvRead { absent, .. }
+                    if absent.as_deref().is_none_or(|fallback|matches!(fallback.kind,ExprKind::Raise(..))))
+                && matches!(
+                    self.shapes.get(input.ty),
+                    Some(crate::shapes::Shape::Map(..))
+                )
+            {
+                self.lists
+                    .insert((cell, site), super::sequence::List::saved_map());
+            } else if let Some(list) = self.literal(actual)
                 && let ExprKind::List { items, tail: None } = &list.kind
             {
                 let entries = self.entries.get(&std::ptr::from_ref(list));
@@ -166,8 +177,12 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
                                 |keys| {
                                     keys.iter().any(|key| {
                                         usage.can_remove(cell, key, lookup.read)
-                                            || startup_field(&cells[cell], key, shapes)
-                                                == Some(false)
+                                            || startup_field(
+                                                &cells[cell],
+                                                key,
+                                                shapes,
+                                                usage.sees_startup(cell, lookup.read),
+                                            ) == Some(false)
                                     })
                                 },
                             )
@@ -199,6 +214,18 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
     let mut restored = BTreeSet::new();
     paths.replace_defaults(usage.replacements(&writes, &copied, &paths, &mut restored));
     paths.replace_defaults(usage.inserted.clone());
+    paths.replace_defaults(
+        usage
+            .atom_stores
+            .keys()
+            .map(|&cell| (cell, Vec::new()))
+            .collect(),
+    );
+    for (&cell, values) in &usage.atom_stores {
+        for &ty in values {
+            paths.written_value(cell, Vec::new(), ty, shapes, &mut Vec::new());
+        }
+    }
     program.local_dispatch.origins.retain(|origin| {
         !origin.map_default.as_ref().is_some_and(|lookup| {
             // The default is dead only if every possible key is present.
@@ -206,8 +233,8 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
             lookup.keys.as_ref().is_some_and(|keys| {
                 keys.iter().all(|key| {
                     (!usage.can_remove(cell, key, lookup.read)
-                        && startup_field(&cells[cell], key, shapes) == Some(true))
-                        || usage.always_inserts(cell, key)
+                        && startup_field(&cells[cell], key, shapes, false) == Some(true))
+                        || usage.always_inserts(cell, key, lookup.read)
                 })
             })
         })
@@ -250,6 +277,18 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
     for (cell, source, site) in &writes {
         if !cells[*cell].written_by_application {
             continue;
+        }
+        // The whole setting can itself be the callback. Its value type
+        // has already contributed to the root leaf. Preserve the source
+        // location as we do for a written keyword or map member.
+        if let Source::Stored(_, Some(origin)) = source
+            && usage.allows(*cell, *site, Side::Both)
+        {
+            paths
+                .origins
+                .entry((*cell, Vec::new()))
+                .or_default()
+                .insert(*origin.clone());
         }
         let mut keys = Vec::new();
         let mut leaf = source;
@@ -389,7 +428,7 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
         {
             for ((_, _, name), proof) in &mut program.application_env[cell].deferred_server_modules
             {
-                if key == name {
+                if name.as_slice() == std::slice::from_ref(key) {
                     proof.verified = true;
                 }
             }
@@ -483,11 +522,13 @@ fn startup_field(
     entry: &crate::analysis::EnvCell,
     key: &str,
     shapes: &crate::shapes::Shapes,
+    reads_startup: bool,
 ) -> Option<bool> {
-    if !entry
-        .keyword_assignments
-        .as_ref()
-        .is_some_and(|w| w.updates_same_map)
+    if !reads_startup
+        && !entry
+            .keyword_assignments
+            .as_ref()
+            .is_some_and(|w| w.updates_same_map)
     {
         return None;
     }

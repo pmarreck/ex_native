@@ -9,9 +9,11 @@ fn subject(expr: &TypedExpr) -> bool {
     matches!(&expr.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
 }
 
-// IO.inspect returns its input. Only a discarded result with the
-// built-in renderer is evidence that the input cannot escape.
-fn printed(expr: &TypedExpr) -> Option<&TypedExpr> {
+// Identify IO.inspect with a built-in renderer returning the original
+// subject. Callers proving non-escape must also check that it is discarded.
+pub(in crate::analysis::mfa_apply::config_receiver) fn printed(
+    expr: &TypedExpr,
+) -> Option<&TypedExpr> {
     let ExprKind::Case {
         subjects, clauses, ..
     } = &expr.kind
@@ -175,6 +177,79 @@ pub(super) fn record(
                 if !used {
                     discard(input);
                 }
+            }
+        }
+        _ => {}
+    }
+}
+
+// Walking a function value does not itself call the function. A direct
+// invocation is already a call edge in the order proof. Exempt only the
+// individual occurrences used for local binding and invocation. A second
+// use in an argument, result or message still invalidates the proof.
+pub(super) fn local_closures(
+    expr: &TypedExpr,
+    program: &super::Program,
+    local: &mut std::collections::BTreeSet<Site>,
+) {
+    use crate::shapes::Shape;
+    let target = |e: &TypedExpr| match program.shapes.get(e.ty) {
+        Some(Shape::Closure { id, .. }) => Some(id),
+        _ => None,
+    };
+    match &expr.kind {
+        ExprKind::Case {
+            subjects,
+            clauses,
+            failure: MatchFailure::Assignment(_),
+            ..
+        } => {
+            let ([input], [clause]) = (subjects.as_slice(), clauses.as_slice()) else {
+                return;
+            };
+            let [(_, binding)] = clause.bindings.as_slice() else {
+                return;
+            };
+            if matches!(input.kind, ExprKind::Tuple(_))
+                && target(input).is_some()
+                && clause.checks.is_empty()
+                && clause.guards.is_empty()
+                && subject(binding)
+                && target(binding) == target(input)
+            {
+                local.insert(std::ptr::from_ref(input));
+                local.insert(std::ptr::from_ref(binding));
+            }
+        }
+        ExprKind::Case {
+            subjects,
+            clauses,
+            failure: MatchFailure::Case,
+            ..
+        } => {
+            // A captured invocation binds the callee to extract its
+            // environment before entering the lowered function. Require
+            // the actual call edge. All arguments are visited separately.
+            let ([callee], [clause]) = (subjects.as_slice(), clauses.as_slice()) else {
+                return;
+            };
+            if let ExprKind::Call(id, _) = &clause.body.kind
+                && target(callee) == Some(id)
+                && clause.checks.is_empty()
+                && clause.guards.is_empty()
+                && clause.bindings.is_empty()
+            {
+                local.insert(std::ptr::from_ref(callee));
+            }
+        }
+        ExprKind::Block(items) => {
+            let [callee, call] = items.as_slice() else {
+                return;
+            };
+            if let ExprKind::Call(id, _) = &call.kind
+                && target(callee) == Some(id)
+            {
+                local.insert(std::ptr::from_ref(callee));
             }
         }
         _ => {}

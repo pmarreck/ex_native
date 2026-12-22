@@ -12,6 +12,7 @@ type Site = *const TypedExpr;
 mod handlers;
 mod list;
 mod observations;
+pub(in crate::analysis::mfa_apply::config_receiver) use observations::printed;
 mod recursion;
 mod replacements;
 pub(super) use list::List;
@@ -60,9 +61,11 @@ pub(super) struct Usage {
     inputs: BTreeMap<Site, BTreeSet<(Site, Option<Site>)>>,
     reaching: BTreeMap<usize, BTreeSet<Site>>,
     pub(super) inserted: BTreeSet<(usize, Vec<String>)>,
+    pub(super) atom_stores: BTreeMap<usize, Vec<crate::analysis::Type>>,
     lists: Lists,
     iterated: BTreeSet<usize>,
     startup: BTreeMap<usize, Demand>,
+    restored_maps: BTreeSet<usize>,
 }
 impl Usage {
     // Whole-row reads have no field selector and set unknown. Retain
@@ -142,11 +145,16 @@ struct Proof<'a> {
     cache: BTreeMap<(FunctionId, Demand), Demand>,
 }
 impl<'a> Proof<'a> {
-    fn run(program: &'a Program, cell: usize, mut reads: BTreeMap<Site, Demand>) -> Option<Usage> {
+    fn run(
+        program: &'a Program,
+        cell: usize,
+        mut reads: BTreeMap<Site, Demand>,
+        escaped: &BTreeSet<FunctionId>,
+    ) -> Option<Usage> {
         let mut relevant = BTreeSet::new();
         let mut callers: BTreeMap<FunctionId, BTreeSet<FunctionId>> = BTreeMap::new();
-        let mut escaped = BTreeSet::new();
         let mut unsupported = false;
+        let mut spawned = Vec::new();
         for (id, function) in &program.functions {
             function.body.walk(&mut |e| {
                 observations::record(e, cell, &mut reads, program);
@@ -171,18 +179,11 @@ impl<'a> Proof<'a> {
                             unsupported = true;
                         }
                     }
-                    ExprKind::ActorSpawn { .. }
-                    | ExprKind::ActorHibernate { .. }
+                    ExprKind::ActorSpawn { body, .. } => spawned.push(body.as_ref()),
+                    ExprKind::ActorHibernate { .. }
                     | ExprKind::EnvTransition { .. }
                     | ExprKind::EnvironmentSuspend(_) => unsupported = true,
                     _ => (),
-                }
-                if let Some(
-                    crate::shapes::Shape::Function { id, .. }
-                    | crate::shapes::Shape::Closure { id, .. },
-                ) = program.shapes.get(e.ty)
-                {
-                    escaped.insert(id.clone());
                 }
             });
             if unsupported {
@@ -215,7 +216,7 @@ impl<'a> Proof<'a> {
                 }
             }
         }
-        if !relevant.is_disjoint(&escaped)
+        if !relevant.is_disjoint(escaped)
             || program
                 .prelude
                 .as_ref()
@@ -232,6 +233,12 @@ impl<'a> Proof<'a> {
             recursion: recursion::Cycles::default(),
             cache: BTreeMap::new(),
         };
+        // An unrelated worker (for example the Registry owner) cannot
+        // observe or modify this setting. Decline the order proof for a
+        // child that accesses it either directly or through a callee.
+        if spawned.into_iter().any(|body| proof.touches(body)) {
+            return None;
+        }
         let startup = proof.solve()?;
         proof.writes.startup.insert(cell, startup);
         proof.writes.reaching.insert(

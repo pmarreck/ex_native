@@ -156,6 +156,53 @@ pub(in crate::direct) struct ArgumentSites {
 }
 
 impl ArgumentSites {
+    // After expansion a returned literal can inherit the anonymous
+    // clause's arrow position. Use the source results of that exact
+    // clause, excluding guards, conditions and other call arguments.
+    pub(in crate::direct) fn locate_return(
+        &self,
+        meta: &Term,
+        body: &crate::wire::Expr,
+        refs: &mut References,
+    ) {
+        use crate::wire::Node;
+        let Some(site) = position(meta).filter(|_| !is_true(meta, "generated")) else {
+            return;
+        };
+        let key = Argument {
+            site,
+            name: "->".into(),
+            arity: 2,
+            index: 1,
+        };
+        let aliases = if let Some(alias) = self.atoms.get(&key) {
+            std::slice::from_ref(alias)
+        } else if let Some(sites) = self.branches.get(&key) {
+            sites.as_slice()
+        } else {
+            return;
+        };
+        let mut pending = vec![body];
+        while let Some(result) = pending.pop() {
+            match &result.node {
+                Node::Case { clauses, .. } => {
+                    pending.extend(clauses.iter().map(|clause| &clause.body))
+                }
+                Node::Block { items } => pending.extend(items.last()),
+                Node::Atom { value, .. } => {
+                    let span = &result.span;
+                    for &alias in aliases {
+                        if alias_at(alias, value, refs) {
+                            refs.result_sites
+                                .insert(alias, (span.line as usize, span.column as usize));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     // A match has a pattern on its left. Only the expression on the
     // right can supply a list to a subsequent configuration write.
     pub(in crate::direct) fn locate_assignment(

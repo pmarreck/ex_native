@@ -146,8 +146,13 @@ impl Analyzer<'_> {
         #[cfg(feature = "independent")]
         let update = self.map_update(value);
         #[cfg(feature = "independent")]
-        let has_fields =
-            keywords.is_some() || snapshot.is_some() || local.is_some() || update.is_some();
+        let callback = self.callback_input(value);
+        #[cfg(feature = "independent")]
+        let has_fields = callback.is_some()
+            || keywords.is_some()
+            || snapshot.is_some()
+            || local.is_some()
+            || update.is_some();
         #[cfg(not(feature = "independent"))]
         let has_fields = false;
         if self.env.cells.is_empty() && !has_fields {
@@ -166,6 +171,9 @@ impl Analyzer<'_> {
             params.remove(version);
             #[cfg(feature = "independent")]
             if index == 0 && steps.is_empty() {
+                if let Some(input) = &callback {
+                    params.callback_inputs.insert(version, input.clone());
+                }
                 if let Some(update) = update {
                     params.map_updates.insert(version, update);
                 }

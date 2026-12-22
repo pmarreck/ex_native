@@ -315,16 +315,16 @@ impl Analyzer<'_> {
             let mut possible = BTreeMap::new();
             for key in &keys {
                 let Some(values) = self.field_choices(cell, key) else {
-                    return Ok(None);
+                    return Ok(providers);
                 };
                 possible.insert(key.clone(), values);
             }
             possible
         } else {
-            return Ok(None);
+            return Ok(providers);
         };
         let EnvKey::Application(app, setting) = &self.env.cells[cell].name else {
-            return Ok(None);
+            return Ok(providers);
         };
         let compiled = |name: &String| {
             name == "erlang"
@@ -337,7 +337,7 @@ impl Analyzer<'_> {
         let mut error = None;
         for k in &keys {
             let Some(field) = possible.get(k) else {
-                return Ok(None);
+                return Ok(providers);
             };
             let path = std::slice::from_ref(k);
             if field.unknown {
@@ -352,7 +352,7 @@ impl Analyzer<'_> {
                 .as_ref()
                 .is_none_or(|names| names.is_subset(&atoms))
         {
-            let mut branches = providers.unwrap_or(atoms);
+            let mut branches = providers.clone().unwrap_or(atoms);
             branches.retain(compiled);
             if !branches.is_empty() {
                 let owner = self
@@ -369,11 +369,12 @@ impl Analyzer<'_> {
                         continue;
                     }
                     self.env.cells[cell].deferred_server_modules.insert(
-                        (owner.instance.clone(), expr.id.clone(), key),
+                        (owner.instance.clone(), expr.id.clone(), vec![key]),
                         crate::analysis::app_env::DeferredServerModule {
                             span: expr.span.clone(),
                             branches: branches.clone(),
                             failure,
+                            invalid_exports: Default::default(),
                             verified: false,
                         },
                     );
@@ -384,6 +385,8 @@ impl Analyzer<'_> {
         if let Some(message) = error {
             return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
         }
-        Ok(None)
+        // A projection may prove less than the type of the receiver.
+        // Keep all its candidates when this origin cannot narrow them.
+        Ok(providers)
     }
 }

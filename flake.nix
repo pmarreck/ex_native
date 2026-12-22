@@ -1631,6 +1631,10 @@
           ./tests/m0/independent-callback-maps.sh
           ./tests/m0/independent-callback-insertions.sh
           ./tests/m0/independent-callback-removals.sh
+          ./tests/m0/independent-registry-callbacks.sh
+          ./tests/m0/independent-registry-projections.sh
+          ./tests/m0/independent-closure-receivers.sh
+          ./tests/m0/independent-closure-branches.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup

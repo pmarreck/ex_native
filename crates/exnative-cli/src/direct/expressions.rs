@@ -190,6 +190,13 @@ pub(super) fn expression(
                     let forms = get(options, "do")
                         .and_then(list)
                         .ok_or("invalid case clauses")?;
+                    super::call_types::condition::check(
+                        meta,
+                        subject,
+                        forms,
+                        &span,
+                        &mut refs.call_warnings,
+                    );
                     Node::Case {
                         subject: Box::new(expression(
                             subject,

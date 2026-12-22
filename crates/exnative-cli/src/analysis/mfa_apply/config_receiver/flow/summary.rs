@@ -54,6 +54,7 @@ pub(super) fn summaries<'a>(
                 literals: BTreeMap::new(),
                 entries: BTreeMap::new(),
                 captures: BTreeMap::new(),
+                closure_inputs: BTreeMap::new(),
                 paths,
                 known: &known,
                 dependencies: Default::default(),

@@ -121,8 +121,12 @@ impl Usage {
                     .then_some((cell, store))
             })
             .collect();
-        if !self.lists.is_empty() || !forwarded.is_empty() {
+        if !self.lists.is_empty() || !forwarded.is_empty() || !self.restored_maps.is_empty() {
             for (cell, keys) in paths.application_fields() {
+                if self.restored_maps.contains(&cell) && keys.len() == 1 {
+                    restored.insert((cell, keys));
+                    continue;
+                }
                 if let [key] = keys.as_slice()
                     && !protects(cell, key)
                     && let Some(sites) = self.reaching.get(&cell)

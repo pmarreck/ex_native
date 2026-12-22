@@ -17,6 +17,11 @@ impl<'a> Trace<'a, '_> {
             {
                 Some(expr)
             }
+            ExprKind::Case { .. }
+                if super::super::variants::environments(self.shapes, expr).is_some() =>
+            {
+                Some(expr)
+            }
             ExprKind::Variable(version) => self.literals.get(version).copied(),
             ExprKind::Tuple(_) if self.captures.contains_key(&std::ptr::from_ref(expr)) => {
                 Some(expr)

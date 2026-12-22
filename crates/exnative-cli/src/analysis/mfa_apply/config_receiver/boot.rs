@@ -181,3 +181,155 @@ impl Analyzer<'_> {
         }
     }
 }
+
+impl Analyzer<'_> {
+    // Only a direct read can discard alternatives. A conditional or a
+    // caller's default can return a module unrelated to this setting.
+    pub(in crate::analysis) fn written_callback(
+        &mut self,
+        expr: &TypedExpr,
+        names: Option<&BTreeSet<String>>,
+        export: Option<(String, usize)>,
+        failure: &'static str,
+    ) -> Result<Option<BTreeSet<String>>, Diagnostic> {
+        use crate::analysis::{ExprKind, FunctionId};
+        let mut written = BTreeSet::new();
+        // Registry supplies an export to validate here. GenServer and
+        // Supervisor resolve their callbacks during lowering instead.
+        // All three need the module choices returned by a local closure.
+        let projected = self.callback_projection(expr);
+        let require_proof = projected.is_some();
+        let mut branches = BTreeSet::new();
+        let mut origins = BTreeSet::new();
+        let fields = if let Some((fields, literals)) = projected {
+            // A literal result is independent of the configured fields.
+            // Keep its branch even if a write removed an equal module.
+            for site in literals {
+                branches.insert(site.name.clone());
+                origins.insert(site);
+            }
+            fields
+        } else if export.is_some()
+            && let Some((cell, key, choices)) = self.registry_field(expr)
+        {
+            super::callback::CallbackFields::from([((cell, vec![key]), choices)])
+        } else {
+            let mut origins = BTreeSet::new();
+            self.module_cells(expr, &mut origins);
+            let Some((cell, super::ReceiverSource::Setting)) =
+                origins.first().filter(|_| origins.len() == 1)
+            else {
+                return Ok(None);
+            };
+            let entry = &self.env.cells[*cell];
+            let EnvKey::Application(app, key) = &entry.name else {
+                return Ok(None);
+            };
+            if !entry.written_by_application || !expr.ty.is_atom() {
+                return Ok(None);
+            }
+            // The first pass may type the read as just the startup atom.
+            // Include already seen assignments until layouts converge.
+            let mut unknown = false;
+            for (field, value) in &entry.application_writes {
+                if field.is_none() && value.ty().is_atom() {
+                    if let Some(atoms) = self.shapes.exact_atoms(value.ty()) {
+                        written.extend(atoms.iter().cloned());
+                    } else {
+                        unknown = true;
+                    }
+                }
+            }
+            if unknown && names.is_none() {
+                return Err(self.reject(
+                    "EXN-CONFIG-MODULE",
+                    unbounded(app, key, &[], "An application write"),
+                    &expr.span,
+                ));
+            }
+            if !matches!(&expr.kind, ExprKind::EnvRead { present, absent, .. }
+                if matches!(present.kind, ExprKind::EnvValue)
+                    && absent.as_deref().is_none_or(|v| matches!(v.kind, ExprKind::Raise(..))))
+            {
+                return Ok(None);
+            }
+            let Some(names) = names else { return Ok(None) };
+            super::callback::CallbackFields::from([(
+                (*cell, Vec::new()),
+                names.union(&written).cloned().collect(),
+            )])
+        };
+        let mut errors = std::collections::BTreeMap::new();
+        let mut missing = BTreeSet::new();
+        for ((cell, keys), candidates) in fields {
+            if !matches!(self.env.cells[cell].name, EnvKey::Application(..)) {
+                return Ok(None);
+            }
+            let mut invalid_exports = std::collections::BTreeMap::new();
+            for atom in candidates {
+                if atom != "erlang"
+                    && !compiled_module(self.project, &atom, self.definitions.values().copied())
+                {
+                    missing.insert((!written.contains(&atom), cell, keys.clone(), atom));
+                    continue;
+                }
+                if let Some((function, arity)) = &export {
+                    let target = FunctionId::new(&self.project.module_id(&atom), function, *arity);
+                    if let Err(error) = self.resolve_call(&target, true, &expr.span) {
+                        if error.code != "EXN-CALL" {
+                            return Err(error);
+                        }
+                        invalid_exports.insert(atom, error);
+                        continue;
+                    }
+                }
+                branches.insert(atom);
+            }
+            errors.insert((cell, keys), invalid_exports);
+        }
+        // Without a viable branch we cannot lower dispatch. Report a
+        // missing written module before an incompatible startup export.
+        if branches.is_empty() {
+            if let Some((_, cell, keys, atom)) = missing.first()
+                && let EnvKey::Application(app, key) = &self.env.cells[*cell].name
+            {
+                return Err(self.reject(
+                    "EXN-CONFIG-MODULE",
+                    missing_module(app, key, keys, atom),
+                    &expr.span,
+                ));
+            }
+            if let Some(error) = errors
+                .into_values()
+                .flat_map(|exports| exports.into_values())
+                .next()
+            {
+                return Err(error);
+            }
+            return Ok(None);
+        }
+        if !require_proof
+            && missing.is_empty()
+            && errors
+                .iter()
+                .all(|((_, keys), exports)| !keys.is_empty() && exports.is_empty())
+        {
+            return Ok(None);
+        }
+        let owner = self.stack.last().expect("dispatch inside a function");
+        for ((cell, keys), invalid_exports) in errors {
+            self.env.cells[cell].deferred_server_modules.insert(
+                (owner.instance.clone(), expr.id.clone(), keys),
+                crate::analysis::app_env::DeferredServerModule {
+                    span: expr.span.clone(),
+                    branches: branches.clone(),
+                    failure,
+                    invalid_exports,
+                    verified: false,
+                },
+            );
+        }
+        self.env.local_dispatch.origins.extend(origins);
+        Ok(Some(branches))
+    }
+}

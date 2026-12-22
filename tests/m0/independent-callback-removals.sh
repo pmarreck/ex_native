@@ -98,3 +98,72 @@ for mode in native actor; do
     exn check callback-options "--$mode" --entry "MyApp.$entry/0"
   done
 done
+
+# An insertion after a saved read suppresses only the later fallback.
+sed -i 's/next: Missing.Old/next: MyApp.Second/' "$config"
+cat >"$source" <<'EX'
+defmodule MyApp.First do
+  def run(label), do: {:first, label}
+end
+defmodule MyApp.Second do
+  def run(label), do: {:second, label}
+end
+defmodule MyApp do
+  def start(mod, label), do: IO.inspect(apply(mod, :run, [label]))
+  def add do
+    saved = Application.fetch_env!(:my_app, :map)
+    Application.put_env(:my_app, :map, Map.put(saved, :new, MyApp.First))
+    start(Map.get(saved, :new, MyApp.Second), :before)
+    start(Map.get(Application.fetch_env!(:my_app, :map), :new, MyApp.Second), :after)
+  end
+  def replace do
+    saved = Application.fetch_env!(:my_app, :map)
+    Application.put_all_env(my_app: [map: %{new: MyApp.First}])
+    start(Map.get(saved, :new, MyApp.Second), :before)
+    start(Map.get(Application.fetch_env!(:my_app, :map), :new, MyApp.Second), :after)
+  end
+  def restore do
+    Application.put_all_env(my_app: [map: %{}])
+    saved = Application.fetch_env!(:my_app, :map)
+    Application.put_all_env(my_app: [map: %{next: MyApp.First}])
+    start(Map.get(saved, :next, MyApp.Second), :before)
+    start(Map.get(Application.fetch_env!(:my_app, :map), :next, MyApp.Second), :after)
+  end
+end
+EX
+printf '{:second, :before}\n{:first, :after}\n' >expected-state
+for mode in native actor; do
+  for entry in add replace restore; do
+    pkg="apply-snapshot-$entry-$mode"
+    exn emit-rust callback-options "--$mode" --entry "MyApp.$entry/0" --out-dir "$pkg"
+    case "$entry" in
+      add) sites='[[11,61,"Elixir.MyApp.First"],[12,32,"Elixir.MyApp.Second"]]' ;;
+      replace) sites='[[17,50,"Elixir.MyApp.First"],[18,32,"Elixir.MyApp.Second"]]' ;;
+      restore) sites='[[24,51,"Elixir.MyApp.First"],[25,33,"Elixir.MyApp.Second"]]' ;;
+    esac
+    jq -e --argjson sites "$sites" '[.[] | select(.config_receiver or .receiver_argument) |
+      [.line,.column,.atom]] | sort == $sites' "$pkg/source-aliases.json"
+    build_independent_program "$pkg"
+    for workers in 1 2 4; do
+      env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" \
+        "$pkg/target/debug/exnative-application" >actual 2>stderr
+      test ! -s stderr
+      diff -u expected-state actual
+    done
+  done
+done
+sed -i 's/MyApp.First}/Missing.New}/g;s/:new, MyApp.First)/:new, Missing.New)/' "$source"
+for mode in native actor; do
+  for entry in add replace restore; do
+    if test "$entry" = restore; then key=next; else key=new; fi
+    sed "s/MyApp.Handler/Missing.New/g;s/:handler)/:map, key path [:$key])/" expected-config-error >expected
+    if exn check callback-options "--$mode" --entry "MyApp.$entry/0" --diagnostics json >stdout 2>stderr; then
+      echo "accepted Missing.New in $entry on $mode" >&2
+      exit 1
+    fi
+    tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
+    diff -u expected actual
+  done
+done
+
+source "$(dirname "${BASH_SOURCE[0]}")/independent-registry-callbacks.sh"

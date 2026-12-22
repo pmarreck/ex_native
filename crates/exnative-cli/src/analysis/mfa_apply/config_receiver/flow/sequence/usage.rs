@@ -3,6 +3,13 @@ use super::{
     BTreeMap, BTreeSet, Demand, ExprKind, FunctionId, Position, Program, Proof, Site, Source,
     Summary, Usage, Writes,
 };
+struct BoundMap {
+    input: Site,
+    uses: usize,
+    updates: usize,
+    projections: Vec<super::Selection>,
+}
+
 pub(in super::super) fn usage(
     program: &Program,
     summaries: &BTreeMap<FunctionId, Summary<'_>>,
@@ -22,25 +29,83 @@ pub(in super::super) fn usage(
         .chain(lists.keys().map(|(cell, _)| *cell))
         .collect();
     let mut result = Usage::default();
-    // Only narrow the read consumed directly by an update. A local
-    // snapshot passed to a put can also escape before the replacement.
+    // A map may feed one update and several direct field reads.
+    // Any other use could expose the entire snapshot.
+    let mut projected = BTreeMap::new();
     let mut inputs = BTreeSet::new();
+    let mut atoms = BTreeMap::new();
+    let mut escaped = BTreeSet::new();
+    let mut updates = BTreeMap::new();
     for f in program.functions.values() {
         // Record the single-use map bindings in this same traversal.
         // Walking the whole remaining body once per assignment would
         // make a chain of assignments quadratic.
         let mut bound = BTreeMap::new();
+        let mut local = BTreeSet::new();
         f.body.walk(&mut |expr| {
+            // walk visits parents before children. A binding or direct
+            // call can account for a child before it is visited. Escape
+            // is independent of the setting being checked.
+            super::observations::local_closures(expr, program, &mut local);
+            if let Some(
+                crate::shapes::Shape::Function { id, .. }
+                | crate::shapes::Shape::Closure { id, .. },
+            ) = program.shapes.get(expr.ty)
+                && !local.remove(&std::ptr::from_ref(expr))
+            {
+                escaped.insert(id.clone());
+            }
+            // Store the type of the whole value, including branches
+            // for which no individual source occurrence was recovered.
+            let action = match &expr.kind {
+                ExprKind::EnvironmentCall(call) => &call.action.kind,
+                kind => kind,
+            };
+            let mut record = |cell, value: &super::TypedExpr| {
+                if value.ty.is_atom() {
+                    atoms.insert((cell, std::ptr::from_ref(expr)), value.ty);
+                }
+            };
+            match action {
+                ExprKind::EnvWrite {
+                    cell,
+                    value: Some(value),
+                    ..
+                } => record(*cell, value),
+                ExprKind::EnvBatchWrite { cells, values, .. } => {
+                    for ((cell, _), value) in cells.iter().zip(values) {
+                        record(*cell, value);
+                    }
+                }
+                _ => {}
+            }
             if let Some((version, input)) = bound_map_input(expr) {
                 bound
                     .entry(version)
                     .and_modify(|entry| *entry = None)
-                    .or_insert(Some((std::ptr::from_ref(input), 0usize, false)));
+                    .or_insert_with(|| {
+                        Some(BoundMap {
+                            input: std::ptr::from_ref(input),
+                            uses: 0,
+                            updates: 0,
+                            projections: Vec::new(),
+                        })
+                    });
             }
             if let ExprKind::Variable(v) = expr.kind
-                && let Some(Some((_, uses, _))) = bound.get_mut(&v)
+                && let Some(Some(binding)) = bound.get_mut(&v)
             {
-                *uses += 1;
+                binding.uses += 1;
+            }
+            if let ExprKind::MapGet { map, key, .. } | ExprKind::MapGetRequired { map, key, .. } =
+                &expr.kind
+                && let ExprKind::Variable(v) = map.kind
+                && let Some(Some(binding)) = bound.get_mut(&v)
+                && let Some(name) = program.shapes.singleton_atom(key.ty)
+            {
+                binding
+                    .projections
+                    .push(super::Selection::named(name.to_owned()));
             }
             if let ExprKind::Call(id, args)
             | ExprKind::TailCall {
@@ -83,12 +148,45 @@ pub(in super::super) fn usage(
                     .or_default()
                     .insert((std::ptr::from_ref(expr), input));
             }
+            // Capturing a snapshot consumes a use in the caller. Count
+            // it as an update only if the corresponding parameter is
+            // used solely as the original map of a single Map.put.
+            if let ExprKind::Tuple(fields) = &expr.kind
+                && !bound.is_empty()
+                && let Some(crate::shapes::Shape::Closure {
+                    id,
+                    captures_after_arguments,
+                    ..
+                }) = program.shapes.get(expr.ty)
+                && let Some(function) = program.functions.get(id)
+                && fields.len() <= function.params.len()
+                && fields
+                    .iter()
+                    .any(|e| matches!(e.kind,ExprKind::Variable(v) if bound.contains_key(&v)))
+            {
+                let positions = updates
+                    .entry(id)
+                    .or_insert_with(|| update_parameters(function));
+                let start = if *captures_after_arguments {
+                    function.params.len() - fields.len()
+                } else {
+                    0
+                };
+                for (i, field) in fields.iter().enumerate() {
+                    if let ExprKind::Variable(v) = field.kind
+                        && let Some(Some(binding)) = bound.get_mut(&v)
+                        && positions.contains(&(i + start))
+                    {
+                        binding.updates += 1;
+                    }
+                }
+            }
             if let ExprKind::MapPut { map, .. } = &expr.kind {
                 inputs.insert(std::ptr::from_ref(map.as_ref()));
                 if let ExprKind::Variable(v) = map.kind
-                    && let Some(Some((_, _, updated))) = bound.get_mut(&v)
+                    && let Some(Some(binding)) = bound.get_mut(&v)
                 {
-                    *updated = true;
+                    binding.updates += 1;
                 }
             }
             if let ExprKind::Call(id, args) = &expr.kind
@@ -101,12 +199,17 @@ pub(in super::super) fn usage(
                 inputs.insert(std::ptr::from_ref(input));
             }
         });
-        for (input, uses, updated) in bound.into_values().flatten() {
-            if updated && uses == 1 {
-                inputs.insert(input);
+        for binding in bound.into_values().flatten() {
+            if binding.updates == 1 && binding.uses == 1 + binding.projections.len() {
+                inputs.insert(binding.input);
+                if !binding.projections.is_empty() {
+                    projected.insert(binding.input, binding.projections);
+                }
             }
         }
     }
+    let mut candidates = candidates;
+    candidates.extend(atoms.keys().map(|(cell, _)| *cell));
     for cell in candidates {
         let keywords =
             program.application_env[cell]
@@ -151,9 +254,12 @@ pub(in super::super) fn usage(
                 } else if let Some((target, store, Some(fields))) = copied
                     && inputs.contains(site)
                 {
-                    // A single-use fetch for a put can only forward fields
-                    // through that store. Keep the read itself in the map
-                    // even if the entire store proves to be dead.
+                    // Projected fields remain live even if the store is
+                    // dead. They were selected from the original snapshot.
+                    if let Some(fields) = projected.get(site) {
+                        use_at.first = true;
+                        use_at.fields.extend(fields.iter().cloned());
+                    }
                     if target == cell && position.is_none() {
                         forwarded.push((*site, store, fields));
                         continue;
@@ -177,10 +283,36 @@ pub(in super::super) fn usage(
             result.iterated.insert(cell);
         }
         if !reads.is_empty()
-            && let Some(proof) = trace_reads(program, cell, reads, forwarded)
+            && let Some(proof) = trace_reads(program, cell, reads, forwarded, &escaped)
         {
             if let Some(sites) = proof.reaching.get(&cell) {
+                // Each whole-map copy adds a demand at the original
+                // fetch. An earlier store supplying any such snapshot
+                // would therefore be in the reaching set as well.
+                if !sites.is_empty()
+                    && sites
+                        .iter()
+                        .all(|site| lists.get(&(cell, *site)).is_some_and(|list| list.saved_map))
+                    && proof.startup.get(&cell).is_some_and(|seen| seen.unknown)
+                {
+                    result.restored_maps.insert(cell);
+                }
                 result.capture_insertions(program, cell, sites, writes);
+                // A scalar assignment replaces the entire startup value.
+                // Require a typed store for every reaching site, and no
+                // read of the old setting before the first assignment.
+                if !sites.is_empty()
+                    && proof
+                        .startup
+                        .get(&cell)
+                        .is_some_and(|d| *d == Demand::default())
+                    && let Some(values) = sites
+                        .iter()
+                        .map(|site| atoms.get(&(cell, *site)).copied())
+                        .collect::<Option<Vec<_>>>()
+                {
+                    result.atom_stores.insert(cell, values);
+                }
             }
             result.demand.extend(proof.demand.clone());
             result.calls.extend(proof.calls);
@@ -207,6 +339,38 @@ pub(in super::super) fn usage(
     result
 }
 
+// The capture and its use are in different functions. Resolve by
+// parameter position, never by comparing caller and callee versions.
+fn update_parameters(function: &crate::analysis::LoweredFunction) -> BTreeSet<usize> {
+    let mut uses = BTreeMap::<u32, usize>::new();
+    let mut updates = BTreeSet::new();
+    let mut shadowed = BTreeSet::new();
+    function.body.walk(&mut |expr| match &expr.kind {
+        ExprKind::Variable(v) => *uses.entry(*v).or_default() += 1,
+        ExprKind::MapPut { map, .. } => {
+            if let ExprKind::Variable(v) = map.kind {
+                updates.insert(v);
+            }
+        }
+        ExprKind::Case { clauses, .. } => {
+            for clause in clauses {
+                for (version, _) in &clause.bindings {
+                    shadowed.insert(*version);
+                }
+            }
+        }
+        _ => {}
+    });
+    function
+        .params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (v, _))| {
+            (updates.contains(v) && !shadowed.contains(v) && uses.get(v) == Some(&1)).then_some(i)
+        })
+        .collect()
+}
+
 // First assume every forwarded snapshot is observable. If a later
 // replacement makes a store irrelevant, drop only that store's demand
 // on its input. Independent reads keep their original demands.
@@ -215,9 +379,10 @@ fn trace_reads(
     cell: usize,
     mut reads: BTreeMap<Site, Demand>,
     forwarded: Vec<(Site, Site, super::Selection)>,
+    escaped: &BTreeSet<FunctionId>,
 ) -> Option<Usage> {
     if forwarded.is_empty() {
-        return Proof::run(program, cell, reads);
+        return Proof::run(program, cell, reads, escaped);
     }
     let mut all = reads.clone();
     for (input, _, fields) in &forwarded {
@@ -225,7 +390,7 @@ fn trace_reads(
         d.first = true;
         d.fields.insert(fields.clone());
     }
-    let proof = Proof::run(program, cell, all)?;
+    let proof = Proof::run(program, cell, all, escaped)?;
     let mut changed = false;
     for (input, store, fields) in forwarded {
         if proof.demand.get(&(cell, store)) == Some(&Demand::default()) {
@@ -237,7 +402,7 @@ fn trace_reads(
         }
     }
     if changed {
-        Proof::run(program, cell, reads)
+        Proof::run(program, cell, reads, escaped)
     } else {
         Some(proof)
     }

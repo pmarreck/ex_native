@@ -480,11 +480,12 @@ impl Analyzer<'_> {
                         .last()
                         .expect("server dispatch inside a function");
                     self.env.cells[cell].deferred_server_modules.insert(
-                        (owner.instance.clone(), expr.id.clone(), keys[0].clone()),
+                        (owner.instance.clone(), expr.id.clone(), keys.to_vec()),
                         crate::analysis::app_env::DeferredServerModule {
                             span: expr.span.clone(),
                             branches: branches.clone(),
                             failure,
+                            invalid_exports: Default::default(),
                             verified: false,
                         },
                     );

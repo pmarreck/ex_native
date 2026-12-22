@@ -4,6 +4,8 @@
 #[cfg(feature = "independent")]
 mod boot;
 #[cfg(feature = "independent")]
+mod callback;
+#[cfg(feature = "independent")]
 mod computed;
 mod flow;
 mod pair;
@@ -11,6 +13,7 @@ mod paths;
 mod sources;
 #[cfg(feature = "independent")]
 mod startup_keyword;
+mod variants;
 #[cfg(feature = "independent")]
 mod written_keyword;
 #[cfg(feature = "independent")]
@@ -111,6 +114,11 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Case { clauses, .. } => {
+                #[cfg(feature = "independent")]
+                if let Some(input) = flow::printed(expr) {
+                    self.module_cells(input, out);
+                    return;
+                }
                 #[cfg(feature = "independent")]
                 if let Some(origin) = self.map_origin(expr) {
                     out.insert(origin);

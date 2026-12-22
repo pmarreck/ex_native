@@ -22,6 +22,25 @@ impl<'a> Trace<'a, '_> {
                     .or_insert(&inputs[index].span);
             }
         }
+        // An invocation binds its callee once. A subsequent field
+        // projection reads a capture from that particular closure. Two
+        // values with the same function type can enclose different maps.
+        let outer_inputs = std::mem::take(&mut self.closure_inputs);
+        for (index, input) in inputs.iter().enumerate() {
+            if let Some(value) = self.literal(input) {
+                let site = std::ptr::from_ref(value);
+                if self.captures.contains_key(&site) {
+                    self.closure_inputs.insert((index, None), site);
+                } else if let Some(variants) =
+                    super::super::variants::environments(self.shapes, value)
+                {
+                    for (member, closure) in variants.into_iter().enumerate() {
+                        self.closure_inputs
+                            .insert((index, Some(member)), std::ptr::from_ref(closure));
+                    }
+                }
+            }
+        }
         let mut returned = Sources::new();
         for clause in clauses {
             #[cfg(feature = "independent")]
@@ -93,6 +112,7 @@ impl<'a> Trace<'a, '_> {
                 }
             }
         }
+        self.closure_inputs = outer_inputs;
         returned
     }
 }

@@ -111,6 +111,8 @@ pub(super) fn lift_named(
         };
         let patterns = patterns::patterns(args, &format!("{id}.pattern"), &origin, ctx)?;
         let body = expression(body, format!("{id}.body"), &origin, ctx)?;
+        ctx.argument_sites
+            .locate_return(meta, &body, &mut ctx.report);
         clauses.push(Clause {
             patterns,
             guards,

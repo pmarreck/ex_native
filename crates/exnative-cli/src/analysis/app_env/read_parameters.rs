@@ -27,8 +27,26 @@ pub(in crate::analysis) struct MapUpdate {
     pub(in crate::analysis) value: crate::shapes::TypeKey,
 }
 
+// Local callback inputs must stay attached to a binding. The closure
+// type describes the layout and cannot identify the configured setting.
+#[cfg(feature = "independent")]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) enum CallbackValue {
+    Map(usize),
+    Field(usize, String),
+}
+#[cfg(feature = "independent")]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) enum CallbackInput {
+    Value(CallbackValue),
+    Captures(BTreeMap<usize, CallbackValue>),
+    Variants(Vec<BTreeMap<usize, CallbackValue>>),
+}
+
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) struct ReadParameters {
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) callback_inputs: BTreeMap<u32, CallbackInput>,
     // Preserve the source setting across helpers that must select a
     // directory before whole-program configuration validation can run.
     pub(in crate::analysis) receiver_cells: BTreeMap<u32, super::ReceiverOrigins>,
@@ -56,7 +74,8 @@ pub(in crate::analysis) struct ReadParameters {
 impl ReadParameters {
     pub(in crate::analysis) fn is_empty(&self) -> bool {
         #[cfg(feature = "independent")]
-        if !self.keyword_fields.is_empty()
+        if !self.callback_inputs.is_empty()
+            || !self.keyword_fields.is_empty()
             || !self.keyword_snapshots.is_empty()
             || !self.map_updates.is_empty()
             || !self.local_modules.is_empty()
@@ -70,6 +89,8 @@ impl ReadParameters {
     }
 
     pub(in crate::analysis) fn remove(&mut self, target: u32) {
+        #[cfg(feature = "independent")]
+        self.callback_inputs.remove(&target);
         #[cfg(feature = "independent")]
         self.keyword_fields.remove(&target);
         #[cfg(feature = "independent")]
@@ -85,6 +106,10 @@ impl ReadParameters {
     }
 
     pub(in crate::analysis) fn bind(&mut self, target: u32, previous: &Self, source: u32) {
+        #[cfg(feature = "independent")]
+        if let Some(input) = previous.callback_inputs.get(&source) {
+            self.callback_inputs.insert(target, input.clone());
+        }
         #[cfg(feature = "independent")]
         if let Some(fields) = previous.keyword_fields.get(&source) {
             self.keyword_fields.insert(target, fields.clone());

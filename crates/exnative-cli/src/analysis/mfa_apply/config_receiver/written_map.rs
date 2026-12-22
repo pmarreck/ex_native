@@ -187,10 +187,49 @@ impl Analyzer<'_> {
         let Lookup { map, key, default } = Lookup::read(expr)?;
         let selected = self.shapes.exact_atoms(key.ty);
         let Some(cell) = self.written_cell(map) else {
-            let keys = selected?;
-            let value = default?;
             let (cell, replaced) = self.keyword_snapshot(map)?;
             let fields = self.initial_map(cell)?;
+            let Some(keys) = selected else {
+                // Any runtime atom may be absent. The fallback is a
+                // separate source occurrence even if its name is also
+                // present in a configured field.
+                if key.ty.is_atom() && replaced.is_empty() {
+                    return Self::default_origin(cell, default?);
+                }
+                return None;
+            };
+            // A callback can need its definition before final reachability
+            // verification. Keep the selected configuration path available
+            // for a missing export target on an immutable map.
+            if replaced.is_empty()
+                && keys.len() == 1
+                && let Some(key) = keys.first()
+                && let Some(ty) = fields.get(key)
+                && let Some(atom) = self.shapes.singleton_atom(*ty)
+                && self.shapes.singleton_atom(expr.ty) == Some(atom)
+            {
+                return Some((
+                    cell,
+                    ReceiverSource::Fixed {
+                        key: key.clone(),
+                        atom: atom.to_owned(),
+                        direct: true,
+                    },
+                ));
+            }
+            if replaced.is_empty()
+                && keys.len() > 1
+                && keys.iter().all(|key| self.map_choices(cell, key).is_some())
+            {
+                return Some((
+                    cell,
+                    ReceiverSource::Computed {
+                        keys: keys.clone(),
+                        direct: true,
+                    },
+                ));
+            }
+            let value = default?;
             // Evaluate the default eagerly. Its value only contributes a
             // module when the immutable map can lack a selected key.
             if !replaced.is_empty() || keys.iter().all(|name| fields.contains_key(name)) {
@@ -200,12 +239,15 @@ impl Analyzer<'_> {
         };
         // Only take this route when every key starts present. The
         // assignment join subsequently checks every reached write.
-        if self.shapes.exact_atoms(expr.ty).is_some() {
-            return None;
-        }
+        // Even a finite result needs its field paths when dispatch
+        // resolves exports before the final receiver verification.
+        let exact = self.shapes.exact_atoms(expr.ty).is_some();
         let Some(keys) = selected.filter(|s| {
             !s.is_empty() && s.iter().all(|name| self.map_choices(cell, name).is_some())
         }) else {
+            if exact {
+                return None;
+            }
             if let Some(keys) = selected
                 && keys.len() == 1
                 && let Some(key) = keys.first()
@@ -220,6 +262,18 @@ impl Analyzer<'_> {
             let name = self.unbounded_map_key(cell, selected)?;
             return Some((cell, ReceiverSource::MapCandidates(name, None)));
         };
+        // A single key already has a separate export check in
+        // registry_field. Preserve the original finite type if any key
+        // can disappear. It can include the caller's fallback, which
+        // is not a configured value of that field.
+        if exact
+            && (keys.len() == 1
+                || keys
+                    .iter()
+                    .any(|key| self.field_choices(cell, key).is_none()))
+        {
+            return None;
+        }
         let source = if let Some(name) = self.literal_module(key) {
             ReceiverSource::Written {
                 key: name,
@@ -446,11 +500,12 @@ impl Analyzer<'_> {
             .instance
             .clone();
         entry.deferred_server_modules.insert(
-            (owner.clone(), expr.id.clone(), key),
+            (owner.clone(), expr.id.clone(), vec![key]),
             crate::analysis::app_env::DeferredServerModule {
                 span: expr.span.clone(),
                 branches: branches.clone(),
                 failure,
+                invalid_exports: Default::default(),
                 verified: false,
             },
         );
@@ -463,3 +518,20 @@ impl Analyzer<'_> {
         Ok(branches)
     }
 }
+
+impl Analyzer<'_> {
+    pub(super) fn registry_field(
+        &self,
+        expr: &TypedExpr,
+    ) -> Option<(usize, String, BTreeSet<String>)> {
+        let Lookup { map, key, .. } = Lookup::read(expr)?;
+        let cell = self.written_cell(map)?;
+        let key = self.literal_module(key)?;
+        let choices = self.field_choices(cell, &key)?;
+        // A caller default must not be pruned on a possibly absent key.
+        // field_choices requires this key at startup and in every store.
+        (!choices.unknown).then_some((cell, key, choices.atoms))
+    }
+}
+
+mod dispatch;

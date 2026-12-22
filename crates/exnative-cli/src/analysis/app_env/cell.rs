@@ -60,6 +60,7 @@ pub(in crate::analysis) struct DeferredServerModule {
     pub span: crate::diagnostic::Span,
     pub branches: BTreeSet<String>,
     pub failure: &'static str,
+    pub invalid_exports: BTreeMap<String, crate::diagnostic::Diagnostic>,
     pub verified: bool,
 }
 
@@ -77,7 +78,7 @@ pub struct EnvCell {
     pub(in crate::analysis) keyword_read: bool,
     #[cfg(feature = "independent")]
     pub(in crate::analysis) deferred_server_modules:
-        BTreeMap<(crate::analysis::FunctionId, String, String), DeferredServerModule>,
+        BTreeMap<(crate::analysis::FunctionId, String, Vec<String>), DeferredServerModule>,
     /// Individual write layouts retain field choices lost in a storage union.
     #[cfg(feature = "independent")]
     pub(in crate::analysis) application_writes:

@@ -53,7 +53,12 @@ impl Analyzer<'_> {
             }
             module.ty = self.shapes.atom(&atom);
         }
-        if self.shapes.exact_atoms(module.ty).is_none() {
+        #[cfg(feature = "independent")]
+        let unresolved = self.shapes.exact_atoms(module.ty).is_none()
+            && self.callback_projection(&module).is_none();
+        #[cfg(not(feature = "independent"))]
+        let unresolved = self.shapes.exact_atoms(module.ty).is_none();
+        if unresolved {
             return Err(self.reject(
                 "EXN-SUPERVISOR",
                 "expected a supervisor callback module",
