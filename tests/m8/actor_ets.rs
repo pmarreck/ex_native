@@ -2,6 +2,7 @@ use super::{
     Actor, ActorId, ActorReference, Deadline, Protection, TableError, TableIdentifier, TableKind,
     TableObject, TableOptions, run_actors,
 };
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Event {
@@ -11,6 +12,7 @@ pub(super) enum Event {
     Published(TableIdentifier),
     Inserted(bool),
     Stored,
+    Payload(Arc<[u8]>),
 }
 
 fn field(row: &[u8], position: usize) -> Option<&[u8]> {
@@ -197,4 +199,97 @@ fn in_flight_registry_lookup_survives_shutdown_of_its_table_owner() {
     .unwrap();
     assert_eq!(lookup, Ok(vec![Event::Stored]));
     assert_eq!(after, None);
+}
+
+#[test]
+fn shared_payload_lives_until_its_last_mailbox_table_or_reader_releases_it() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Last {
+        Mailbox,
+        Table,
+        Reader,
+    }
+
+    let observations = run_actors(|root: Actor<Event>| async move {
+        let mut observations = Vec::new();
+        for last in [Last::Mailbox, Last::Table, Last::Reader] {
+            let (child, finished) = root
+                .spawn_confirmed(
+                    |child| async move {
+                        // Select past the payload and leave it queued until exit.
+                        child
+                            .receive(Deadline::Infinite, |event| {
+                                (event == &Event::Stop).then_some(())
+                            })
+                            .await;
+                    },
+                    None,
+                )
+                .unwrap();
+            let table = root
+                .create_table(
+                    "payload",
+                    TableOptions {
+                        named: false,
+                        keypos: 1,
+                        kind: TableKind::Set,
+                        protection: Protection::Protected,
+                    },
+                )
+                .unwrap();
+            let bytes = Arc::<[u8]>::from(&b"shared"[..]);
+            let witness = Arc::downgrade(&bytes);
+            root.post(child, Event::Payload(bytes.clone()));
+            root.insert_table(
+                table,
+                vec![TableObject::new(
+                    b"key:value".to_vec(),
+                    Event::Payload(bytes),
+                )],
+                field,
+                false,
+            )
+            .unwrap();
+            let mut reader = root.lookup_table(table, b"key".to_vec()).unwrap();
+            let [Event::Payload(value)] = reader.as_slice() else {
+                panic!("missing shared payload");
+            };
+            assert!(Arc::ptr_eq(value, &witness.upgrade().unwrap()));
+
+            if last != Last::Reader {
+                reader.clear();
+            }
+            if last != Last::Table {
+                root.delete_table(table).unwrap();
+            }
+            // DOWN can arrive before destructors finish. Wait for confirmed
+            // exit before making any assertion about the closed inbox.
+            let alive = || witness.upgrade().as_deref() == Some(&b"shared"[..]);
+            let before_exit = alive();
+            root.post(child, Event::Stop);
+            assert_eq!(finished.await.unwrap(), "normal");
+            let before_release = match last {
+                Last::Mailbox => before_exit,
+                Last::Table => {
+                    let retained = alive();
+                    root.delete_table(table).unwrap();
+                    retained
+                }
+                Last::Reader => {
+                    let retained = alive();
+                    drop(reader);
+                    retained
+                }
+            };
+            observations.push((last, before_release, witness.upgrade().is_none()));
+        }
+        observations
+    })
+    .unwrap();
+    // Actor panics are reported to the caller as a generic root failure.
+    // Assert here so regressions identify the last owner and the phase.
+    for (last, retained, released) in observations {
+        assert!(retained, "released while held by {last:?}");
+        assert!(released, "retained after {last:?}");
+    }
 }

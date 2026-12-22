@@ -75,6 +75,10 @@ pub(super) struct Paths {
     pub(super) saved_reads: std::collections::BTreeMap<usize, std::collections::BTreeSet<usize>>,
     #[cfg(feature = "independent")]
     pub(super) boot_set: std::collections::BTreeSet<usize>,
+    // A delete changes presence without adding a replacement layout.
+    // Even a known initial length cannot prove a read sees that list.
+    #[cfg(feature = "independent")]
+    pub(super) changed_settings: std::collections::BTreeSet<usize>,
     #[cfg(feature = "independent")]
     // A helper may supply an unrestricted pair key after substitution.
     pub(super) pending_pairs: std::collections::BTreeSet<usize>,
@@ -114,6 +118,10 @@ impl Paths {
     pub fn from_cells(cells: &[EnvCell]) -> Self {
         let mut paths = Self::default();
         for (index, cell) in cells.iter().enumerate() {
+            #[cfg(feature = "independent")]
+            if cell.written_by_application {
+                paths.changed_settings.insert(index);
+            }
             if matches!(cell.name, EnvKey::Application(..))
                 && let Some(value) = &cell.initial
             {

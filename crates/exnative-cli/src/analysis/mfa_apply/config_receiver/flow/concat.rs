@@ -1,59 +1,100 @@
 //! Joining lists preserves the first and last provider of a field.
 //! Exclude a candidate only if another operand always supplies its key.
+mod ends;
+mod forward;
 use super::super::sources::{Key, Side};
 use super::{ExprKind, FunctionId, Source, Sources, Trace, TypedExpr};
 use crate::analysis::mfa_apply::config_receiver::sources::Selection;
 use std::collections::BTreeSet;
 
-// Two operands can each have the largest reachable length. Account
-// for both once, so recursive appends cannot grow summaries forever.
-pub(super) fn list_bound(program: &crate::analysis::Program, mut largest: usize) -> usize {
-    let mut appends = false;
+// A runtime list has unknown length, but a chain of literal fragments can
+// put a known endpoint farther away than either of two individual lists.
+// Count those slots in the existing syntax walk, once per source site.
+// Calls do not recurse into other functions, so the bound stays finite.
+pub(super) fn list_bound(program: &crate::analysis::Program, largest: usize) -> usize {
+    let mut bound = Bound {
+        program,
+        largest,
+        widest: 0,
+        joined: 0,
+        appends: false,
+    };
     let mut prefixes = 0usize;
-    let mut widest = 0usize;
     for function in program.functions.values() {
-        // Several calls to the same constructor can extend one list
-        // in a single expression. Count each site once, even in a loop.
-        let mut added = 0usize;
-        function.body.walk(&mut |e| match &e.kind {
-            ExprKind::ListAppend(..) => appends = true,
-            ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. }
-                if !appends
-                    && id.module == "ExNative.Native.EnumFinite"
-                    && program
-                        .functions
-                        .get(id)
-                        .is_some_and(|f| native_concat(id, f)) =>
-            {
-                appends = true
-            }
-            // A forwarding helper may reorder its arguments or call
-            // another constructor. Bound its contribution by the largest
-            // prefix in this program without walking the call graph again.
-            ExprKind::Call(..) | ExprKind::TailCall { .. }
-                if program.shapes.is_list_domain(e.ty) =>
-            {
-                added = added.saturating_add(1);
-            }
-            ExprKind::ConsVariants { items, tail, .. } if tail.ty.is_atom() => {
-                largest = largest.max(items.len().saturating_add(1));
-            }
-            ExprKind::List { items, tail } => {
-                largest = largest.max(items.len());
-                if tail.is_some() && items.iter().all(|item| item.ty.is_atom()) {
-                    appends = true;
-                    widest = widest.max(items.len());
-                    added = added.saturating_add(1);
-                }
-            }
-            _ => (),
-        });
+        let mut added = 0;
+        bound.visit(&function.body, &mut added);
         prefixes = prefixes.max(added);
     }
-    if appends {
-        largest.saturating_add(largest.max(prefixes.saturating_mul(widest)))
+    if bound.appends {
+        let extra = bound.largest.max(prefixes.saturating_mul(bound.widest));
+        bound.joined.max(bound.largest.saturating_add(extra))
     } else {
-        largest
+        bound.largest
+    }
+}
+
+struct Bound<'a> {
+    program: &'a crate::analysis::Program,
+    largest: usize,
+    widest: usize,
+    joined: usize,
+    appends: bool,
+}
+
+impl Bound<'_> {
+    // Return the number of explicit list slots contributed to a parent
+    // append. Do not count literals nested in an element or an ordinary
+    // function argument as part of the outer list.
+    fn visit(&mut self, expr: &TypedExpr, added: &mut usize) -> usize {
+        let append = match &expr.kind {
+            ExprKind::ListAppend(..) => true,
+            ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. } => {
+                let concat = id.module == "ExNative.Native.EnumFinite"
+                    && self
+                        .program
+                        .functions
+                        .get(id)
+                        .is_some_and(|f| native_concat(id, f));
+                // A forwarding helper may reorder its arguments or call
+                // another constructor. Bound its contribution by the
+                // largest prefix without walking the call graph again.
+                if (!concat || self.appends) && self.program.shapes.is_list_domain(expr.ty) {
+                    *added = added.saturating_add(1);
+                }
+                concat
+            }
+            _ => false,
+        };
+        self.appends |= append;
+        let width = match &expr.kind {
+            ExprKind::ConsVariants { items, tail, .. } if tail.ty.is_atom() => {
+                self.largest = self.largest.max(items.len().saturating_add(1));
+                0
+            }
+            ExprKind::List { items, tail } => {
+                self.largest = self.largest.max(items.len());
+                if tail.is_some() && items.iter().all(|item| item.ty.is_atom()) {
+                    self.appends = true;
+                    self.widest = self.widest.max(items.len());
+                    *added = added.saturating_add(1);
+                }
+                items.len()
+            }
+            _ => 0,
+        };
+        let mut joined = 0usize;
+        for child in expr.children() {
+            let slots = self.visit(child, added);
+            if append {
+                joined = joined.saturating_add(slots);
+            }
+        }
+        if append {
+            self.joined = self.joined.max(joined);
+            joined
+        } else {
+            width
+        }
     }
 }
 
@@ -95,79 +136,12 @@ impl<'a> Trace<'a, '_> {
         if self.paths.max_list == 0 {
             return None;
         }
-        let mut function = self.functions.get(id)?;
-        let mut frames = Vec::new();
-        let mut seen = BTreeSet::new();
-        let (left, right) = loop {
-            let mut body = &function.body;
-            let mut aliases = Vec::new();
-            // Only a plain assignment preserves the whole value.
-            while let ExprKind::Case {
-                subjects,
-                clauses,
-                failure: crate::analysis::MatchFailure::Assignment(_),
-                ..
-            } = &body.kind
-            {
-                let ([value], [clause]) = (subjects.as_slice(), clauses.as_slice()) else {
-                    return None;
-                };
-                let [(version, binding)] = clause.bindings.as_slice() else {
-                    return None;
-                };
-                if !clause.checks.is_empty()
-                    || !clause.guards.is_empty()
-                    || !matches!(&binding.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
-                {
-                    return None;
-                }
-                aliases.push((*version, value));
-                body = &clause.body;
+        let chain = self.append_chain(id)?;
+        let supplied = |expr| match chain.resolve(expr)? {
+            forward::Operand::Local(value) => {
+                self.static_operand(value).map(std::borrow::Cow::Owned)
             }
-            // A cons expression has an implicit left operand containing
-            // the elements before the bar. Resolve those in this frame.
-            if let ExprKind::List {
-                items,
-                tail: Some(_),
-            } = &body.kind
-                && items.iter().all(|item| item.ty.is_atom())
-            {
-                frames.push((function, aliases, &[][..]));
-                break (body, None);
-            }
-            if let Some(pair) = self.append_operands(body) {
-                frames.push((function, aliases, &[][..]));
-                break (pair.0, Some(pair.1));
-            }
-            let (target, inputs) = match &body.kind {
-                ExprKind::Call(target, inputs)
-                | ExprKind::TailCall {
-                    target,
-                    args: inputs,
-                    ..
-                } if !inputs.is_empty() && seen.insert(target) => (target, inputs),
-                _ => return None,
-            };
-            frames.push((function, aliases, inputs.as_slice()));
-            function = self.functions.get(target)?;
-        };
-        let supplied = |mut expr: &'a TypedExpr| {
-            let mut slot = None;
-            for (f, aliases, inputs) in frames.iter().rev() {
-                if let Some(index) = slot {
-                    expr = inputs.get(index)?;
-                }
-                for (key, value) in aliases.iter().rev() {
-                    if matches!(expr.kind, ExprKind::Variable(v) if v == *key) {
-                        expr = value;
-                    }
-                }
-                let ExprKind::Variable(v) = expr.kind else {
-                    return self.static_operand(expr).map(std::borrow::Cow::Owned);
-                };
-                slot = Some(f.params.iter().position(|(key, _)| *key == v)?);
-            }
-            args.get(slot?).map(std::borrow::Cow::Borrowed)
+            forward::Operand::Argument(slot) => args.get(slot).map(std::borrow::Cow::Borrowed),
         };
         let operand = |expr: &'a TypedExpr| {
             let ExprKind::List { items, tail } = &expr.kind else {
@@ -182,8 +156,8 @@ impl<'a> Trace<'a, '_> {
             };
             Some(std::borrow::Cow::Owned(rows))
         };
-        let rows = operand(left)?;
-        match right {
+        let rows = operand(chain.left)?;
+        match chain.right {
             Some(right) => self.append_positions(rows.as_ref(), operand(right)?.as_ref()),
             None => Some(rows.into_owned()),
         }

@@ -7,6 +7,11 @@ Run from the repository on Linux.
 ./bm --samples 9 --cores 128 --json /tmp/exnative-benchmark.json
 ```
 
+The suite builds the native and actor workloads with the same Rust
+compiler that `nix build` packages. This includes the pinned math sources
+for trigonometric sums. Elixir runs the benchmark driver and the two
+reference modes.
+
 The suite builds standalone `--fast` executables and runs the same workloads
 with pinned Elixir from source and from precompiled BEAM files. The default
 takes five fresh samples for each launch mode with affinity to one and up to

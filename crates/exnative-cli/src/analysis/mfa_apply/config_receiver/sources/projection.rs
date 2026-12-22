@@ -37,15 +37,28 @@ impl Source {
         Some(rows)
     }
 
-    // A known prefix proves an index is present without fixing the
-    // whole length. It does not tell us which item is last.
+    // Either end gives a lower bound on length, even if we cannot
+    // identify which element is at the requested index.
     pub(in super::super) fn guarantees_item(&self, paths: &Paths, offset: u64) -> bool {
         if let Some(len) = self.fixed_list_len(paths) {
             return offset < len as u64;
         }
         matches!(self,Self::Cell(cell,None,keys,Some(site))
             if keys.is_empty() && usize::try_from(offset).is_ok_and(|index|
-                paths.leading_item(*cell,site.addr(),index).is_some()))
+                paths.leading_item(*cell,site.addr(),index).is_some()
+                || paths.trailing_item(*cell,site.addr(),index).is_some()))
+    }
+
+    // A delete can expose the getter's own default without adding
+    // any stored rows. Do not use the startup length in that case.
+    #[cfg(feature = "independent")]
+    pub(in super::super) fn proven_empty(&self, paths: &Paths) -> bool {
+        let root = match self {
+            Self::Window(_, inner) => inner.as_ref(),
+            _ => self,
+        };
+        !matches!(root, Self::Cell(cell, ..) if paths.changed_settings.contains(cell))
+            && self.fixed_list_len(paths) == Some(0)
     }
 
     // Length proofs can discard an eager default's value, never its
@@ -159,16 +172,13 @@ impl Source {
                     }
                     if let Some(len) = paths.list_len(*index) {
                         let read = site.map(|p| p.addr());
-                        if pick == Pick::First
-                            && !view.reversed
-                            && !view.arbitrary
-                            && let Some(offset) = match view.cuts.as_slice() {
-                                [] => Some(0),
-                                [(false, Step::Drop(n))] => Some(*n),
-                                _ => None,
+                        if let Some(id) = read
+                            && let Some((back, offset)) = pick.endpoint(&view, paths)
+                            && let Some(values) = if back {
+                                paths.trailing_item(*index, id, offset)
+                            } else {
+                                paths.leading_item(*index, id, offset)
                             }
-                            && let Some(values) =
-                                read.and_then(|id| paths.leading_item(*index, id, offset))
                         {
                             items.extend(values.iter().cloned());
                             continue;
@@ -319,6 +329,9 @@ impl Step {
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) struct View {
     cuts: Vec<(bool, Step)>,
+    // A take that covers every finite layout can still hide the other
+    // end of a longer runtime list. Keep that information across reversals.
+    hidden: [bool; 2],
     pub(super) reversed: bool,
     // A runtime count can expose any of the rows still in view.
     pub(super) arbitrary: bool,
@@ -364,6 +377,9 @@ impl View {
         if result.arbitrary {
             return result;
         }
+        for back in [false, true] {
+            result.hidden[usize::from(back ^ self.reversed)] |= next.hidden[usize::from(back)];
+        }
         let mut remaining = result
             .cuts
             .iter()
@@ -383,6 +399,13 @@ impl View {
             }
             let smaller = cut.remaining(remaining);
             if smaller == remaining {
+                if matches!(cut, Step::Take(_)) {
+                    result.hidden[usize::from(!back)] = true;
+                } else {
+                    // Finite rows have run out. Further drops on a longer
+                    // list need offsets beyond the summary bound.
+                    result.hidden = [true; 2];
+                }
                 continue;
             }
             if let Step::Drop(n) = cut
@@ -492,6 +515,30 @@ impl From<Option<ListEnd>> for Pick {
 }
 
 impl Pick {
+    fn endpoint(self, view: &View, paths: &Paths) -> Option<(bool, usize)> {
+        if view.arbitrary {
+            return None;
+        }
+        let (back, mut offset) = match self {
+            Self::First => (view.reversed, 0usize),
+            Self::FromEnd(n) => (!view.reversed, n.checked_sub(1)?),
+            Self::All | Self::Minimum | Self::Maximum => return None,
+        };
+        if view.hidden[usize::from(back)] {
+            return None;
+        }
+        // Walk cuts backwards to recover the index in the original list.
+        // A cut at the opposite end needs an exact length.
+        for &(side, step) in view.cuts.iter().rev() {
+            match step {
+                Step::Drop(n) if side == back => offset = offset.checked_add(n)?,
+                Step::Take(n) if side == back && offset < n => {}
+                _ => return None,
+            }
+        }
+        (offset < paths.max_list.max(1)).then_some((back, offset))
+    }
+
     pub(in super::super) fn includes(self, row: Ordinal, view: &View) -> bool {
         let Some(row) = view.position(row) else {
             return false;

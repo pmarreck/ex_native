@@ -1,6 +1,6 @@
-//! A list can have a known prefix without a known length. Only a
-//! front-relative selection can ignore its runtime tail.
+//! A list can have known elements at either end without a known length.
 use super::super::super::paths::{Prefix, RowSource};
+use super::super::super::sources::Position;
 use super::super::sequence::Usage;
 use super::super::{FunctionId, LoweredFunction};
 use super::{
@@ -160,11 +160,13 @@ impl<'a> Trace<'a, '_> {
         expr: &'a TypedExpr,
         values: &Sources,
     ) -> Option<*const TypedExpr> {
-        let list = self.literal(expr)?;
-        let ExprKind::List { items, tail } = &list.kind else {
-            return None;
-        };
+        let list = self.literal(expr).unwrap_or(expr);
         let key = std::ptr::from_ref(list);
+        let ExprKind::List { items, tail } = &list.kind else {
+            let ends = self.appended_ends(list)?;
+            self.cons.direct.insert(key, ends);
+            return Some(key);
+        };
         // Another read of this cell may see a runtime tail and prevent
         // a complete layout for the whole cell. Keep the exact positions
         // of proper literals at the write boundary for that case too.
@@ -173,7 +175,7 @@ impl<'a> Trace<'a, '_> {
                 self.cons.copied.insert(key, copy);
                 return Some(key);
             }
-            let Some(known) = prefix(values, items.len(), &Sources::new()) else {
+            let Some(known) = prefix(values, items.len(), &Sources::new(), self.paths) else {
                 self.cons.direct.remove(&key);
                 return None;
             };
@@ -185,13 +187,18 @@ impl<'a> Trace<'a, '_> {
 
 // Save the actual operands before concatenation loses their boundary.
 // Even a known getter behind a reverse or drop is a different tail.
-pub(in super::super) fn prefix(roots: &Sources, count: usize, suffix: &Sources) -> Option<Prefix> {
+pub(in super::super) fn prefix(
+    roots: &Sources,
+    count: usize,
+    suffix: &Sources,
+    paths: &Paths,
+) -> Option<Prefix> {
     let mut items = vec![Sources::new(); count];
     for source in roots {
         let Source::Values(Some(pos), value) = source else {
             return None;
         };
-        if pos.len != count || !atom(value) {
+        if pos.len != count || !atom(value, paths) {
             return None;
         }
         items.get_mut(pos.index)?.insert((**value).clone());
@@ -207,7 +214,11 @@ pub(in super::super) fn prefix(roots: &Sources, count: usize, suffix: &Sources) 
         }
         _ => None,
     };
-    Some(Prefix { items, rest })
+    Some(Prefix {
+        items,
+        rest,
+        ..Prefix::default()
+    })
 }
 
 pub(super) fn include(
@@ -226,7 +237,7 @@ pub(super) fn include(
     if cells.is_empty() {
         return;
     }
-    let literals: BTreeMap<_, _> = summaries
+    let mut literals: BTreeMap<_, _> = summaries
         .values()
         .flat_map(|s| s.cons.direct.iter().map(|(&id, head)| (id.addr(), head)))
         .collect();
@@ -234,6 +245,47 @@ pub(super) fn include(
         .values()
         .flat_map(|s| s.cons.copied.iter().map(|(id, v)| (id.addr(), *v)))
         .collect();
+    // A copied head may come from a different, immutable atom list.
+    // Keep its original row and setting. No later position transfers.
+    // Keep the input row of a head saved before a later assignment.
+    // Require a proven startup read for this getter, not merely an
+    // initial layout for its setting. Runtime overrides clear that layout.
+    let inputs: BTreeSet<_> = copied
+        .values()
+        .map(|&(cell, _)| cell)
+        .filter(|cell| {
+            paths.changed_settings.contains(cell)
+                && !paths.boot_set.contains(cell)
+                && usage.list_sites(*cell).is_some()
+                && paths.initial_atom_len(*cell).is_some_and(|len| len > 0)
+        })
+        .collect();
+    let mut saved = BTreeSet::new();
+    for cell in inputs {
+        let mut reads = usage.saved_reads(cell);
+        // A writer can serve several calls. Exclude any read also
+        // reachable from an individual invocation of that writer.
+        for (read, source) in usage.row_reads(cell) {
+            if source != RowSource::Startup {
+                reads.remove(&read);
+            }
+        }
+        saved.extend(reads.into_iter().map(|read| (cell, read)));
+    }
+    let mut startup = BTreeMap::new();
+    for (&id, &(cell, site)) in &copied {
+        if saved.contains(&(cell, site.addr())) || fixed_atom_row(paths, cell, 0) {
+            let first = Source::Cell(cell, Some(Position::Row(0)), Vec::new(), Some(site));
+            startup.insert(
+                id,
+                Prefix {
+                    items: vec![Sources::from([first])],
+                    ..Prefix::default()
+                },
+            );
+        }
+    }
+    literals.extend(startup.iter().map(|(&id, prefix)| (id, prefix)));
     let mut by_store = BTreeMap::new();
     let mut concrete = BTreeSet::new();
     let mut bodies = BTreeMap::new();
@@ -381,7 +433,7 @@ impl<'a> Trace<'a, '_> {
             let Some(actual) = parameter(item).and_then(|slot| args.get(slot)) else {
                 return;
             };
-            if actual.is_empty() || !actual.iter().all(atom) {
+            if actual.is_empty() || !actual.iter().all(|v| atom(v, self.paths)) {
                 return;
             }
             choices.push(actual.clone());
@@ -393,17 +445,29 @@ impl<'a> Trace<'a, '_> {
             caller,
             Prefix {
                 items: choices,
-                rest: None,
+                ..Prefix::default()
             },
         );
         site.heads = Some(caller);
     }
 }
 
-fn atom(value: &Source) -> bool {
+fn atom(value: &Source, paths: &Paths) -> bool {
     match value {
         Source::Stored(ty, _) => ty.ty().is_atom(),
         Source::Cell(_, None, keys, Some(_)) => keys.is_empty(),
+        Source::Cell(cell, Some(Position::Row(row)), keys, Some(_)) => {
+            keys.is_empty() && fixed_atom_row(paths, *cell, *row)
+        }
         _ => false,
     }
+}
+
+// A projected row carries the original setting, getter and ordinal.
+// Keep it only for a fixed list of atoms. A runtime replacement, map
+// field or keyword pair needs its own layout and origin proof.
+fn fixed_atom_row(paths: &Paths, cell: usize, row: usize) -> bool {
+    !paths.changed_settings.contains(&cell)
+        && paths.fixed_length(cell).is_some()
+        && paths.initial_atom_len(cell).is_some_and(|len| row < len)
 }

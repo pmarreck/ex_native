@@ -1961,3 +1961,37 @@ global system upgrade and Logger restoration programs. With the
 higher limit, the 19 affected GenServer examples and Logger restoration
 matched the pinned reference at one, two and four workers. The
 comparison includes both output streams for the GenServer programs.
+
+### Benchmark compiler selection
+
+The default `./bm` launcher uses the same compiler as `nix build`.
+The comparison driver still runs under Elixir and compiles the
+reference programs separately. The previous launcher used the Mix
+compiler to build the ExNative programs too. Its compiler inputs
+did not include the pinned math sources needed for the trigonometry
+workload.
+
+On Linux AMD64 the packaged compiler emitted all 21 native and two
+actor workloads in isolated processes. Each could see the executable,
+one source file and scratch space. Only the trigonometry case also
+received the pinned math sources. Their reachability reports had no
+original functions, original macro expansions or unmeasured macro
+functions. A separate `./bm --samples 1 --cores 1` comparison checked
+the warmup and final checksums for the fast executable, Elixir source
+and precompiled BEAM in all 23 cases. This checks correctness only.
+
+### Explicit compiler selection in Nix
+
+The Nix compiler constructor requires an explicit frontend choice.
+`mixCompilerFor` supplies the legacy compiler for the explicit Mix
+package and the tests that exercise the reference frontend. The
+normal package, portable compilers and independent source checks
+request the Rust frontend.
+
+Removing the frontend choice from the normal compiler used to yield
+a derivation with `EXN_ELIXIR` pointing at Elixir 1.20.5. The same
+edit now fails evaluation with a missing argument. With every
+caller specifying its choice, the refactoring preserved all 439
+Linux check derivations, 74 Linux packages and 15 macOS packages.
+This comparison checked which builds Nix selected. Executing the
+platform checks requires their respective hosts.

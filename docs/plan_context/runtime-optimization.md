@@ -616,3 +616,22 @@ all generated containers and actor transfers. Preserve the permanent
 default for compatibility. Compare real atom-heavy applications and
 verify how existing-atom lookups behave across compiler optimizations
 before exposing an alternative.
+
+### Shared values across actor boundaries
+
+The mailbox test in `tests/m8/actor_ets.rs` gives one shared byte
+slice to an actor, an ETS table and a reader. It keeps a weak reference
+as a witness. In three runs, each owner is the last to release the slice.
+The test verifies the data while the last owner holds it and confirms
+that the weak reference cannot retrieve it afterward. The receiver
+selects a stop message past the queued value. The test waits for
+confirmed exit because a monitor can receive DOWN before all destructors
+finish. This measures payload lifetime. It makes no claim about when
+the allocator returns pages to the operating system.
+
+The mailbox protocol also builds without generated application types.
+GenServer termination reports use the application's error types and
+client stack, so both parts live together in `runtime/server_client.rs`.
+The independent Erlang functions check compares 43 termination reports
+against pinned Elixir at each of one, two and four workers. The separate
+mailbox check exercises the protocol without a generated client.

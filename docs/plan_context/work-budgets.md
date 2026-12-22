@@ -868,3 +868,32 @@ types before recurring reduced that to ten in the same probe. The
 device fixture keeps mixed batches alongside other writes and reads.
 Its generated main source dropped from 2,919,420 bytes to 1,495,365
 bytes and both profiles pass its original budgets.
+
+### Windows application cross-builds from Linux
+
+The Windows host check uses the packaged Linux AMD64 compiler. It
+sets the Elixir, frontend and parser overrides to unavailable paths.
+The Wine comparison runs pinned Elixir separately. This checks debug
+and release Windows executables for AMD64 and ARM64, including PE
+headers and imports. Only the AMD64 executable runs under Wine.
+
+The check still measures all 33 commands. Twelve of the 26 development
+compiler commands previously reported BEAM reductions as well as
+instructions. The new compiler handles those commands in Rust. Their
+combined instruction count fell from the previous table's 61,478,509,973
+to 45,930,234,112 on Linux AMD64. The remaining 14 commands reject
+invalid options before reading source. Their total rose from 1,551,594
+to 2,585,318.
+
+To isolate the startup cost, run both compiler binaries with an empty
+command path and compare `--about` with a rejected actor cross-build.
+Three runs of the old binary retired 102,097 to 103,241 instructions
+for `--about` and 123,014 for the rejection. The packaged compiler
+retired 168,851 to 169,317 and 189,678 to 190,821 respectively. The
+increase is already present at startup. Both emitted the same JSON
+diagnostic for the rejection.
+
+The first of three complete measurements sets the 26 new instruction
+baselines. All three checked the same commands and reported instruction
+counts within 5% of the first. The bounds, seven other instruction
+baselines and original hang backstop are unchanged.

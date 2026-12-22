@@ -3901,14 +3901,54 @@ Keep the call sites distinct even when several calls reuse the same
 list expression. A branch returning different lists cannot borrow
 the known source of just one of them.
 
-The list-copy fixture checks both orders of assignment, an older
-snapshot, changing branches and repeated copies through recursion.
-It also checks transformed lists, selection beyond a copied head,
-two forms of last-element access and a list pattern. Nine of the 31
-programs run successfully for both tested inputs. In the other 22
-an unavailable callback is reachable for at least one input. Unit
-tests also cover a chain of 4,096 steps, an unseeded cycle and a
-late conflict.
+The getter may read a different setting. When its source is a
+fixed, nonempty startup list of atoms with no application writes,
+the copy preserves the source setting and row zero. A runtime
+replacement invalidates the original layout. A conditional write
+or a transformation such as reversal also needs a separate proof.
+
+A selected position can travel through a local binding or a function
+that builds a new list. Keep its original setting, getter and row.
+This applies to `List.first/1`, `List.last/1`, a pattern binding the
+first or second element and a reversed list with a known layout.
+
+A deletion changes whether the setting exists without supplying a
+replacement list. Check for writes and deletions separately from the
+length of the startup list. An optional replacement in runtime
+configuration also invalidates the initial layout. The fallback of
+a getter or a list operation may itself name an unavailable module.
+
+When a caller binds `m = hd(mods())`, writes the setting and then
+stores `[m]`, the head belongs to the earlier read. Retain its getter
+without evaluating it again. For a mutable setting, use the startup
+head only if no assignment reaches that particular read. Consider
+each invocation of a shared writer. A getter that may run on both
+sides of a store cannot assume it sees startup.
+
+The copy and snapshot fixtures include 85 entries. Twenty-nine run
+under both tested inputs. The other 56 can call an unavailable module
+for at least one input. Check the handler locations separately from
+the output. The controls include an eager fallback, optional
+deletion, repeated reads in a helper and recursion, and a closure
+selected from a list. Unit tests cover 4,096 linked copies, a cycle
+with no input and a late conflict.
+
+### Empty list views with explicit defaults
+
+Dropping two elements from either an empty list or a two-element
+list leaves no receiver. When all the possible inputs are empty,
+the fallback of `List.first/2` or `List.last/2` supplies the only
+module. Keep the fallback's location and the effects of evaluating
+both arguments. If a branch can still contribute an element, its
+module needs checking too. A deletion can expose a different list
+without writing a replacement. The initial length alone cannot
+prove that a mutable setting is empty.
+
+The snapshot fixture adds ten cases to the earlier 85. Two more
+programs run with both inputs. The other eight can reach missing
+code, including a handler installed by an eager default. Check
+the configuration key and the selected module in both targets.
+For a computed module the diagnostic must report the uncertainty.
 
 ### Forwarding writer calls
 
@@ -4135,3 +4175,72 @@ conditional reads agreed for two keys with one, two and four workers
 on each target (252 runs). Swapping the dynamic entry between the
 two ends added 48 matching runs. These include a missing module
 supplied at startup in the position the program never calls.
+
+### Literal handlers at either end of a runtime list
+
+An append can determine which handler a program calls even when its
+result has no fixed length. For example, after writing
+`computed() ++ [Missing.Label, MyApp.Handler]` to an application
+setting, `List.last/1` selects `MyApp.Handler`. The other atoms are
+data. Store the literal positions at each end with the write and
+resolve the read against its reaching writes. A saved read keeps its
+own positions after a replacement. An index in the unknown middle
+still requires `EXN-CONFIG-MODULE`.
+
+A reverse exchanges the ends. A take can hide one end even if its
+count exceeds every fixed list in the program. For example, taking
+the first 1,000 items can still remove the final handler from a
+1,001-item runtime list. The projection records which original ends
+a folded cut could hide. The Rust test compares these projections
+with concrete lists longer than its analysis bound.
+
+The positions check covers direct appends, `Enum.concat/2`, a helper
+that exchanges its parameters, defaults, saved reads and reversals.
+Eight valid entries also matched the pinned Elixir output in 144
+executions across the native and actor targets, with one, two and
+four workers and three input lengths. The longest runtime operand
+contained 1,001 atoms.
+
+### Appends across list-building helpers
+
+A function can supply one end of a configured list even if the rest
+depends on runtime data. For example, given
+`defp suffix(rows), do: rows ++ [MyApp.Handler]`, the call
+`suffix(computed())` fixes the last item. Recording that item at the
+call site would lose the original location inside the helper.
+
+The full layout and partial endpoint analyses use the same walk through
+the helper calls. They follow whole-value bindings and argument
+permutations back to the operand that supplied the value. A helper's own
+expression retains its defining scope. Only an argument that reaches the
+outermost caller can use the caller's local bindings. The walk stops at
+a repeated call and never executes a second copy of an argument's effects.
+
+The position fixture checks both ends, a binding, nested calls, swapped
+arguments, a nested append, a named missing module and a computed choice.
+Eight successful entries matched the pinned Elixir output in 144 native
+and actor executions over one, two and four workers and three input
+lengths, including 1,001 runtime items.
+
+### Positions across adjacent fragments
+
+In `(rows ++ [MyApp.Handler]) ++ [label]`, the label occupies one
+position even if its value comes from the environment. An index of
+`-2` selects the literal handler. An index of `-1` still requires the
+usual analysis of the label. Replacing `[label]` with a list of unknown
+length makes the position of the handler relative to the end unknown.
+
+Walk the append operands from each end in order. Skip empty lists, count
+each literal slot and stop at the first unknown width. A computed slot
+has no source witness of its own and must fall through to the regular
+receiver analysis. The width bound includes a chain of adjacent literal
+fragments. The compiler counts these slots in a single traversal of
+the syntax tree, without following recursive calls or counting lists
+inside an unrelated element as part of the outer list.
+
+The position checks include both associations of an append, nested
+`Enum.concat/2`, helper arguments, reversal, an empty fragment, a
+12-fragment prefix, runtime values, missing modules and a take that can
+remove the endpoint. Eight entries matched pinned Elixir in 144 native
+and actor executions with one, two and four workers. Separate probes
+also checked literal runs of up to 32 fragments on both targets.

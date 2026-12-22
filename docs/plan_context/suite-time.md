@@ -1371,3 +1371,57 @@ The dependency identities and output matched. Both private copies ran
 again after the second build and kept their distinct results. The
 orchestration control rejects the previous directory selection, stale
 or foreign applications, wrong executables, missing and duplicate records.
+
+### Entry checks on a single source snapshot
+
+The position fixture changes seven times per target. Each group of
+requests shares a Rust source capture for exactly one version of that
+project and one target. A new invocation reads the next version. Entry
+selection, configuration analysis, arithmetic warnings and target checks
+run again for each request. The compiler resets the set of mutable
+settings before analyzing each entry.
+
+The internal `analyze-entries` driver emits one JSON record per request,
+including its action, entry, status, diagnostics and optional report.
+Source and protocol failures stop the batch. The test checks the number
+and order of records and the existing module, line, column and diagnostic
+expectations. Emitted source and the control-flow join still use the
+individual commands. A small differential fixture exercises repeated
+entries, source warnings, reachability-dependent warnings, a missing entry
+and warning escalation against individual invocations on both targets.
+
+In one Linux AMD64 comparison, the 1,036 requests across both targets
+produced identical reports, diagnostics and statuses in both orders. The
+comparison parsed the JSON and sorted object keys, preserving arrays.
+The four separate checks also passed. Deliberately dropping, duplicating
+or reordering reports and changing a column, atom, status, diagnostic,
+module or configuration key caused the assertions to fail.
+
+| Optimized compiler CPU seconds | Separate invocations | Shared capture | Reverse order |
+| --- | ---: | ---: | ---: |
+| Native, 518 entries | 569.993 | 21.520 | 20.514 |
+| Actor, 518 entries | 573.777 | 23.985 | 23.417 |
+
+These are user and system CPU seconds for the compiler commands, including
+startup and output. They exclude JSON comparison, the four direct checks
+and the added warning fixture. The separate invocations used the previous
+compiler on the same inputs. This sample measures the position fixture
+only. The two packaged compilers occupied 12,588,024 and 13,190,168 bytes
+respectively. Generated sources, role tables and streams stayed identical
+for the 262 isolated source builds.
+
+### Keeping the position driver internal
+
+The unlabeled GNU test compiler enables the entry-checks feature. The
+packaged Linux x86-64 compiler rejects the internal command with exit
+status 2. With the adjacent-fragment fix in both builds, disabling
+the driver reduced the packaged binary from 13190808 to 12588408
+bytes, a difference of 602400 bytes.
+
+All 1,088 position assertions passed with the internal compiler. They
+also passed when the individual commands used the packaged compiler
+and the multi-entry requests used the test compiler. This includes
+normal and strict warning comparisons for native and actor targets.
+Across 60 native and 202 actor builds in isolation, the generated
+files, source roles, standard output and diagnostics matched the
+package with the driver enabled byte for byte.

@@ -34,9 +34,12 @@ mod list {
     include!("runtime/list_cell.rs");
     include!("runtime/list.rs");
 }
+#[cfg(feature = "entry-checks")]
+mod entries;
 mod numeric;
 mod parse_command;
 mod parsed;
+mod prepare;
 mod program_build;
 mod runtime_alternatives;
 mod shapes;
@@ -71,9 +74,7 @@ mod work_report;
 
 use analysis::Target;
 use capture::{capture, comparison_elixir, select_entry};
-use command_line::{
-    Action, ApplicationProfile, CrossTarget, HELP, LinkTarget, WASI_HELP, command_usage, parse,
-};
+use command_line::{Action, ApplicationProfile, HELP, LinkTarget, WASI_HELP, command_usage, parse};
 use compiler_stack::with_compiler_stack;
 use diagnostic::Diagnostic;
 use program_build::{build, core_math_source};
@@ -82,7 +83,7 @@ use std::ffi::OsString;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 #[cfg(test)]
 use std::rc::Rc as ExnShared;
@@ -162,6 +163,8 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         .collect::<Vec<_>>()
         .as_slice()
     {
+        #[cfg(feature = "entry-checks")]
+        ["analyze-entries", ..] => return entries::run(&args[1..]),
         ["--help"] | ["-h"] => {
             println!(
                 "{}",
@@ -218,7 +221,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         _ => {}
     }
 
-    let options = parse(args)?;
+    let mut options = parse(args)?;
     if let Some(saved) = &options.saved {
         let mut report = Diagnostic::error("EXN-CONFIG", saved.clone());
         report.severity = "info".into();
@@ -230,125 +233,22 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         toolchain::Toolchain::discover()
             .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?
     };
-    let captured = capture(
+    let mut captured = capture(
         &options.source,
         options.frontend_frame.as_deref(),
         sdk.as_ref(),
         options.entry.as_ref(),
         options.target,
         json,
+        #[cfg(feature = "independent")]
+        |warning| warning.print(json),
     )
     .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
+    let program = prepare::analyze(&mut captured, &mut options, sdk.as_ref(), json, |warning| {
+        warning.print(json)
+    })?;
     #[cfg(feature = "independent")]
     let references = captured.references;
-    let capture::Captured {
-        definitions,
-        script_entry,
-        project,
-        frontend_warnings,
-        ..
-    } = captured;
-    let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
-    #[cfg(feature = "independent")]
-    let mut project = project;
-    #[cfg(feature = "independent")]
-    let result = project.analyze_configured(&definitions, entry, options.target);
-    #[cfg(not(feature = "independent"))]
-    let result = analysis::analyze(&definitions, &project, entry, options.target);
-    let mut program = result.map_err(|error| {
-        let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
-        (status, error.source_excerpt(&options.source, json))
-    })?;
-    program
-        .verify_configuration_receivers(&project, &definitions)
-        .map_err(|error| (1, error.source_excerpt(&options.source, json)))?;
-    // Explicit frame comparisons use the same analyzer and report their own provenance.
-    #[cfg(feature = "independent")]
-    if options.frontend_frame.is_none() {
-        direct::verify_independent(&program.reachability).map_err(internal)?;
-    }
-    // Warnings about the program's own source, after the frontend's; captured
-    // library code is compiled without them, as Elixir's precompiled library is.
-    let mut warnings = frontend_warnings;
-    for warning in analysis::arithmetic_warnings(&program) {
-        if warning
-            .span
-            .as_ref()
-            .is_some_and(|span| diagnostic::in_source(&options.source, span))
-        {
-            warning.source_excerpt(&options.source, json).print(json);
-            warnings += 1;
-        }
-    }
-    if options.warnings_as_errors && warnings > 0 {
-        let plural = if warnings == 1 { "" } else { "s" };
-        return Err((
-            1,
-            Diagnostic::error(
-                "EXN-WARNINGS",
-                format!(
-                    "compilation failed: the program has {warnings} warning{plural}, which --warnings-as-errors makes errors"
-                ),
-            ),
-        ));
-    }
-    if matches!(options.action, Action::Build | Action::Run)
-        && options.link_target == LinkTarget::Host
-        && options.profile != ApplicationProfile::Small
-        && sdk.as_ref().map_or_else(
-            || option_env!("EXN_OTP_RYU").is_some_and(|path| Path::new(path).is_file()),
-            toolchain::Toolchain::has_native_float_archive,
-        )
-    {
-        program.enable_float_diagnostic_text();
-    }
-    if program.uses_local_calendar() {
-        let unsupported = match options.link_target {
-            LinkTarget::Cross(CrossTarget::Wasi) => Some("WASI does not expose the host time zone"),
-            LinkTarget::Cross(CrossTarget::WindowsAmd64 | CrossTarget::WindowsArm64) => {
-                Some("Windows local time conversion requires a native time zone adapter")
-            }
-            LinkTarget::Host | LinkTarget::Dynamic if cfg!(windows) => {
-                Some("Windows local time conversion requires a native time zone adapter")
-            }
-            LinkTarget::Host | LinkTarget::Dynamic => None,
-        };
-        if let Some(message) = unsupported {
-            return Err((1, Diagnostic::error("EXN-TARGET", message)));
-        }
-    }
-    if let LinkTarget::Cross(target) = options.link_target {
-        if !(program.foreign.is_empty() && program.shared_foreign.is_empty()) {
-            return Err((
-                1,
-                Diagnostic::error("EXN-FFI", "C FFI requires a host application target"),
-            ));
-        }
-        if matches!(
-            target,
-            CrossTarget::WindowsAmd64 | CrossTarget::WindowsArm64
-        ) {
-            let library = if program.uses_regex() {
-                Some("PCRE2 regular expression")
-            } else if program.uses_float_text() {
-                Some("OTP Ryu float formatting")
-            } else {
-                None
-            };
-            if let Some(library) = library {
-                return Err((
-                    1,
-                    Diagnostic::error(
-                        "EXN-TARGET",
-                        format!(
-                            "{} does not include the {library} runtime",
-                            target.platform()
-                        ),
-                    ),
-                ));
-            }
-        }
-    }
     match options.action {
         Action::Check => {}
         Action::Explain => {
@@ -359,6 +259,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 serde_json::to_string_pretty(&program.reachability)
             } else {
                 direct::explain(&program, &references)
+                    .and_then(|value| serde_json::to_string_pretty(&value))
             }
             .map_err(internal)?;
             #[cfg(not(feature = "independent"))]

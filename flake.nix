@@ -489,9 +489,12 @@
       compilerFor = {
         triple, platform, toolchain, portable ? false, runner ? null,
         buildPkgs ? pkgs, rustflags ? muslRustFlags, variant ? "musl",
-        labeled ? true, independent ? false,
+        labeled ? true, independent, entryChecks ? false,
       }:
+      assert !entryChecks || (independent && !labeled && !portable);
       let
+        features = if entryChecks then "--features entry-checks"
+          else pkgs.lib.optionalString independent "--features independent";
         targetEnv = buildPkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] triple);
         suffix = buildPkgs.lib.optionalString (triple == "wasm32-wasip1") ".wasm";
       in buildPkgs.stdenv.mkDerivation ({
@@ -538,7 +541,7 @@
           export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${buildPkgs.lib.concatStringsSep " " rustflags}${buildPkgs.lib.optionalString portable " --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"}"
         '';
         buildPhase = ''
-          cargo build --frozen --release --target ${triple} ${pkgs.lib.optionalString independent "--features independent"}
+          cargo build --frozen --release --target ${triple} ${features}
         '';
         doCheck = true;
         checkPhase = ''
@@ -564,11 +567,11 @@
           fi
           cargo fmt --all --check
           # Clippy warnings fail the build (docs/plan_context/rust-linting.md).
-          cargo clippy --frozen --all-targets --target ${triple} ${pkgs.lib.optionalString independent "--features independent"} -- -D warnings
+          cargo clippy --frozen --all-targets --target ${triple} ${features} -- -D warnings
           ${pkgs.lib.optionalString (runner != null) ''
             export CARGO_TARGET_${targetEnv}_RUNNER="${runner}${pkgs.lib.optionalString (triple == "wasm32-wasip1") " --dir=$TMPDIR::/tmp --env EXN_TEST_TMPDIR=/tmp"}"
           ''}
-          cargo test --frozen --target ${triple} ${pkgs.lib.optionalString independent "--features independent"}
+          cargo test --frozen --target ${triple} ${features}
         '';
         installPhase = ''
           install -Dm755 target/${triple}/release/exnative${suffix} "$out/bin/exn${suffix}"
@@ -585,8 +588,17 @@
       # Keep the earlier Mix compiler for explicit comparisons. Check
       # inputs omit the revision so a new commit alone does not rebuild
       # every program.
-      compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
+      mixCompilerFor = labeled: compilerFor {
+        inherit labeled;
+        triple = target;
+        platform = "linux-amd64";
+        toolchain = rust;
+        independent = false;
+      };
+      mixCompiler = mixCompilerFor false;
       independentCompilerFor = labeled: compilerFor {
+        # Limit the multi-entry test driver to the internal test compiler.
+        entryChecks = !labeled;
         inherit labeled;
         triple = "x86_64-unknown-linux-gnu";
         platform = "linux-amd64";
@@ -1638,6 +1650,9 @@
           ./tests/m0/independent-routing.sh
           ./tests/m0/positions.ex
           ./tests/m0/positions-copies.ex
+          ./tests/m0/positions-saves.ex
+          ./tests/m0/independent-position-copies.sh
+          ./tests/m0/independent-position-checks.sh
           ./tests/m0/positions-order.ex
           ./tests/m0/positions-writes.ex
           ./tests/m0/independent-observe.sh
@@ -1793,7 +1808,7 @@
         '';
       });
       unitTests = let
-        standard = compilerTests compiler "";
+        standard = compilerTests mixCompiler "";
         independent = compilerTests independentCompiler "--features independent";
       in pkgs.runCommand "exnative-unit-tests" { } ''
         cmp ${standard}/parser-syntax ${independent}/parser-syntax
@@ -6501,7 +6516,7 @@
             then compiledFrontend else "/no/frontend";
         in pkgs.runCommand "exnative-project-loading-${part}" {
           EXN_MIX_CONTROL = if builtins.elem part [ "erlang" "exceptions" "supervised-otp" ]
-            then "${compiler}/bin/exnative" else null;
+            then "${mixCompiler}/bin/exnative" else null;
           EXN_PROJECT_RYU_LIB_DIR = "${floatShort}/lib";
           nativeBuildInputs = tools ++ [ independentCompiler ];
         } ''
@@ -6542,12 +6557,12 @@
       # files must not name: their source maps name the frontend's own
       # files relative to it.
       storedStdlib = pkgs.runCommand "exnative-stored-stdlib-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        nativeBuildInputs = [ mixCompiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         export HOME="$TMPDIR"
-        EXN_PARSER=${compiler}/bin/exn elixir ${./tests/stdlib/stored.exs} ${compiledFrontend} | tee "$out"
+        EXN_PARSER=${mixCompiler}/bin/exn elixir ${./tests/stdlib/stored.exs} ${compiledFrontend} | tee "$out"
         build() {
           mkdir "$TMPDIR/$1"
           cp -R --no-preserve=mode ${./frontend}/. "$TMPDIR/$1"
@@ -6556,7 +6571,7 @@
         build tampered
         elixir ${./nix/compile-stdlib.exs} "$TMPDIR/tampered"
         elixir ${./tests/stdlib/stored-tamper.exs} "$TMPDIR/tampered"
-        if EXN_PARSER=${compiler}/bin/exn elixir ${./tests/stdlib/stored.exs} "$TMPDIR/tampered" > tampered.out 2>&1; then
+        if EXN_PARSER=${mixCompiler}/bin/exn elixir ${./tests/stdlib/stored.exs} "$TMPDIR/tampered" > tampered.out 2>&1; then
           echo "a store whose Keyword entry carries List's rewritten BEAM passed" >&2
           exit 1
         fi
@@ -7165,7 +7180,7 @@
         pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues applications);
       # A real stock expansion must fail the provenance check. Keep this
       # reference compiler input out of both native map path programs.
-      stockMapPathControl = applicationWithFrontend compiler generatedRust "native" ./tests/stdlib/native "map_path" "MapPathContract.main/0" {
+      stockMapPathControl = applicationWithFrontend mixCompiler generatedRust "native" ./tests/stdlib/native "map_path" "MapPathContract.main/0" {
         cargoVendor = bigintVendor;
       };
       stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
@@ -7350,7 +7365,7 @@
         cp guest-package/target/wasm32-wasip1/release/exnative-application.wasm "$out"
       '';
       wasiCompilerProbe = pkgs.runCommand "exnative-wasi-compiler-check" {
-        nativeBuildInputs = [ compiler crossRust elixir beam.erlang pkgs.wasmtime ];
+        nativeBuildInputs = [ mixCompiler crossRust elixir beam.erlang pkgs.wasmtime ];
         allowedReferences = [ ];
         LANG = "C.UTF-8";
       } ''
@@ -7934,12 +7949,12 @@
         apps));
       # The frontend parses with the compiler's parser (frontend/parser.exs).
       frontendParser = pkgs.runCommand "exnative-frontend-parser-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        nativeBuildInputs = [ mixCompiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         export HOME="$TMPDIR"
-        bash ${./tests/parser/frontend-parse.sh} ${compiler}/bin/exn ${./frontend} \
+        bash ${./tests/parser/frontend-parse.sh} ${mixCompiler}/bin/exn ${./frontend} \
           ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} ${./examples} | tee "$out"
       '';
       # The frontend's project scheduler (frontend/parallel_compiler.exs)
@@ -8000,7 +8015,7 @@
         projects+=("$TMPDIR/phoenix")
       '';
       projectScheduler = pkgs.runCommand "exnative-project-scheduler-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
+        nativeBuildInputs = [ mixCompiler elixir beam.erlang phoenixAcceptance.hex beam.rebar3 ];
         LANG = "C.UTF-8";
         HEX_OFFLINE = "1";
         MIX_REBAR3 = "${beam.rebar3}/bin/rebar3";
@@ -8010,7 +8025,7 @@
         ${schedulerPhoenix}
         # The oracle runs from the copy of tests/scheduler, so that it finds
         # compile.exs, atoms.exs, compare.exs and macro_evidence.exs beside it.
-        bash ${./tests/scheduler}/oracle.sh ${compiler}/bin/exn ${./frontend} \
+        bash ${./tests/scheduler}/oracle.sh ${mixCompiler}/bin/exn ${./frontend} \
           ${./tests/progress-limit.sh} ${./tests/cli-helpers.sh} "''${projects[@]}" | tee "$out"
         test "''${PIPESTATUS[0]}" = 0
       '';
@@ -8036,7 +8051,7 @@
       # Preserve the pinned compiler's default-argument provenance as a
       # reference. No generated application reads this file.
       defaultArgumentReference = pkgs.runCommand "exnative-default-argument-reference" {
-        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        nativeBuildInputs = [ mixCompiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
@@ -8051,7 +8066,7 @@
       } ''
         # Only the watchdog control holds an external compiler child.
         # Normal source commands below use the standalone compiler.
-        PATH="${compiler}/bin:$PATH" timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
+        PATH="${mixCompiler}/bin:$PATH" timeout --kill-after=5s 10m bash ${./tests/m1/deadline.sh} ${cliHelpersFor "deadline"}/cli-helpers.sh ${./tests/m0/hello.ex} \
           ${./tests/progress-limit.sh}
         test -f ${raiseProfilesCheck}
         bash ${./tests/m1/count-work.sh} ${cliHelpersFor "count-work"}/cli-helpers.sh
@@ -9137,12 +9152,12 @@
       # exn parse, the compiler's way to try the parser on a file, whose
       # --compare runs the compiler's pinned Elixir.
       parserExnParse = pkgs.runCommand "exnative-parser-exn-parse" {
-        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        nativeBuildInputs = [ mixCompiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         export HOME="$TMPDIR"
-        bash ${./tests/parser/exn-parse.sh} ${compiler}/bin/exn
+        bash ${./tests/parser/exn-parse.sh} ${mixCompiler}/bin/exn
         touch "$out"
       '';
       # ExNative's LALR(1) table generator (decision 0013), its own workspace
@@ -10775,7 +10790,7 @@
           pkgs.llvmPackages.llvm pkgs.wine64Packages.minimal elixir beam.erlang
         ];
         text = ''
-          exec bash ${./tests/m1/windows-host.sh} ${cliHelpersFor "windows"}/cli-helpers.sh ${compiler} ${sdkFixture} \
+          exec bash ${./tests/m1/windows-host.sh} ${cliHelpersFor "windows"}/cli-helpers.sh ${labeledCompiler} ${sdkFixture} \
             ${./tests/m1/cross-target.ex} ${./tests/ffi/scalars.ex} \
             ${./tests/m1/check-windows-pe.sh} ${./tests/m1/check-windows-wine.sh}
         '';
@@ -10788,7 +10803,9 @@
       windowsArm64CompilerWineCheck = windowsArm64GuestCheck { hostCompiler = windowsArm64Compiler; };
       benchmark = pkgs.writeShellApplication {
         name = "exnative-benchmark";
-        runtimeInputs = [ compiler elixir beam.erlang pkgs.util-linux ];
+        # Use the same compiler as nix build, including the pinned math sources.
+        # Elixir runs the comparison driver and both reference workloads.
+        runtimeInputs = [ labeledCompiler elixir beam.erlang pkgs.util-linux ];
         text = ''
           export ERL_FLAGS="+S 2:2"
           exec elixir ${./benchmarks/run.exs} ${./benchmarks/sequential.ex} ${./benchmarks/mailbox.ex} ${./examples/parallel-mandelbrot.ex} "$@"
@@ -10797,7 +10814,8 @@
       phoenixBenchmark = import ./benchmarks/http/phoenix/bench-package.nix { inherit pkgs; };
       phoenixAcceptance = import ./nix/phoenix-acceptance.nix { inherit pkgs; };
       phoenixNative = import ./nix/phoenix-native.nix {
-        inherit pkgs compiler;
+        inherit pkgs;
+        compiler = mixCompiler;
         acceptance = phoenixAcceptance;
         rebar3 = beam.rebar3;
       };
@@ -10858,7 +10876,7 @@
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
         default = labeledCompiler;
-        mix-compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+        mix-compiler = mixCompilerFor true;
         independent = independentCompilerFor true;
         unit-tests = unitTests;
         frontend-pcre2 = frontendPcre2;

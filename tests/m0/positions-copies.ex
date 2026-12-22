@@ -227,4 +227,176 @@ defmodule MyApp.Copies do
     [m | _] = get()
     dispatch(m)
   end
+  defp mods, do: Application.fetch_env!(:my_app, :mods)
+  defp swap(xs), do: Application.put_env(:my_app, :mods, xs)
+  def other do
+    first_dispatch()
+    pass_list([hd(Application.fetch_env!(:my_app, :mods))])
+    dispatch(hd(get()))
+  end
+  def other_bad do
+    first_dispatch()
+    pass_list([hd(Application.fetch_env!(:my_app, :reverse))])
+    dispatch(hd(get()))
+  end
+  def other_get do
+    first_dispatch()
+    pass_list([hd(mods())])
+    dispatch(hd(get()))
+  end
+  def other_argument do
+    first_dispatch()
+    build(hd(mods()))
+    dispatch(hd(get()))
+  end
+  def other_argument_bad do
+    first_dispatch()
+    build(hd(Application.fetch_env!(:my_app, :reverse)))
+    dispatch(hd(get()))
+  end
+  def other_changed do
+    first_dispatch()
+    swap([Missing.Bad])
+    pass_list([hd(mods())])
+    dispatch(hd(get()))
+  end
+  def other_mutable do
+    first_dispatch()
+    if System.get_env("SECOND") == "1" do
+      swap([Missing.Bad])
+    else
+      :ok
+    end
+    pass_list([hd(mods())])
+    dispatch(hd(get()))
+  end
+  def other_reverse do
+    first_dispatch()
+    pass_list([hd(Enum.reverse(mods()))])
+    dispatch(hd(get()))
+  end
+  def other_second do
+    first_dispatch()
+    pass_list([hd(mods())])
+    dispatch(Enum.at(get(), 1, Missing.Bad))
+  end
+  def other_then_bad do
+    first_dispatch()
+    pass_list([hd(mods())])
+    pass_list([Missing.Bad])
+    dispatch(hd(get()))
+  end
+  def other_saved do
+    first_dispatch()
+    pass_list([hd(mods())])
+    saved = get()
+    pass_list([Missing.Bad])
+    dispatch(hd(saved))
+  end
+  def other_repeated do
+    first_dispatch()
+    pass_list([hd(mods())])
+    revisit(2)
+  end
+  defp reversed, do: Application.fetch_env!(:my_app, :reverse)
+  def bound_value do
+    first_dispatch()
+    m = hd(mods())
+    build(m)
+    dispatch(hd(get()))
+  end
+  def bound_bad do
+    first_dispatch()
+    m = hd(reversed())
+    build(m)
+    dispatch(hd(get()))
+  end
+  def first_item do
+    first_dispatch()
+    pass_list([List.first(mods())])
+    dispatch(hd(get()))
+  end
+  def first_bad do
+    first_dispatch()
+    pass_list([List.first(reversed())])
+    dispatch(hd(get()))
+  end
+  def match_item do
+    first_dispatch()
+    [m | _] = mods()
+    pass_list([m])
+    dispatch(hd(get()))
+  end
+  def match_bad do
+    first_dispatch()
+    [m | _] = reversed()
+    pass_list([m])
+    dispatch(hd(get()))
+  end
+  def second_match do
+    first_dispatch()
+    [_, m | _] = reversed()
+    pass_list([m])
+    dispatch(hd(get()))
+  end
+  def second_match_bad do
+    first_dispatch()
+    [_, m | _] = mods()
+    pass_list([m])
+    dispatch(hd(get()))
+  end
+  def last_item do
+    first_dispatch()
+    build(List.last(reversed()))
+    dispatch(hd(get()))
+  end
+  def last_bad do
+    first_dispatch()
+    build(List.last(mods()))
+    dispatch(hd(get()))
+  end
+  def fallback do
+    first_dispatch()
+    pass_list([List.first(mods(), Missing.Bad)])
+    dispatch(hd(get()))
+  end
+  def out_of_range do
+    first_dispatch()
+    pass_list([Enum.at(mods(),2,Missing.Bad)])
+    dispatch(hd(get()))
+  end
+  def branch_list do
+    first_dispatch()
+    l = if System.get_env("SECOND") == "1", do: [Missing.Bad], else: mods()
+    pass_list([List.first(l)])
+    dispatch(hd(get()))
+  end
+  def branch_head_value do
+    first_dispatch()
+    m = if System.get_env("SECOND") == "1", do: Missing.Bad, else: hd(mods())
+    build(m)
+    dispatch(hd(get()))
+  end
+  def mutable_first do
+    first_dispatch()
+    if System.get_env("SECOND") == "1" do
+      swap([Missing.Bad])
+    else
+      :ok
+    end
+    pass_list([List.first(mods())])
+    dispatch(hd(get()))
+  end
+  def copied_reverse do
+    first_dispatch()
+    m = hd(Enum.reverse(mods()))
+    build(m)
+    dispatch(hd(get()))
+  end
+  def runtime_choice do
+    first_dispatch()
+    m = if System.get_env("SECOND") == "1", do: String.to_atom(System.get_env("KEY","Elixir.Missing.Computed")), else: hd(mods())
+    build(m)
+    dispatch(hd(get()))
+  end
 end

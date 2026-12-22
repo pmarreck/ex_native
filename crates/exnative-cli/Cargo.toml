@@ -7,6 +7,8 @@ publish = false
 
 [features]
 independent = ["dep:exnative-eval", "dep:exnative-expander"]
+# Internal protocol for the position fixture. Never required by a user build.
+entry-checks = ["independent"]
 # Selects the safe list cell in the runtime template that generated programs
 # compile; see runtime/list_cell.rs.
 safe-list-cell = []

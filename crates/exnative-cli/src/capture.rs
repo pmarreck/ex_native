@@ -16,7 +16,7 @@ use std::process::Command;
 
 pub(crate) fn select_entry(
     explicit: Option<FunctionId>,
-    script: Option<wire::ScriptEntry>,
+    script: Option<&wire::ScriptEntry>,
     definitions: &[wire::Function],
     source: &Path,
 ) -> Result<FunctionId, Failure> {
@@ -85,6 +85,7 @@ pub(crate) fn capture(
     entry: Option<&FunctionId>,
     target: Target,
     json: bool,
+    #[cfg(feature = "independent")] mut warn: impl FnMut(Diagnostic),
 ) -> Result<Captured, Failure> {
     fs::metadata(source)
         .and_then(|metadata| {
@@ -108,7 +109,7 @@ pub(crate) fn capture(
         } = direct::compile(source, target == Target::Actor).map_err(|failure| (1, failure.0))?;
         let frontend_warnings = warnings.iter().filter(|d| d.severity == "warning").count();
         for diagnostic in warnings {
-            diagnostic.source_excerpt(source, json).print(json);
+            warn(diagnostic.source_excerpt(source, json));
         }
         return Ok(Captured {
             definitions: functions,

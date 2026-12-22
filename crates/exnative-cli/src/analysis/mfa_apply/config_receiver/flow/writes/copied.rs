@@ -11,6 +11,10 @@ impl Trace<'_, '_> {
         let [item] = items else {
             return None;
         };
+        let item = match item.kind {
+            ExprKind::Variable(v) => *self.literals.get(&v)?,
+            _ => item,
+        };
         let ExprKind::ListAccess(ListAccess::Head, input) = &item.kind else {
             return None;
         };

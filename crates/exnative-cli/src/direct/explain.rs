@@ -3,10 +3,13 @@ use super::{References, project};
 use crate::analysis::{EnvKey, Program};
 use exnative_syntax::aliases::Role;
 use serde_json::json;
-pub(crate) fn explain(program: &Program, files: &[References]) -> serde_json::Result<String> {
+pub(crate) fn explain(
+    program: &Program,
+    files: &[References],
+) -> serde_json::Result<serde_json::Value> {
     let mut report = serde_json::to_value(&program.reachability)?;
     report["source_aliases"] = source_aliases(program, files).into();
-    serde_json::to_string_pretty(&report)
+    Ok(report)
 }
 
 // The same table accompanies emitted source and the interactive report.

@@ -10,6 +10,9 @@ ffi=${5:?FFI fixture}
 pe_check=${6:?PE inspector}
 wine_check=${7:?Wine comparison}
 setup windows
+# The host compiler must accept source without a VM. The Wine check
+# invokes pinned Elixir separately to produce its expected output.
+test_env+=(EXN_ELIXIR=/unavailable EXN_FRONTEND=/unavailable EXN_PARSER=/unavailable)
 exn=$compiler/bin/exn
 
 cat >regex.ex <<'ELIXIR'

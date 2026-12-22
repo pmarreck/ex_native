@@ -25,6 +25,12 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             ExprKind::ActorCallback => self.callback,
             #[cfg(feature = "independent")]
+            // Keep the getter identity across a local binding. Its operands
+            // have already run and must not be visited again at the store.
+            ExprKind::ListAccess(crate::analysis::ListAccess::Head, _) if self.writes.is_some() => {
+                Some(expr)
+            }
+            #[cfg(feature = "independent")]
             ExprKind::Integer(_) if self.writes.is_some() || !self.paths.leading.is_empty() => {
                 Some(expr)
             }

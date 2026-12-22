@@ -100,7 +100,9 @@ impl<'a> Trace<'a, '_> {
             let suffix = self.visit(rest, vars, subjects);
             if self.writes.is_some() {
                 let key = std::ptr::from_ref(expr);
-                if let Some(known) = super::writes::heads::prefix(&prefix, items.len(), &suffix) {
+                if let Some(known) =
+                    super::writes::heads::prefix(&prefix, items.len(), &suffix, self.paths)
+                {
                     self.cons.direct.insert(key, known);
                 } else {
                     self.cons.direct.remove(&key);
@@ -320,15 +322,24 @@ impl<'a> Trace<'a, '_> {
                 return values;
             }
         }
-        // All operands have run. The default can supply the receiver
-        // only when at least one possible list can be empty.
-        if fallback.is_some()
-            && !roots.is_empty()
-            && roots.iter().all(|root| root.guarantees_item(self.paths, 0))
-        {
+        // A projection with no tracked elements normally contributes
+        // an unknown source. When every list is provably empty only
+        // the fallback can be returned. Keep both operands' effects.
+        let Some(fallback) = fallback else {
             return values;
+        };
+        if !roots.is_empty() {
+            if roots.iter().all(|root| root.guarantees_item(self.paths, 0)) {
+                return values;
+            }
+            if values.len() == 1
+                && values.contains(&super::Source::Unknown)
+                && roots.iter().all(|root| root.proven_empty(self.paths))
+            {
+                return fallback;
+            }
         }
-        values.extend(fallback.into_iter().flatten());
+        values.extend(fallback);
         values
     }
 }

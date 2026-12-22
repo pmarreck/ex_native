@@ -28,25 +28,7 @@ fixture=${1:-$(dirname "$0")/positions.ex}
 cp "$fixture" positions/lib/main.ex
 cp "$(dirname "$fixture")/positions-order.ex" positions/lib/order.ex
 
-selected() {
-  exn explain-reachability positions --"$target" --entry "MyApp.$1/0" |
-    jq -e --argjson config "$2" --argjson written "${3:-[]}" '
-      [.source_aliases[] | select(.receiver_argument or .config_receiver)] as $sites |
-      all($sites[]; .atom == "Elixir.MyApp.Handler") and
-      ([$sites[] | select(.config_receiver) | [.line,.column]] | sort) == $config and
-      ([$sites[] | select(.receiver_argument) | [.line,.column]] | sort) == $written'
-}
-rejected() {
-  if exn check positions --"$target" --entry "MyApp.$1/0" --diagnostics json >stdout 2>stderr; then
-    echo "accepted an unavailable receiver in $1 ($target)" >&2
-    exit 1
-  fi
-  tail -n1 stderr | jq -e --arg module "$2" --arg key "$3" '
-    .code == "EXN-CONFIG-MODULE" and
-    (.message | startswith((if $module == "unknown" then "An application write computes a module for"
-      elif $module == "runtime" then "config/runtime.exs computes a module for"
-      else "configuration names module " + $module end) + "\n(config :my_app, :" + $key + ")"))'
-}
+source "$(dirname "$fixture")/independent-position-checks.sh"
 for target in native actor; do
   # Sorting uses the full atom name. Equal atoms have distinct source
   # sites even though calling either one prints the same output.
@@ -415,6 +397,7 @@ for target in native actor; do
     jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |
         [.line, .column, .atom, .config_receiver, .receiver_argument]] | sort ==
         [[3,41,"Elixir.MyApp.Handler",true,false], [112,59,"Elixir.MyApp.Handler",false,true]]'
+  check_positions
 done
 
 # A replacement may read the old list. Only the assignments reaching
@@ -511,44 +494,53 @@ for target in native actor; do
   rejected Writes.mixed_missing Missing.Bad late
   rejected Writes.forwarded_opaque unknown late
   rejected Writes.forwarded_snapshot Missing.Bad late
+  check_positions
 done
 
 # Locally built lists and copied heads keep the original receiver sites.
 # A recursive copy needs a known input. An unbounded alternative still
 # reaches the same getter and invalidates a single-source answer.
 cp "$(dirname "$fixture")/positions-copies.ex" positions/lib/copies.ex
+cp "$(dirname "$fixture")/positions-saves.ex" positions/lib/saves.ex
 for target in native actor; do
-  rejected Copies.mixed_chain Missing.Bad late
-  selected Copies.saved_chain '[]' '[[11,15],[24,16]]'
-  rejected Copies.recursive_forward unknown late
-  rejected Copies.build_bad Missing.Bad late
-  selected Copies.build_ok '[]' '[[11,15],[53,11]]'
-  selected Copies.self_ref '[]' '[[11,15]]'
-  rejected Copies.self_bad Missing.Bad late
-  rejected Copies.circular_copy Missing.Bad late
-  selected Copies.circular_good '[]' '[[11,15]]'
-  selected Copies.from_call '[]' '[[11,15],[92,11]]'
-  rejected Copies.from_call_bad Missing.Bad late
-  selected Copies.argument_second '[]' '[[11,15],[104,14]]'
-  rejected Copies.argument_first Missing.Other late
-  rejected Copies.transformed_builder unknown late
-  rejected Copies.current_after_copy Missing.Bad late
-  selected Copies.old_after_copy '[]' '[[11,15]]'
-  rejected Copies.absent_second unknown late
-  rejected Copies.branch_head unknown late
-  rejected Copies.recursive_unknown unknown late
-  rejected Copies.recursive_change unknown late
-  rejected Copies.copy_after_drop unknown late
-  rejected Copies.copy_after_reverse unknown late
-  rejected Copies.copy_branch_literal unknown late
-  rejected Copies.copy_branch_local unknown late
-  rejected Copies.outer_bad Missing.Bad late
-  selected Copies.outer_ok '[]' '[[11,15],[197,11]]'
-  rejected Copies.build_copy_bad Missing.Bad late
-  selected Copies.build_copy_ok '[]' '[[11,15]]'
-  rejected Copies.last_after_copy unknown late
-  rejected Copies.last_list unknown late
-  rejected Copies.last_match Missing.Bad late
+  source "$(dirname "$fixture")/independent-position-copies.sh"
+  check_positions
+done
+
+# A runtime configuration can replace the entire source list.
+cat >positions/config/runtime.exs <<'EX'
+import Config
+config :my_app, :mods, [String.to_atom(System.get_env("KEY", "Elixir.MyApp.Handler")), MyApp.Handler]
+EX
+for target in native actor; do
+  rejected Copies.other unknown late
+  rejected Copies.other_get unknown late
+  rejected Copies.other_argument unknown late
+  rejected Copies.other_saved unknown late
+  rejected Copies.other_repeated unknown late
+  rejected Copies.bound_value unknown late
+  rejected Copies.first_item unknown late
+  rejected Copies.match_item unknown late
+  rejected Saves.boot_saved unknown late
+  check_positions
+done
+
+# A conditional replacement must invalidate the original row even when
+# the compiler cannot tell which configuration branch runs.
+cat >positions/config/runtime.exs <<'EX'
+import Config
+if System.get_env("SECOND") == "1" do
+  config :my_app, :mods, [Missing.Bad]
+else
+  :ok
+end
+EX
+for target in native actor; do
+  rejected Copies.bound_value unknown late
+  rejected Copies.first_item unknown late
+  rejected Copies.match_item unknown late
+  rejected Saves.boot_saved unknown late
+  check_positions
 done
 
 # Unlike the compile-time literal above, one occurrence now depends on
@@ -560,6 +552,7 @@ EX
 for target in native actor; do
   selected valid_last '[[2,121]]' '[[365,60]]'
   rejected missing_first runtime 'conditional, key path [:handler]'
+  check_positions
 done
 cat >positions/config/runtime.exs <<'EX'
 import Config
@@ -568,4 +561,5 @@ EX
 for target in native actor; do
   selected missing_first '[[2,40]]' '[[365,60]]'
   rejected valid_last runtime 'conditional, key path [:handler]'
+  check_positions
 done

@@ -5,8 +5,13 @@ use super::Paths;
 use crate::shapes::Shapes;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Default)]
 pub(in super::super) struct Prefix {
+    // An empty slot reserves an offset without claiming its source.
+    // Reads there must fall through to the general projection.
     pub(in super::super) items: Vec<Sources>,
+    // Indexed from the right, even when the intervening length is unknown.
+    pub(in super::super) trailing: Vec<Sources>,
     pub(in super::super) rest: Option<(usize, usize)>,
 }
 
@@ -39,8 +44,7 @@ impl Paths {
             let Some(prefix) = literals.get(&id) else {
                 continue;
             };
-            let mut items = Vec::with_capacity(prefix.items.len());
-            for choices in &prefix.items {
+            let mut resolve = |choices: &Sources| {
                 let mut values = Sources::new();
                 for value in choices {
                     let item = if let Source::Stored(ty, origin) = value {
@@ -59,12 +63,13 @@ impl Paths {
                     };
                     values.insert(item);
                 }
-                items.push(values);
-            }
+                values
+            };
             resolved.insert(
                 id,
                 Prefix {
-                    items,
+                    items: prefix.items.iter().map(&mut resolve).collect(),
+                    trailing: prefix.trailing.iter().map(resolve).collect(),
                     rest: prefix.rest,
                 },
             );
@@ -80,6 +85,21 @@ impl Paths {
                 },
             );
         }
+    }
+
+    pub(in super::super) fn trailing_item(
+        &self,
+        cell: usize,
+        read: usize,
+        offset: usize,
+    ) -> Option<&Sources> {
+        let group = self.leading.get(&cell)?;
+        group
+            .literals
+            .get(group.reads.get(&read)?)?
+            .trailing
+            .get(offset)
+            .filter(|item| !item.is_empty())
     }
 
     pub(in super::super) fn leading_item(
@@ -100,7 +120,7 @@ impl Paths {
             .or_else(|| group.reads.get(&current.1))?;
             let prefix = group.literals.get(id)?;
             if let Some(item) = prefix.items.get(offset) {
-                return Some(item);
+                return (!item.is_empty()).then_some(item);
             }
             if !seen.insert(current) {
                 return None;
