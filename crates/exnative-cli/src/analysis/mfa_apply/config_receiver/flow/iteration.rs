@@ -12,7 +12,12 @@ impl Trace<'_, '_> {
     ) -> Sources {
         // Keyword.get_values already selected a field. Iterating a
         // keyword directly yields pairs instead.
-        let mut items = Source::selected_items(&incoming, 0, None, self.paths);
+        let mut items = Source::selected_items(
+            &incoming,
+            Default::default(),
+            super::super::sources::projection::Pick::All,
+            self.paths,
+        );
         let (keys, exclude) =
             selector(body, vars).unwrap_or_else(|| (Sources::from([Source::Unknown]), false));
         items.extend(pair(

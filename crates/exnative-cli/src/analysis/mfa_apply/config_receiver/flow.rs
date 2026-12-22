@@ -246,8 +246,13 @@ impl<'a> Trace<'a, '_> {
                     entries
                 } else {
                     #[cfg(feature = "independent")]
-                    if self.writes.is_some() {
-                        return self.join(&[(entry, left), (rest, entries)]);
+                    {
+                        if let Some(rows) = self.append_positions(&left, &entries) {
+                            return rows;
+                        }
+                        if self.writes.is_some() {
+                            return self.join(&[(entry, left), (rest, entries)]);
+                        }
                     }
                     Sources::from([Source::Unknown])
                 }
@@ -306,6 +311,20 @@ impl<'a> Trace<'a, '_> {
                     Some(crate::analysis::ListEnd::First),
                     self.paths,
                 )
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::ListSequence {
+                operation,
+                list,
+                index,
+                hit,
+                ..
+            } => {
+                let roots = self.visit(list, vars, subjects);
+                if let Some(arg) = index {
+                    self.visit(arg, vars, subjects);
+                }
+                self.list_result(operation, roots, index.as_deref(), *hit)
             }
             #[cfg(feature = "independent")]
             ExprKind::ListEndpoint {

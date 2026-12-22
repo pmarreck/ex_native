@@ -399,6 +399,7 @@ impl<'a> Proof<'a> {
             | ExprKind::MapSize { .. }
             | ExprKind::MapField { .. }
             | ExprKind::KeywordGet { .. }
+            | ExprKind::ListAppend(..)
             | ExprKind::ListEndpoint { .. }
             | ExprKind::ListSequence { .. } => {
                 for operand in e.children().collect::<Vec<_>>().into_iter().rev() {

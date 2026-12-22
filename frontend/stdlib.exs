@@ -5,17 +5,9 @@ Code.require_file("parser.exs", __DIR__)
 defmodule ExNative.Frontend.Stdlib do
   @moduledoc false
   alias ExNative.Frontend.{OriginalMacroEvidence, Parser}
-  # ExNative's own standard library (decision 0010,
-  # docs/plan_context/own-stdlib.md). Its modules live in frontend/stdlib as
-  # ExNative.Std.<Name>, or in frontend/stdlib/erlang as
-  # ExNative.Std.Erlang.<Name> for an Erlang module, so compiling them never
-  # replaces a module the frontend's own VM runs. Each file is named for its
-  # module, keyword.ex for ExNative.Std.Keyword and erlang/lists.ex for
-  # ExNative.Std.Erlang.Lists, and compiles at most once per frontend run,
-  # when a program reaches its module. Its BEAM is then rewritten so that
-  # every atom naming one of these modules names the public module instead,
-  # and the frontend uses the result as that module's library code, ahead of
-  # the installed module. The rewritten binary is never loaded.
+  # Only the compatibility compiler and VM comparisons need private
+  # names. The independent compiler reads the public declarations
+  # directly. Never load a replacement for the VM's own Map or :lists.
   #
   # The packaged frontend's build compiles every module once and stores the
   # result in stdlib_compiled (store/0, nix/compile-stdlib.exs): a run then
@@ -72,11 +64,51 @@ defmodule ExNative.Frontend.Stdlib do
 
   @doc "ExNative's own module behind a public module, compiled and loaded, or nil."
   def own(module) do
-    if binary(module) do
-      case Atom.to_string(module) do
-        "Elixir." <> name -> String.to_atom(@prefix <> name)
-        name -> String.to_atom(@prefix <> "Erlang." <> Macro.camelize(name))
-      end
+    if binary(module), do: :persistent_term.get({__MODULE__, module, :defined})
+  end
+
+  defp private_name(module) do
+    case Atom.to_string(module) do
+      "Elixir." <> name -> String.to_atom(@prefix <> name)
+      name -> String.to_atom(@prefix <> "Erlang." <> Macro.camelize(name))
+    end
+  end
+
+  # A literal may already spell the private name, even in a pattern.
+  # Select an unused spelling before the VM interns both as one atom.
+  defp unused_name(name, text) do
+    if String.contains?(text, "ExNative.Std." <> name) do
+      unused_name("VmPrivate." <> name, text)
+    else
+      String.to_atom(@prefix <> name)
+    end
+  end
+
+  # Keep line numbers and the complete body, including literal atoms.
+  # Refuse a different declaration before asking the VM to compile it.
+  def isolated_source(module) do
+    {_, text} = isolated_definition(module)
+    text
+  end
+
+  defp isolated_definition(module) do
+    path = source(module)
+    text = File.read!(path)
+    declaration = "#{inspect(module)} do\n"
+    size = byte_size(declaration)
+    case :binary.split(text, "defmodule ", [:global]) do
+      [prefix, <<^declaration::binary-size(^size), body::binary>>] ->
+        # An atom declaration has different source metadata from an alias.
+        # Preserve that distinction even when the VM needs a private name.
+        @prefix <> suffix = Atom.to_string(private_name(module))
+        private = unused_name(suffix, text)
+        name = case Atom.to_string(module) do
+          "Elixir." <> _ -> inspect(private)
+          _ -> ":" <> inspect(Atom.to_string(private))
+        end
+        {private, prefix <> "defmodule #{name} do\n" <> body}
+      _ ->
+        raise ArgumentError, "expected one declaration of #{inspect(module)} in #{path}"
     end
   end
 
@@ -122,7 +154,8 @@ defmodule ExNative.Frontend.Stdlib do
   defp compiled(module, path) do
     case :persistent_term.get({__MODULE__, module}, nil) do
       nil ->
-        {_defined, _binary, renamed, origins} = load_stored(module, path) || compile(module)
+        {defined, _binary, renamed, origins} = load_stored(module, path) || compile(module)
+        :persistent_term.put({__MODULE__, module, :defined}, defined)
         :persistent_term.put({__MODULE__, module, :macro_origins}, origins)
         :persistent_term.put({__MODULE__, module}, renamed)
         renamed
@@ -141,11 +174,12 @@ defmodule ExNative.Frontend.Stdlib do
   """
   def compile(module) do
     path = source(module)
+    {expected, text} = isolated_definition(module)
     # Our modules compile cleanly. A diagnostic would otherwise reach the
     # user as if it were about their program. Our parser parses them, once.
     {{compiled, trace}, diagnostics} =
       Code.with_diagnostics(fn ->
-        OriginalMacroEvidence.capture(fn -> Parser.compile_file(path) end)
+        OriginalMacroEvidence.capture(fn -> Parser.compile_source(text, path) end)
       end)
 
     if diagnostics != [] do
@@ -155,8 +189,8 @@ defmodule ExNative.Frontend.Stdlib do
 
     [{defined, binary}] = compiled
 
-    if public(defined) != module do
-      raise ArgumentError, "#{path} must define #{inspect(module)} as ExNative.Std, not #{inspect(defined)}"
+    if defined != expected do
+      raise ArgumentError, "#{path} must define #{inspect(module)} as #{inspect(expected)}, got #{inspect(defined)}"
     end
 
     origins =
@@ -164,7 +198,7 @@ defmodule ExNative.Frontend.Stdlib do
       |> OriginalMacroEvidence.from_project(defined, binary, path)
       |> OriginalMacroEvidence.by_function(defined)
 
-    {defined, deterministic(binary), rename(binary), origins}
+    {defined, deterministic(binary), rename(binary, module), origins}
   end
 
   @doc """
@@ -235,18 +269,18 @@ defmodule ExNative.Frontend.Stdlib do
     end
   end
 
-  defp rename(binary) do
-    {:ok, _module, chunks} = :beam_lib.all_chunks(binary)
-    {:ok, renamed} = :beam_lib.build_module(Enum.map(chunks, &rename_chunk/1))
+  defp rename(binary, public) do
+    {:ok, module, chunks} = :beam_lib.all_chunks(binary)
+    {:ok, renamed} = :beam_lib.build_module(Enum.map(chunks, &rename_chunk(&1, {module, public})))
     renamed
   end
 
   # The atom table: a negative count means each name's length is in the
   # compact form, the only form OTP 28 writes.
-  defp rename_chunk({~c"AtU8", <<count::signed-32, names::binary>>}) when count < 0 do
+  defp rename_chunk({~c"AtU8", <<count::signed-32, names::binary>>}, {module, public}) when count < 0 do
     renamed =
       for name <- decode_atoms(names, -count), into: <<>> do
-        name = Atom.to_string(public(String.to_atom(name)))
+        name = if name == Atom.to_string(module), do: Atom.to_string(public), else: name
         <<encode_length(byte_size(name))::binary, name::binary>>
       end
 
@@ -254,20 +288,20 @@ defmodule ExNative.Frontend.Stdlib do
   end
 
   # The literal table, uncompressed when its size field is zero.
-  defp rename_chunk({~c"LitT", <<0::32, count::32, literals::binary>>}) do
+  defp rename_chunk({~c"LitT", <<0::32, count::32, literals::binary>>}, module) do
     renamed =
       for literal <- decode_literals(literals, count), into: <<>> do
-        encoded = :erlang.term_to_binary(rename_term(:erlang.binary_to_term(literal)))
+        encoded = :erlang.term_to_binary(rename_term(:erlang.binary_to_term(literal), module))
         <<byte_size(encoded)::32, encoded::binary>>
       end
 
     {~c"LitT", <<0::32, count::32, renamed::binary>>}
   end
 
-  defp rename_chunk({id, data}) when id in @term_chunks,
-    do: {id, :erlang.term_to_binary(rename_term(:erlang.binary_to_term(data)), [:deterministic, :compressed])}
+  defp rename_chunk({id, data}, module) when id in @term_chunks,
+    do: {id, :erlang.term_to_binary(rename_term(:erlang.binary_to_term(data), module), [:deterministic, :compressed])}
 
-  defp rename_chunk(chunk), do: chunk
+  defp rename_chunk(chunk, _module), do: chunk
 
   defp decode_atoms(<<>>, 0), do: []
 
@@ -293,14 +327,15 @@ defmodule ExNative.Frontend.Stdlib do
   defp decode_literals(<<size::32, literal::binary-size(size), rest::binary>>, count),
     do: [literal | decode_literals(rest, count - 1)]
 
-  defp rename_term(atom) when is_atom(atom), do: public(atom)
-  defp rename_term(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> rename_list() |> List.to_tuple()
-  defp rename_term(list) when is_list(list), do: rename_list(list)
-  defp rename_term(map) when is_map(map),
-    do: Map.new(:maps.to_list(map), fn {key, value} -> {rename_term(key), rename_term(value)} end)
-  defp rename_term(other), do: other
-
-  defp rename_list([]), do: []
-  defp rename_list([head | tail]), do: [rename_term(head) | rename_list(tail)]
-  defp rename_list(improper_tail), do: rename_term(improper_tail)
+  # Only the declaration's temporary identity was introduced by the
+  # compatibility compiler. Other atoms, including private-looking data,
+  # retain their original values.
+  defp rename_term(module, {module, public}), do: public
+  defp rename_term(tuple, module) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> rename_term(module) |> List.to_tuple()
+  defp rename_term([head | tail], module),
+    do: [rename_term(head, module) | rename_term(tail, module)]
+  defp rename_term(map, module) when is_map(map),
+    do: Map.new(:maps.to_list(map), fn {key, value} -> {rename_term(key, module), rename_term(value, module)} end)
+  defp rename_term(other, _module), do: other
 end

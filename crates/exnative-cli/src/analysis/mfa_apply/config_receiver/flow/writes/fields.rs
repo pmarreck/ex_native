@@ -16,7 +16,7 @@ pub(super) fn depth(source: &Source) -> usize {
     let mut depth = 0;
     loop {
         match current {
-            Source::Values(_, _, item) => current = item,
+            Source::Values(_, item) => current = item,
             Source::Member(_, _, item, _) | Source::TupleField(_, Some(_), item) => {
                 depth += 1;
                 current = item;

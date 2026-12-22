@@ -26,6 +26,15 @@ impl<'a> Argument<'a> {
     }
 }
 
+fn indexed_item(items: &[TypedExpr], i: i64) -> Option<&TypedExpr> {
+    let distance = usize::try_from(i.unsigned_abs()).ok()?;
+    items.get(if i < 0 {
+        items.len().checked_sub(distance)?
+    } else {
+        distance
+    })
+}
+
 impl<'a> Trace<'a, '_> {
     // Carry argument identities through forwarding functions, including
     // the lower arities generated for defaults. A cycle has no known
@@ -74,6 +83,152 @@ impl<'a> Trace<'a, '_> {
         }
     }
 
+    // A wider list element type can include a computed atom from a
+    // different row. Refine only a direct success binding and only when
+    // every branch supplies a complete list and a known position.
+    pub(super) fn fetched_binding(
+        &mut self,
+        value: &'a TypedExpr,
+        inputs: &'a [TypedExpr],
+    ) -> Option<()> {
+        use super::MatchStep;
+        if self.writes.is_none() || !value.ty.is_atom() {
+            return None;
+        }
+        let ExprKind::CaseValue { subject, steps } = &value.kind else {
+            return None;
+        };
+        let (MatchStep::Field(1), prefix) = steps.split_last()? else {
+            return None;
+        };
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                MatchStep::Variant(_) | MatchStep::Variants(_) | MatchStep::TupleFields(_)
+            )
+        }) {
+            return None;
+        }
+        let ExprKind::ListSequence {
+            operation: crate::analysis::ListOperation::Fetch,
+            list,
+            index: Some(index),
+            ..
+        } = &inputs.get(*subject)?.kind
+        else {
+            return None;
+        };
+        let indices = self.alternatives(index)?;
+        let mut choices = Vec::new();
+        for input in self.alternatives(list)? {
+            let ExprKind::List { items, tail: None } = &input.kind else {
+                return None;
+            };
+            for index in &indices {
+                let ExprKind::Integer(i) = index.kind else {
+                    return None;
+                };
+                let Some(item) = indexed_item(items, i) else {
+                    continue;
+                };
+                if !item.ty.is_atom() {
+                    return None;
+                }
+                choices.push(item.ty);
+            }
+        }
+        if !choices.is_empty() {
+            self.endpoints
+                .insert(std::ptr::from_ref(value), choices.into());
+        }
+        Some(())
+    }
+
+    pub(super) fn list_result(
+        &self,
+        operation: &crate::analysis::ListOperation,
+        roots: Sources,
+        index: Option<&'a TypedExpr>,
+        hit: Option<crate::analysis::Type>,
+    ) -> Sources {
+        use super::super::sources::projection::Pick;
+        use super::Source;
+        use crate::analysis::ListOperation;
+        match operation {
+            ListOperation::Take => self.sliced(&roots, index.expect("take count"), true),
+            ListOperation::ToList => roots,
+            ListOperation::Reverse => Source::reverse(roots, self.paths),
+            ListOperation::DropExact(n) => {
+                Source::tail(roots, usize::try_from(*n).unwrap_or(usize::MAX), self.paths)
+            }
+            ListOperation::Fetch => {
+                // Only a successful fetch exposes the module in field 1.
+                let Some(hit) = hit else {
+                    return Sources::new();
+                };
+                let selected = self.fetch_items(&roots, index.expect("fetch index"));
+                super::super::sources::tuple_field(1, Some(hit.canonical_key()), selected)
+            }
+            ListOperation::Sort => Source::sorted(roots, self.paths),
+            ListOperation::Uniq => Source::unique(roots, self.paths),
+            ListOperation::Min => {
+                Source::selected_items(&roots, Default::default(), Pick::Minimum, self.paths)
+            }
+            ListOperation::Max => {
+                Source::selected_items(&roots, Default::default(), Pick::Maximum, self.paths)
+            }
+            ListOperation::Count | ListOperation::Sum => Sources::from([Source::Unknown]),
+        }
+    }
+
+    pub(super) fn sliced(&self, roots: &Sources, index: &'a TypedExpr, take: bool) -> Sources {
+        let counts = self.alternatives(index).and_then(|choices| {
+            choices
+                .into_iter()
+                .map(|item| {
+                    if let ExprKind::Integer(i) = item.kind {
+                        Some(i)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        });
+        super::Source::slice(roots, take, counts, self.paths)
+    }
+
+    // Enum.fetch/2 is lowered directly, unlike the Enum.at/3 helper.
+    // Both inputs have already been visited, including any writes.
+    pub(super) fn fetch_items(&self, roots: &Sources, index: &'a TypedExpr) -> Sources {
+        use super::super::sources::projection::Pick;
+        use super::Source;
+        let all = || Source::project_item(roots, 0, None, self.paths);
+        let Some(positions) = self.alternatives(index) else {
+            return all();
+        };
+        let mut result = Sources::new();
+        for position in positions {
+            let ExprKind::Integer(i) = position.kind else {
+                return all();
+            };
+            let Ok(distance) = usize::try_from(i.unsigned_abs()) else {
+                continue;
+            };
+            let (skip, pick) = if i < 0 {
+                (0, Pick::FromEnd(distance))
+            } else {
+                (distance, Pick::First)
+            };
+            result.extend(Source::selected_items(
+                roots,
+                super::super::sources::projection::View::skip(skip),
+                pick,
+                self.paths,
+            ));
+        }
+        result
+    }
+
     // The ordinary call trace retains all effects, including eager
     // fallback evaluation. Refine only the returned module origins.
     pub(super) fn indexed(
@@ -82,9 +237,83 @@ impl<'a> Trace<'a, '_> {
         inputs: &'a [TypedExpr],
         args: &[Sources],
         expr: &TypedExpr,
+        ordinary: &Sources,
+    ) -> Option<Sources> {
+        use super::Source;
+        let possible_list = |source: &Source| {
+            matches!(
+                source,
+                Source::Cell(_, None, ..)
+                    | Source::Parameter(..)
+                    | Source::Window(..)
+                    | Source::Values(Some(_), _)
+            )
+        };
+        if self.list_atoms.is_none() && !args.iter().flatten().any(possible_list) {
+            return None;
+        }
+        let (at, operands) = self.forwarded(id, inputs.len())?;
+        if self.writes.is_some()
+            && let Some(values) = self.literal_index(at, &operands, inputs, args, expr)
+        {
+            return Some(values);
+        }
+        let Argument::Input(slot) = operands[0] else {
+            return None;
+        };
+        let roots = args.get(slot)?;
+        if !roots.iter().any(possible_list) {
+            return None;
+        }
+        let index = operands[1].value(inputs)?;
+        let mut selected = self.fetch_items(roots, index);
+        // All arguments have already been visited. An explicit default
+        // can run side effects even when no receiver comes from its value.
+        if at
+            && let Some(default) = operands.get(2)
+            && !self.in_range(roots, index)
+        {
+            match *default {
+                Argument::Input(i) => selected.extend(args.get(i)?.iter().cloned()),
+                Argument::Constant(value) => {
+                    let ExprKind::Atom(name) = &value.kind else {
+                        return None;
+                    };
+                    selected.insert(self.stored_atom(value, name.clone()));
+                }
+                Argument::Other => selected.extend(ordinary.iter().cloned()),
+            }
+        }
+        Some(selected)
+    }
+
+    fn in_range(&self, roots: &Sources, index: &'a TypedExpr) -> bool {
+        let Some(choices) = self.alternatives(index) else {
+            return false;
+        };
+        !choices.is_empty()
+            && !roots.is_empty()
+            && roots.iter().all(|root| {
+                let Some(len) = root.fixed_list_len(self.paths) else {
+                    return false;
+                };
+                choices.iter().all(|choice| match choice.kind {
+                    ExprKind::Integer(n) if n < 0 => n.unsigned_abs() <= len as u64,
+                    ExprKind::Integer(n) => n.unsigned_abs() < len as u64,
+                    _ => false,
+                })
+            })
+    }
+
+    fn literal_index(
+        &mut self,
+        at: bool,
+        operands: &[Argument<'a>],
+        inputs: &'a [TypedExpr],
+        args: &[Sources],
+        expr: &TypedExpr,
     ) -> Option<Sources> {
         let atoms = self.list_atoms.as_ref()?;
-        let (at, operands) = self.forwarded(id, inputs.len())?;
         let list = operands[0].value(inputs)?;
         let position = operands[1].value(inputs)?;
         let mut selected = Vec::new();
@@ -109,14 +338,7 @@ impl<'a> Trace<'a, '_> {
                         needs_default |= at;
                         break;
                     };
-                    let row = if i < 0 {
-                        usize::try_from(i.unsigned_abs())
-                            .ok()
-                            .and_then(|n| items.len().checked_sub(n))
-                    } else {
-                        usize::try_from(i).ok()
-                    };
-                    if let Some(item) = row.and_then(|i| items.get(i)) {
+                    if let Some(item) = indexed_item(items, i) {
                         selected.push(item);
                     } else {
                         needs_default |= at;

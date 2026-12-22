@@ -3620,6 +3620,221 @@ the end of the previous iteration. Track both outcomes of a filter.
 The analysis joins possible iterations and does not infer an exact
 trip count from the source list.
 
+### Defaults after list transformations
+
+A zero-argument helper that only forwards another getter can supply
+the same fixed list even before its summary is available. Stop on
+cycles and keep the usual snapshot tracking for mutable settings.
+Reversal and sorting preserve length. Literal take and drop counts
+change the bounds. An unknown count or duplicate removal requires
+a separate proof before discarding a possible default.
+
+The regression fixture checks selected atoms and reachable defaults
+after each kind of slice. Pinned Elixir and the independent programs
+also agree on eager evaluation and the chosen callback for six valid
+entries with one, two and four workers in both modes.
+
+### Branches and duplicate removal in Enum.at
+
+A list with no tracked values still has a length. Losing the empty
+branch of a conditional used to hide a missing fallback module on
+both targets. Mark the length separately in that case. A proper list
+with tracked elements already records its length in each row.
+
+For immutable lists of known atoms, use the same ordered rows to
+compute the result length and identify the selected source occurrence
+after deduplication. For writes or uncertain elements the default
+remains possible. It is evaluated in all cases.
+
+Thirteen checks per target cover direct expressions, bindings, helpers,
+views, an available fallback, duplicates and writes. Five runnable
+entries agreed with pinned Elixir for two branch inputs at one, two
+and four workers on each target. The configured module and fallback
+are both reported when either can be selected.
+
+### First and last with explicit defaults
+
+Evaluate both arguments of List.first/2 and List.last/2. A default
+can supply a module when the list might be empty. A known nonempty
+slice or deduplicated list selects an element instead. Pinned Elixir
+and seven independent entries agreed on the selected callback and
+eager output in both modes with two inputs and one, two or four workers.
+
+A branch returning an integer or string list can still select a
+configured default. For example, at index 1 a one-element list uses
+the fallback even if the other branch returns three modules. The
+previous compiler missed this case and its negative-index counterpart
+on both targets. Retain a length for any proper literal with no tracked
+elements. When a literal is longer than the maximum configured length,
+do not rely on a composed view for a proof of its length. Its offsets
+can be capped to keep recursive summaries finite.
+
+### Configured atom lists joined with ++ or Enum.concat/2
+
+An output position and a configuration position are different. If
+the left list has three entries, index 3 selects the original first
+row on the right. A negative index counts back from the combined end.
+This also matters when both reads refer to the same setting.
+
+Bound composed slices by twice the largest known input when the program
+appends lists. A bound for one operand could discard the last drop or
+take and report the wrong callback. Reads with a single complete layout
+can use exact row positions. Treat uncertain offsets conservatively
+and keep the keyword lookup rules separate.
+
+The regression checks selected locations and missing modules in both
+modes, including a replacement before the append. Twelve runnable
+entries matched pinned Elixir with one, two and four workers on each
+target. The eager fallback prints even when the selected module comes
+from a list element.
+
+### Alternative inputs to concatenation
+
+A direct wrapper can pass its arguments to ++ or Enum.concat/2 in
+either order. Resolve its operands by parameter identity after evaluating
+the arguments. A shorter branch can move a module from the second list
+into the selected position. Keep the lengths of the alternatives
+separate. A fixed slice of an immutable list can also supply the original
+configuration rows at new positions.
+
+A plain literal module passed to apply/3 follows the runtime dispatch
+rule in decision 0011. The missing module raises UndefinedFunctionError
+whether the literal is selected before or after a concatenation.
+The same position containing an application setting is a configuration
+receiver and must be checked when compiling. A stored value printed
+as data does not make the module callable.
+
+The regression checks both target modes. Six runnable entries agreed
+with pinned Elixir for one, two and four workers. They include a wrapper
+with reversed arguments, a read after an application write, ordinary
+data and the rescued module, function and arity from a missing call.
+
+### Forwarding through multiple functions
+
+An append can sit behind several helper functions. Trace each operand
+back through parameter positions and whole-value assignments. A helper
+can swap or repeat arguments. Stop at a cycle or a transformation that
+cannot be resolved. Keep argument effects in their original order.
+
+The positions tests include a literal prefix and a configured suffix.
+They check the location of the chosen callback and reject an unbounded
+write when that element is selected. Five runnable entries agreed with
+pinned Elixir in 30 native and actor runs with one, two and four workers.
+A getter reached inside a wrapper after an argument writes that same
+setting requires a separate check for the read site.
+
+### Reads after argument evaluation
+
+A wrapper can read a list after one of its arguments writes the
+setting. Use the same getter invocation as the ordinary call analysis.
+The write supplies the value in that case. If the caller saved the
+list before evaluating the argument, use that earlier read instead.
+The order fixture checks the exact source location in either case.
+
+The helper and local assignment examples used to accept a missing
+module in the new list on both targets. The direct call now gives
+the same diagnostic as both helpers. Six executable cases agreed
+with pinned Elixir over 36 runs with one, two and four workers.
+
+The fixture now lives in `tests/m0/positions-order.ex`. The parser
+checks it with and without token and column metadata. The separate
+expansion check compares its entire module with pinned Elixir.
+
+### Indexed callbacks
+
+For a configured list, trace the element chosen by `Enum.at/2`,
+`Enum.at/3` and `Enum.fetch!/2`, including negative indices and
+forwarding helpers. A supplied default runs even for a valid index.
+Only a reachable default contributes a possible callback. An earlier
+pass may visit a caller before its getter, so preserve a known
+fixed-length getter at the first visit. A spurious module origin
+would persist as the analysis accumulates facts.
+
+The positions fixture checks the selected locations and diagnostics
+on both targets. A separate comparison with pinned Elixir exercised
+six entries under both targets with one, two and four workers,
+including the printed effect of an unused default.
+
+### Minimum and maximum atoms
+
+Taking a minimum or maximum keeps the first occurrence on a tie.
+Trace the winning input row after applying any earlier list operations.
+If a computed value can change the winner, check all remaining
+candidates. A program that only prints an extremum assigns no module
+role to the selected atom.
+
+Both targets cover repeated atoms, reversed input, a helper, a missing
+module and an unrestricted write. Four independently compiled examples
+matched pinned Elixir on both targets with one, two and four workers.
+### Sorting and removing duplicates
+
+`Enum.sort/1` orders the full atom names. For equal atoms, keep the
+source order. `Enum.uniq/1` keeps the first occurrence in its input,
+including after a reversal. Group rows by the assignment and length
+that supplied them before applying either operation. If an unknown
+value can change the rank, retain every candidate for dispatch. The
+first row of a nonempty list is still the first after removing duplicates.
+
+Two stable sorts in sequence require only the final direction. Removing
+duplicates once suffices since sorting, reversing and slicing cannot
+introduce new copies. Together with the length bound on slices, this
+keeps the set of summaries finite for recursive callers.
+
+A concrete model checks all 7,776 five-operation sequences over a list
+with repeated atoms. The positions tests check both targets, including
+ordinary data, dispatch through helpers and replacement writes. Seven
+independently compiled programs matched pinned Elixir on both targets
+with one, two and four workers.
+### Counts and selected list segments
+
+A positive count acts on the front of the current list and a negative
+count acts on the back. Taking a suffix preserves its order. A helper
+can therefore select a different element after reversing the input.
+Resolve each selection against the length at that point. For a runtime
+count, retain all rows the preceding operations could still expose.
+
+Only keep operations that can reduce the maximum remaining length.
+This bounds the number of operations in a recursive summary. The unit
+test compares triples of operations with concrete list results, including
+zero, counts beyond the end and an offset as large as the machine word.
+The positions checks cover both targets. Five independently built
+examples matched pinned Elixir with one, two and four workers on each.
+
+### Reversed lists and copied lists
+
+A list view records how many rows have been consumed from each end and
+whether enumeration runs backwards. Reversing switches the end used by
+the next tail operation. Each read still points to its original row in
+the configuration or the most recent write. Apply the view separately
+to each possible length, after substituting the caller's list. Copying
+a list with `Enum.to_list/1` preserves the same rows.
+
+The unit test checks every sequence of eight tail and reverse operations
+against concrete lists of length zero through six. The positions checks
+cover module selection, missing code, unrestricted writes and an ordinary
+data use on both targets. Six independently built examples matched pinned
+Elixir on both targets with one, two and four workers.
+
+### Tagged list fetches
+
+`Enum.fetch/2` returns `{:ok, value}` or `:error`. Trace a receiver
+only through the second field of a successful result. A missing index
+contributes no receiver. Resolve a negative index against each possible
+list length, including when a forwarding function receives the list.
+If the index is unrestricted, check every row it could select.
+
+For a scalar configuration write, narrow a bound result only when the
+list and position alternatives are completely known. Include every call
+to a helper that stores a parameter. A trace containing one literal
+can still omit a computed branch, as in a list built by prepending a
+computed element to a known tail. Retain the wider type in that case.
+
+The positions tests exercise both targets, including repeated calls,
+a computed element that remains ordinary data and a computed element
+used for dispatch. Seven independently compiled programs matched pinned
+Elixir on each target with one, two and four workers. The comparison
+ran separately from the program builds.
+
 ### Nested list generators
 
 In `for row <- [list], x <- row`, the outer generator supplies an

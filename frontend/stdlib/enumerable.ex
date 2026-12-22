@@ -1,6 +1,6 @@
 Code.require_file("../kernel_conditionals.exs", __DIR__)
 
-defmodule ExNative.Std.Enumerable do
+defmodule Enumerable do
   import Kernel, except: [if: 2, and: 2]
   import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2]
 

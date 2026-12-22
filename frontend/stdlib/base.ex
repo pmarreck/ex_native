@@ -1,4 +1,4 @@
-defmodule ExNative.Std.Base do
+defmodule Base do
   @moduledoc false
   import Bitwise, only: [band: 2, bor: 2, bsl: 2, bsr: 2]
 

@@ -1,6 +1,6 @@
 Code.require_file("../kernel_conditionals.exs", __DIR__)
 
-defmodule ExNative.Std.OptionParser do
+defmodule OptionParser do
   @moduledoc false
   alias ExNative.Native.{OptionParserArgv, OptionParserErrors}
   @compile {:no_warn_undefined, OptionParserArgv}

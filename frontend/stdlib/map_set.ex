@@ -1,4 +1,4 @@
-defmodule ExNative.Std.MapSet do
+defmodule MapSet do
   @moduledoc false
 
   def new, do: set(%{})

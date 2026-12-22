@@ -387,4 +387,124 @@ defmodule MyApp do
     invoke(Map.fetch!(Map.new(list), :handler))
     invoke(Keyword.fetch!(list, :handler))
   end
+
+  # Enum.fetch wraps a successful list element in {:ok, value}.
+  def fetched do
+    {:ok, m} = Enum.fetch(mods(), 0)
+    invoke(m)
+  end
+  def fetched_bad do
+    {:ok, m} = Enum.fetch(mods(), -1)
+    invoke(m)
+  end
+  def fetched_data do
+    {:ok, m} = Enum.fetch(mods(), 1)
+    IO.inspect(m)
+  end
+  defp from_end(xs) do
+    {:ok, m} = Enum.fetch(xs, -2)
+    m
+  end
+  def fetched_middle, do: invoke(from_end(triple()))
+  def fetched_same, do: invoke(from_end(Application.fetch_env!(:my_app, :same)))
+  def fetched_missing do
+    case Enum.fetch(mods(), 99) do
+      {:ok, m} -> invoke(m)
+      _ -> :error
+    end
+  end
+  def fetched_index do
+    {:ok, m} = Enum.fetch(mods(), String.to_integer(System.get_env("I", "0")))
+    invoke(m)
+  end
+  def fetched_write do
+    Application.put_env(:my_app, :mods, [MyApp.Handler, Missing.Label])
+    {:ok, m} = Enum.fetch(mods(), 0)
+    invoke(m)
+  end
+  defp save_fetched(m) do
+    Application.put_env(:my_app, :handler, m)
+    invoke(Application.fetch_env!(:my_app, :handler))
+  end
+  def fetched_good do
+    {:ok, m} = Enum.fetch([Missing.Label, MyApp.Handler], 1)
+    save_fetched(m)
+  end
+  def fetched_unused do
+    {:ok, m} = Enum.fetch([MyApp.Handler, field()], 0)
+    save_fetched(m)
+  end
+  def fetched_dynamic do
+    {:ok, m} = Enum.fetch([MyApp.Handler, field()], -1)
+    save_fetched(m)
+  end
+  def fetched_late do
+    {:ok, m} = Enum.fetch([Missing.Label, MyApp.Handler], 1)
+    save_fetched(m)
+    save_fetched(field())
+  end
+  def fetched_direct do
+    {:ok, m} = Enum.fetch([Missing.Label, MyApp.Handler], 1)
+    Application.put_env(:my_app, :handler, m)
+    invoke(Application.fetch_env!(:my_app, :handler))
+  end
+  defp prepend(m, rest), do: [m | rest]
+  defp fetched_head(xs) do
+    {:ok, m} = Enum.fetch(xs, 0)
+    m
+  end
+  def fetched_cons do
+    xs = if field() == :left do
+      [MyApp.Handler]
+    else
+      prepend(field(), [MyApp.Handler])
+    end
+    save_fetched(fetched_head(xs))
+  end
+  def fetched_reverse do
+    xs = if field() == :left do
+      [MyApp.Handler]
+    else
+      Enum.reverse([MyApp.Handler, field()])
+    end
+    save_fetched(fetched_head(xs))
+  end
+  def fetched_other_call do
+    {:ok, m} = Enum.fetch([Missing.Label, MyApp.Handler], 1)
+    save_fetched(m)
+    save_fetched(Missing.Later)
+  end
+
+  defp turn(xs), do: Enum.reverse(xs)
+  defp turned_head(xs), do: hd(Enum.reverse(xs))
+  def turned, do: invoke(hd(turn(Application.fetch_env!(:my_app, :reverse))))
+  def turned_bad, do: invoke(turned_head(mods()))
+  def turned_twice, do: invoke(turned_head(turn(mods())))
+  def turned_tail, do: invoke(hd(tl(turn(mods()))))
+  def tail_turned, do: invoke(hd(turn(tl(mods()))))
+  def turned_data, do: IO.inspect(turn(mods()))
+  def copied, do: invoke(hd(Enum.to_list(mods())))
+  def copied_bad, do: invoke(List.last(Enum.to_list(mods())))
+  def turned_unknown do
+    Application.put_env(:my_app, :mods, [MyApp.Handler, field()])
+    invoke(turned_head(mods()))
+  end
+  def turned_fetch do
+    {:ok, m} = Enum.fetch(turn(triple()), 0)
+    invoke(m)
+  end
+
+  def taken, do: invoke(hd(Enum.take(mods(), 1)))
+  def taken_bad, do: invoke(hd(Enum.take(mods(), -1)))
+  def taken_wide, do: invoke(List.last(Enum.take(triple(), -999)))
+  def taken_data, do: IO.inspect(Enum.take(mods(), 0))
+  def dropped, do: invoke(hd(Enum.drop(mods(), -1)))
+  def dropped_bad, do: invoke(hd(Enum.drop(mods(), 1)))
+  def dropped_unknown, do: invoke(hd(Enum.drop(mods(), String.to_integer(System.get_env("I", "0")))))
+  defp two_then_one(xs), do: Enum.drop(Enum.take(xs, 2), 1)
+  def sliced, do: invoke(hd(two_then_one(Application.fetch_env!(:my_app, :reverse))))
+  def sliced_write do
+    Application.put_env(:my_app, :mods, [MyApp.Handler, field()])
+    invoke(hd(two_then_one(mods())))
+  end
 end

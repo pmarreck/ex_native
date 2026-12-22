@@ -1,29 +1,28 @@
 //! Keep the list parameter and the field selector separate. The caller
 //! can supply both through any number of forwarding functions.
-use super::Side;
+use super::projection::{Ordinal, Pick, View};
 use super::{Key, Paths, Position, Selection, Source, Sources, Test, resolve_removed};
-use crate::analysis::ListEnd;
 use crate::shapes::TypeKey;
 use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in super::super) enum Items {
     Pairs(Selection),
-    Selected(Selection, usize, Option<ListEnd>),
-    Values(usize, Option<ListEnd>),
+    Selected(Selection, View, Pick),
+    Values(View, Pick),
 }
 
 impl Source {
     pub(in super::super) fn values(items: Sources) -> Sources {
-        Self::elements(Side::Both, None, items)
+        Self::elements(None, items)
     }
 
-    pub(in super::super) fn elements(side: Side, row: Option<usize>, items: Sources) -> Sources {
+    pub(in super::super) fn elements(row: Option<Ordinal>, items: Sources) -> Sources {
         items
             .into_iter()
             .filter_map(|item| match item {
                 Self::Values(..) | Self::Unknown => None,
-                _ => Some(Self::Values(side, row, Box::new(item))),
+                _ => Some(Self::Values(row, Box::new(item))),
             })
             .collect()
     }
@@ -52,25 +51,22 @@ impl Source {
 
     // Keyword.get_values counts occurrences of the selected key. An
     // intervening label occupies a physical row but no output slot.
-    pub(super) fn selected(
-        &self,
-        skip: usize,
-        end: Option<ListEnd>,
-        paths: &Paths,
-    ) -> Option<Self> {
-        if skip == 0 && end.is_none() {
+    pub(super) fn selected(&self, view: &View, end: Pick, paths: &Paths) -> Option<Self> {
+        if view.complete() && end == Pick::All {
             return Some(self.clone());
         }
         match self {
             Self::Guarded(tests, inner) => Some(
                 inner
-                    .selected(skip, end, paths)?
+                    .selected(view, end, paths)?
                     .guarded(tests.iter().cloned()),
             ),
             Self::Cell(index, Some(Position::Every), path, site) => {
-                let position = match end {
-                    Some(ListEnd::Last) => Some(Position::Collected),
-                    Some(ListEnd::First) if skip == 0 => None,
+                let position = match (end, view.reversed) {
+                    (Pick::FromEnd(1), false) | (Pick::First, true) if view.complete() => {
+                        Some(Position::Collected)
+                    }
+                    (Pick::First, false) | (Pick::FromEnd(1), true) if view.complete() => None,
                     _ => Some(Position::Every),
                 };
                 Some(Self::Cell(*index, position, path.clone(), *site))
@@ -88,13 +84,10 @@ impl Source {
                     if i < group.len() {
                         let name = key.literal()?;
                         let rank = group[..i].iter().filter(|k| *k == &name).count();
-                        let selected = rank >= skip
-                            && match end {
-                                Some(ListEnd::First) => rank == skip,
-                                Some(ListEnd::Last) => !group[i + 1..].contains(&name),
-                                None => true,
-                            };
-                        return selected.then(|| self.clone());
+                        let count = rank + group[i..].iter().filter(|k| *k == &name).count();
+                        return end
+                            .includes(Ordinal::new(rank, count), view)
+                            .then(|| self.clone());
                     }
                     i -= group.len();
                 }
@@ -106,7 +99,7 @@ impl Source {
                 Some(Self::ItemParameter(
                     *index,
                     path.clone(),
-                    Items::Selected(field.clone(), skip, end),
+                    Items::Selected(field.clone(), view.clone(), end),
                     *fallback,
                 ))
             }
@@ -120,22 +113,24 @@ impl Source {
         args: &[Sources],
         paths: &Paths,
     ) -> Sources {
-        let (selector, skip, end) = match selector {
-            Items::Values(skip, end) => return Self::selected_items(roots, *skip, *end, paths),
-            Items::Pairs(field) => (field, 0, None),
-            Items::Selected(field, skip, end) => (field, *skip, *end),
+        let (selector, view, end) = match selector {
+            Items::Values(view, end) => {
+                return Self::selected_items(roots, view.clone(), *end, paths);
+            }
+            Items::Pairs(field) => (field, View::default(), Pick::All),
+            Items::Selected(field, view, end) => (field, view.clone(), *end),
         };
         let field = selector.in_caller(args);
         let mut values = Sources::new();
         for root in roots {
             root.matching_rows(&field, paths, &mut values);
         }
-        if skip == 0 && end.is_none() {
+        if view.complete() && end == Pick::All {
             return values;
         }
         values
             .iter()
-            .filter_map(|v| v.selected(skip, end, paths))
+            .filter_map(|v| v.selected(&view, end, paths))
             .collect()
     }
 
@@ -182,7 +177,7 @@ impl Source {
         // Keyword.put removes every previous occurrence and prepends a
         // value. The new value can itself come from another setting.
         match self {
-            Self::Tail(skip, inner) => {
+            Self::Window(view, inner) => {
                 let mut rows = Sources::new();
                 inner.matching_rows(field, paths, &mut rows);
                 let (base, removed) = match inner.as_ref() {
@@ -197,7 +192,7 @@ impl Source {
                 {
                     let mut offset = 0;
                     for group in groups {
-                        for (index, _) in group
+                        let kept: Vec<_> = group
                             .iter()
                             .enumerate()
                             .filter(|(_, name)| {
@@ -205,8 +200,11 @@ impl Source {
                                     !keys.contains(&Key::Literal((*name).clone()))
                                 })
                             })
-                            .take(*skip)
-                        {
+                            .collect();
+                        for (i, (index, _)) in kept.iter().enumerate() {
+                            if view.position(Ordinal::new(i, kept.len())).is_some() {
+                                continue;
+                            }
                             rows.retain(|row| !row.at_row(offset + index));
                         }
                         offset += group.len();

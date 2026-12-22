@@ -1,6 +1,6 @@
 Code.require_file("../kernel_conditionals.exs", __DIR__)
 
-defmodule ExNative.Std.Version do
+defmodule Version do
   @moduledoc false
   import Kernel, except: [and: 2, or: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]

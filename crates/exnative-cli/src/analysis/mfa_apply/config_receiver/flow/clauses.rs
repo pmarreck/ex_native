@@ -155,6 +155,8 @@ impl<'a> Trace<'a, '_> {
                         self.key_aliases.insert(*version, key);
                     }
                 }
+                #[cfg(feature = "independent")]
+                self.fetched_binding(value, inputs);
                 let literal = self.literal(assigned);
                 let previous = self.literals.remove(version);
                 if let Some(entries) = literal {

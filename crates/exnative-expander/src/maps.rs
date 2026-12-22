@@ -147,7 +147,10 @@ fn build_struct(
     let Term::Atom(module) = &name else {
         return file_error(meta, "invalid_struct_name");
     };
-    if e.module.as_deref() == Some(module.as_str()) && e.struct_fields.borrow().is_none() {
+    if e.module.as_deref() == Some(module.as_str())
+        && e.struct_fields.borrow().is_none()
+        && !matches!(e.library.host, crate::library::HostModules::Bootstrap)
+    {
         return unsupported("a struct of the module being defined, which needs its defstruct");
     }
     let given: Vec<&str> = assocs

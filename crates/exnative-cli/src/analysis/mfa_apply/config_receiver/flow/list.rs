@@ -1,4 +1,6 @@
 //! Capture pair order before a list layout joins the keys and values.
+#[cfg(feature = "independent")]
+use super::super::sources::projection::Ordinal;
 use super::{ExprKind, Sources, Trace, TypedExpr, insert};
 use std::collections::BTreeMap;
 
@@ -55,14 +57,16 @@ impl<'a> Trace<'a, '_> {
             // trace. Keep each position so a lookup can exclude unrelated
             // fields. Writers also need distinct sites for repeated atoms.
             for (i, item) in items.iter().enumerate() {
-                let side = side(i, items.len());
                 let values = self.visit(item, vars, subjects);
                 if self.writes.is_some() && item.ty.is_atom() {
                     self.remember_atom(item, &values);
                 }
-                roots.extend(super::Source::elements(side, Some(i), values));
+                roots.extend(super::Source::elements(
+                    Some(Ordinal::new(i, items.len())),
+                    values,
+                ));
             }
-            return roots;
+            return literal_roots(roots, items.len());
         }
         for (row, item) in items.iter().enumerate() {
             #[cfg(not(feature = "independent"))]
@@ -122,8 +126,7 @@ impl<'a> Trace<'a, '_> {
             // Non-pair data also consumes positions in a mixed list.
             for (row, atoms) in alternative_atoms {
                 roots.extend(super::Source::elements(
-                    side(row, items.len()),
-                    Some(row),
+                    Some(Ordinal::new(row, items.len())),
                     atoms,
                 ));
             }
@@ -149,31 +152,36 @@ impl<'a> Trace<'a, '_> {
                     {
                         continue;
                     }
-                    let side = side(i, entries.len());
                     let pair = insert(
                         Sources::new(),
                         keys,
                         fields.clone(),
                         expr.ty.canonical_key(),
                     );
-                    roots.extend(super::Source::elements(side, Some(i), pair));
+                    roots.extend(super::Source::elements(
+                        Some(Ordinal::new(i, items.len())),
+                        pair,
+                    ));
                 }
             }
             self.entries.insert(std::ptr::from_ref(expr), entries);
+        }
+        #[cfg(feature = "independent")]
+        if tail.is_none() {
+            return literal_roots(roots, items.len());
         }
         roots
     }
 }
 
+// Even a list of integers or strings can be the shorter arm of a
+// branch. Its length determines whether a default is reachable.
 #[cfg(feature = "independent")]
-fn side(row: usize, count: usize) -> super::super::sources::Side {
-    use super::super::sources::Side;
-    match (row == 0, row + 1 == count) {
-        (true, true) => Side::Both,
-        (true, false) => Side::First,
-        (false, true) => Side::Last,
-        (false, false) => Side::Each,
+fn literal_roots(mut roots: Sources, len: usize) -> Sources {
+    if roots.is_empty() {
+        roots.insert(super::Source::ListLength(len));
     }
+    roots
 }
 
 #[cfg(feature = "independent")]
@@ -254,6 +262,16 @@ impl<'a> Trace<'a, '_> {
             if !uses_default {
                 return values;
             }
+        }
+        // All operands have run. The default can supply the receiver
+        // only when at least one possible list can be empty.
+        if fallback.is_some()
+            && !roots.is_empty()
+            && roots
+                .iter()
+                .all(|root| root.fixed_list_len(self.paths).is_some_and(|len| len > 0))
+        {
+            return values;
         }
         values.extend(fallback.into_iter().flatten());
         values

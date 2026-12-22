@@ -86,7 +86,7 @@ pub(super) fn compile(
     {
         use crate::library::HostModules;
         match &e.library.host {
-            HostModules::None => (),
+            HostModules::None | HostModules::Bootstrap => (),
             HostModules::Elixir(directory) => {
                 let line = Term::keywords(vec![("line", Term::int(meta::line(meta)))]);
                 let message = quoted::to_string(&Term::atom(module)).map(|display| {

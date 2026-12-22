@@ -570,3 +570,49 @@ Observable differences: `to_existing_atom` fails for a runtime atom after its
 last reference is gone, and `:erlang.system_info(:atom_count)` reports live
 atoms. The cost is an atomic increment when a dynamic atom is copied, which
 needs matched benchmarks on atom-heavy workloads.
+
+## Compile-time reclamation policies
+
+The [browser playground](https://pmarreck.github.io/ex_native/#pi)
+compiles its GC policy into the downloaded Wasm. Adaptive and Compact
+use the same iterative mark-and-compact implementation at different
+allocation thresholds. Arena retains terms until exit. See
+[the measured comparison](https://github.com/pmarreck/ex_native/blob/044925168811f6b733d6055a29b161d95906f590/README.md#garbage-collection).
+The Wasm arena is private to one run. This policy cannot be applied
+directly to an actor mailbox or ETS table holding another task's values.
+
+Native and actor executables use Rust ownership. The compiler selects
+local or atomic reference counts for shared values. Both existing list
+cell implementations use reference counting. An inbox owns queued values
+and drops them on close. A live mailbox, ETS entry or closure can keep a
+value alive indefinitely.
+
+### Atom lifetime experiment
+
+A standalone Rust experiment compared permanent names with weak interning
+using either local or atomic reference counts. This did not change the
+compiler. In all three variants a message retained a name until delivery.
+The two thread-safe variants also checked shared identity during concurrent
+interning. Only permanent interning allowed an existing-atom lookup after
+the last dynamic handle was released.
+
+| Storage | Names after churn | Dynamic copy and drop, one CPU | Dynamic copy and drop, 12 CPUs available |
+| --- | ---: | ---: | ---: |
+| Permanent string reference | 100,002 | 0.50 ns | 0.50 ns |
+| Weak table with Rc | 1 | 3.52 ns | 3.53 ns |
+| Weak table with Arc | 1 | 9.15 ns | 9.24 ns |
+
+The churn test interned one static name and 100,001 runtime names, then
+released all dynamic handles. Counts describe table entries. The CPU
+experiment copied an already interned value, read its name length and
+dropped the copy, checking the sum for each batch. These are median
+thread CPU times over seven batches of 20 million copies after one warmup
+on Linux x86-64. Both affinity settings used a single benchmark thread.
+The figures exclude interning, contention and final removal. They do not
+predict whole-program performance.
+
+A production opt-in would need to preserve the atom's lifetime through
+all generated containers and actor transfers. Preserve the permanent
+default for compatibility. Compare real atom-heavy applications and
+verify how existing-atom lookups behave across compiler optimizations
+before exposing an alternative.

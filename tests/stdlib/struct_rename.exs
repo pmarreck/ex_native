@@ -7,8 +7,8 @@ for source <- Path.wildcard(Path.join(frontend, "*.exs")) do
 end
 
 File.write!("struct-rename/stdlib/struct_literal.ex", """
-defmodule ExNative.Std.StructLiteral do
-  def uri, do: %URI{path: "/literal"}
+defmodule StructLiteral do
+  def uri, do: %URI{path: "/literal", scheme: :"Elixir.ExNative.Std.PlainData", host: :"Elixir.ExNative.Std.StructLiteral"}
 end
 """)
 
@@ -19,4 +19,6 @@ binary = ExNative.Frontend.Stdlib.binary(StructLiteral)
 
 [{{:uri, 0}, :def, _, [{_, [], [], {:%, _, [URI, {:%{}, _, fields}]}}]}] = info.definitions
 "/literal" = Keyword.fetch!(fields, :path)
+:"Elixir.ExNative.Std.PlainData" = Keyword.fetch!(fields, :scheme)
+:"Elixir.ExNative.Std.StructLiteral" = Keyword.fetch!(fields, :host)
 IO.puts("standard-library bytecode preserved the URI struct literal")

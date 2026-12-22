@@ -29,8 +29,7 @@
 # module of ExNative's own standard library from its source
 # (`ExNative.Frontend.Stdlib.compile/1`, as a program that reaches it would
 # compile it where the packaged frontend's store does not hold it) and
-# records the
-# `ExNative.Std` modules, with the directory of the frontend in each
+# records the modules under their public names, with the directory of the frontend in each
 # recorded path made `frontend`, as native stack frames name those files.
 # With project, the frontend's project scheduler builds the Mix project in
 # PROJECT, a writable copy, into MIX_BUILD_PATH (its dependencies, then
@@ -252,8 +251,12 @@ defmodule ExpansionOracle do
 
   defp literal?(term), do: is_atom(term) or is_number(term) or is_binary(term)
 
-  # Replaces the prefix in every binary of term.
-  def relative(term, prefix, replacement) when is_binary(term) do
+  # During a VM library comparison, restore just the recorded module
+  # identity (including __MODULE__). Other atom data stays unchanged.
+  def relative(module, module, replacement) when is_atom(module), do: replacement
+
+  # Replaces the path prefix in every binary of term.
+  def relative(term, prefix, replacement) when is_binary(term) and is_binary(prefix) do
     case :binary.match(term, prefix) do
       {0, length} -> replacement <> binary_part(term, length, byte_size(term) - length)
       _ -> term
@@ -311,24 +314,30 @@ case System.argv() do
     modules = Enum.sort(ExNative.Frontend.Stdlib.provided())
     # Compiled, never loaded from the packaged frontend's store, so that the
     # tracer sees each module defined.
-    for module <- modules, do: {_, _, _, _} = ExNative.Frontend.Stdlib.compile(module)
+    identities = for module <- modules do
+      {own, _, _, _} = ExNative.Frontend.Stdlib.compile(module)
+      {module, own}
+    end
     directory = Path.expand(frontend)
 
-    # Compiling them also compiles modules of the frontend's own, such as
-    # ExNative.Frontend.KernelConditionals, which are not the library.
-    for {module, payload} <- :ets.tab2list(ExpansionOracle) do
-      :ets.delete_object(ExpansionOracle, {module, payload})
+    private = for {mod, _} <- :ets.tab2list(ExpansionOracle),
+                  String.starts_with?(Atom.to_string(mod), "Elixir.ExNative.Std."), do: mod
+    true = Enum.sort(private) == Enum.sort(Keyword.values(identities))
 
-      if String.starts_with?(Atom.to_string(module), "Elixir.ExNative.Std."),
-        do: :ets.insert(ExpansionOracle, {module, ExpansionOracle.relative(payload, directory <> "/", "frontend/")})
-    end
+    # Helpers compiled by Code.require_file do not belong to the library.
+    # Demand one fresh trace per declared module before replacing the table.
+    entries =
+      for {module, own} <- identities do
+        [{^own, payload}] = :ets.lookup(ExpansionOracle, own)
+        public =
+          payload
+          |> ExpansionOracle.relative(own, module)
+          |> ExpansionOracle.relative(directory <> "/", "frontend/")
+        {module, public}
+      end
 
-    # A file can define more than its module, but never leave it out.
-    for module <- modules,
-        own = ExNative.Frontend.Stdlib.own(module),
-        :ets.lookup(ExpansionOracle, own) == [],
-        do: raise("#{inspect(own)} compiled but was not recorded")
-
+    :ets.delete_all_objects(ExpansionOracle)
+    :ets.insert(ExpansionOracle, entries)
     ExpansionOracle.write(out, [directory, File.cwd!()])
 
   ["project", frontend, project, out, atoms] ->

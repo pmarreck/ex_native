@@ -168,15 +168,7 @@ pub(super) fn include(
             .runtime_writes
             .iter()
             .any(|write| write.optional && write.path.len() == 2);
-    // Read-only dispatch can project a key through more than one
-    // list tail. Bound the offset by every reachable list literal.
-    for function in program.functions.values() {
-        function.body.walk(&mut |e| {
-            if let ExprKind::List { items, tail: None } = &e.kind {
-                paths.max_list = paths.max_list.max(items.len());
-            }
-        });
-    }
+    paths.max_list = super::concat::list_bound(program, paths.max_list);
     if !written
         && program.local_dispatch.uses.is_empty()
         && program.local_dispatch.startup_only.is_empty()

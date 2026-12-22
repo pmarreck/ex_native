@@ -57,11 +57,15 @@ pub(super) enum Source {
     Parameter(usize, Vec<Selection>),
     #[cfg(feature = "independent")]
     ItemParameter(usize, Vec<Selection>, iteration::Items, Option<TypeKey>),
+    // A literal can lack tracked elements. Its length still matters
+    // when control flow joins it with a configured list.
+    #[cfg(feature = "independent")]
+    ListLength(usize),
     // A list of already selected values, not raw keyword pairs.
     #[cfg(feature = "independent")]
-    Values(Side, Option<usize>, Box<Source>),
+    Values(Option<projection::Ordinal>, Box<Source>),
     #[cfg(feature = "independent")]
-    Tail(usize, Box<Source>),
+    Window(projection::View, Box<Source>),
     // The caller supplies the ordered pairs. Defer map insertion
     // until then so a helper can select the last duplicate key.
     Collected(usize, Vec<Selection>, TypeKey, Vec<Selection>),
@@ -242,12 +246,16 @@ impl Source {
             #[cfg(feature = "independent")]
             Self::Pending(reply, keys) => (resolve(Operation::Reply(reply.clone())), keys),
             #[cfg(feature = "independent")]
-            Self::Values(side, row, items) => {
-                return Self::elements(*side, *row, items.resolve_with(args, paths, resolve));
+            Self::Values(row, items) => {
+                return Self::elements(*row, items.resolve_with(args, paths, resolve));
             }
             #[cfg(feature = "independent")]
-            Self::Tail(skip, inner) => {
-                return Self::tail(inner.resolve_with(args, paths, resolve), *skip, paths);
+            Self::Window(skip, inner) => {
+                return Self::view(
+                    inner.resolve_with(args, paths, resolve),
+                    skip.clone(),
+                    paths,
+                );
             }
             #[cfg(feature = "independent")]
             Self::ItemParameter(index, prefix, selector, fallback) => {
@@ -421,7 +429,7 @@ impl Source {
     fn contains_layout(&self, layout: TypeKey) -> bool {
         match self {
             #[cfg(feature = "independent")]
-            Self::Values(_, _, item) | Self::Tail(_, item) => item.contains_layout(layout),
+            Self::Values(_, item) | Self::Window(_, item) => item.contains_layout(layout),
             #[cfg(feature = "independent")]
             Self::Batch(shape, item) => layout == *shape || item.contains_layout(layout),
             Self::Member(_, shape, item, _) => layout == *shape || item.contains_layout(layout),

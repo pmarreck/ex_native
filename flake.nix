@@ -155,7 +155,7 @@
           nativeBuildInputs = [ elixir beam.erlang ];
         } ''
           test -s ${stdlibInventory}/public-functions.tsv
-          bash ${./tests/stdlib/check.sh} ${helpersFor "stdlib-differential"}/cli-helpers.sh ${./tests/stdlib} ${./frontend} \
+          bash ${./tests/stdlib/check.sh} ${helpersFor "stdlib-differential"}/cli-helpers.sh ${./tests/stdlib} ${vmLibraryTests} \
             ${beam.erlang.src}/lib/stdlib/test/lists_SUITE.erl
           touch "$out"
         '';
@@ -447,6 +447,21 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("String.downcase/2"))' "$report"
         cp "$report" "$out/reachability.json"
+      '';
+      # These VM suites compile the source files themselves, including
+      # intentionally mutated controls. Only their copy uses private names.
+      vmLibraryTests = pkgs.runCommand "exnative-vm-library-tests" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        cp -R --no-preserve=mode ${./frontend} "$out"
+        elixir -r "$out/stdlib.exs" -e '
+          alias ExNative.Frontend.Stdlib
+          for module <- Stdlib.provided() do
+            File.write!(Stdlib.source(module), Stdlib.isolated_source(module))
+          end
+        '
       '';
       compiledFrontend = pkgs.runCommand "exnative-compiled-frontend" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -1622,6 +1637,7 @@
           ./tests/m0/computed-project/mix.exs
           ./tests/m0/independent-routing.sh
           ./tests/m0/positions.ex
+          ./tests/m0/positions-order.ex
           ./tests/m0/independent-observe.sh
           ./tests/m0/independent-calculated.sh
           ./tests/m0/independent-imports.sh
@@ -6714,7 +6730,7 @@
         report=${native.src}/reachability.json
         elixir "$coverage" --require-independent ${module} ${fixture} "$report"
         ${pkgs.lib.optionalString (name != "base") ''
-          elixir ${./tests/stdlib}/independent_upstream.exs ${./frontend}/stdlib \
+          elixir ${./tests/stdlib}/independent_upstream.exs ${vmLibraryTests}/stdlib \
             ${elixir.src}/lib/elixir/test/elixir/${name}_test.exs ${module}
         ''}
         ${pkgs.lib.optionalString (name == "version" || name == "option_parser" || name == "range") ''
@@ -6723,7 +6739,7 @@
           diff -u beam-warnings.out native-warnings.out
         ''}
         ${pkgs.lib.optionalString (name == "base") ''
-          elixir ${./tests/stdlib/base_upstream.exs} ${./frontend/stdlib/base.ex} \
+          elixir ${./tests/stdlib/base_upstream.exs} ${vmLibraryTests}/stdlib/base.ex \
             ${elixir.src}/lib/elixir/test/elixir/base_test.exs
           jq '.functions["Base.encode16/1"] = [.entry, "Base.decode16/1", "Base.encode16/1"]' "$report" > transitive.json
           if elixir "$coverage" --require-independent Base ${fixture} transitive.json > transitive.out; then exit 1; fi
@@ -7162,7 +7178,7 @@
         test -e ${snippets}
         logger_report=${projectLoadingPart "logger-app-disabled-default"}/programs/actor/reachability.json
         bash ${./tests/stdlib/native/coverage-controls.sh} \
-          ${./tests/stdlib/native}/coverage.exs ${./frontend} ${./tests/stdlib/native/pending.exs} \
+          ${./tests/stdlib/native}/coverage.exs ${vmLibraryTests} ${./tests/stdlib/native/pending.exs} \
           ${stdlibNativeApplications.keyword.src}/reachability.json \
           ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
           "$logger_report" ${processInfoEvidence}/reachability.json \

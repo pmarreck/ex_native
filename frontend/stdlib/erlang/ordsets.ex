@@ -1,4 +1,4 @@
-defmodule ExNative.Std.Erlang.Ordsets do
+defmodule :ordsets do
   @moduledoc false
 
   def new, do: []

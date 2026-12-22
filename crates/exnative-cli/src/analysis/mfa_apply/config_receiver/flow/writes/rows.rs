@@ -78,10 +78,10 @@ pub(super) fn include(
                 values.insert(RowSource::Fallback(getter.addr()));
                 assigned.extend(store);
             }
-            if let Source::Values(side, row, item) = source {
+            if let Source::Values(row, item) = source {
                 if matches!(item.as_ref(), Source::Cell(..)) {
                     assigned.extend(store);
-                    forwarded.insert((*side, *row, assignment, *item.clone()));
+                    forwarded.insert((*row, assignment, *item.clone()));
                     continue;
                 }
                 let mut keys = Vec::new();
@@ -110,7 +110,6 @@ pub(super) fn include(
                         row_fields.get_or_init(|| fields::candidates(paths, summaries))
                     }) {
                         rows.insert((
-                            *side,
                             *row,
                             pair.clone(),
                             names,
@@ -126,7 +125,7 @@ pub(super) fn include(
             .difference(&assigned)
             .all(|&site| usage.empty_write(cell, site))
         {
-            if rows.iter().any(|(_, _, pair, ..)| pair.is_some()) {
+            if rows.iter().any(|(_, pair, ..)| pair.is_some()) {
                 paths.save_pairs(
                     cell,
                     startup.get(&cell).map(Vec::as_slice),
@@ -148,16 +147,16 @@ pub(super) fn include(
                     }
                 }
             }
-            for (side, row, pair, keys, ty, origin, assignment) in rows {
+            for (row, pair, keys, ty, origin, assignment) in rows {
                 let id = paths.list_len(cell).unwrap_or_default();
                 sources.rows.insert(id, assignment);
-                paths.list_row(cell, (side, row, pair), keys, ty.ty(), origin, shapes);
+                paths.list_row(cell, (row, pair), keys, ty.ty(), origin, shapes);
             }
-            for (side, row, assignment, input) in forwarded {
+            for (row, assignment, input) in forwarded {
                 let id = paths.list_len(cell).unwrap_or_default();
                 sources.rows.insert(id, assignment);
                 sources.forwarded.insert(id, input);
-                paths.forwarded_row(cell, side, row);
+                paths.forwarded_row(cell, row);
             }
             paths.row_sources.insert(cell, sources);
         }

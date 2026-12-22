@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use exnative_expander::project::{Project, Source};
 use exnative_expander::state::Loader;
-use exnative_expander::{Expansion, Stop, expand_file_with, scripts};
+use exnative_expander::{Expansion, Stop, library::Library, scripts};
 use exnative_syntax::diff::elixir_like;
 use exnative_syntax::parse::{Options, ParseError, string_to_quoted};
 use exnative_syntax::term::Term;
@@ -125,7 +125,7 @@ pub fn compare_source(
             },
             loader(args),
         ),
-        Kind::Library => expand_file_with(&compilation, program, loader(args)),
+        Kind::Library => Library::bootstrap().expand(&compilation, program, loader(args)),
         Kind::Program => args.library.expand(&compilation, program, loader(args)),
     };
     let (expanded, warnings) = match result {

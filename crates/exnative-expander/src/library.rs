@@ -1,6 +1,5 @@
 //! ExNative's standard library, interpreted from its expanded sources.
-//! Until the native frontend can use public names directly, mirror the
-//! module name translation in frontend/stdlib.exs on the expanded terms.
+//! The evaluator and backend consume the same public declarations.
 
 use crate::definitions::{Expansion, expand_in};
 use crate::state::{Env, Loader};
@@ -9,12 +8,13 @@ use exnative_eval::Program;
 use exnative_syntax::term::Term;
 use std::rc::Rc;
 
-/// Only for diagnostics. The directory is never used to load code.
+/// The host directory is for diagnostics only and never supplies code.
 #[derive(Debug, Default, Clone)]
 pub(crate) enum HostModules {
     #[default]
     Unknown,
     None,
+    Bootstrap,
     Elixir(Rc<str>),
 }
 
@@ -25,6 +25,15 @@ pub struct Library {
 }
 
 impl Library {
+    /// Library files can use their own public struct layouts before any
+    /// source modules are loaded. User code needs its own defstruct.
+    pub fn bootstrap() -> Self {
+        Self {
+            host: HostModules::Bootstrap,
+            ..Self::default()
+        }
+    }
+
     /// Compile each source in an independent environment. Only the
     /// supplied loader can answer requests for files. During bootstrap
     /// the evaluator uses its built-in functions for macro dependencies.
@@ -40,6 +49,7 @@ impl Library {
         mut collect: impl FnMut(&str, crate::ExpandedModule),
     ) -> Expanded<Self> {
         let mut env = Env::new("frontend/stdlib");
+        env.library = Self::bootstrap();
         env.loader = Some(loader);
         let mut program = Program::new();
         for file in files {
@@ -47,20 +57,19 @@ impl Library {
             if modules.is_empty() {
                 return unsupported(format!("no library module defined in {file}"));
             }
-            for mut module in modules {
-                let Some(name) = public_name(&module.name) else {
-                    return unsupported(format!("unexpected library module {}", module.name));
-                };
-                if program.has(&name) {
+            let expected = module_for_file(file)?;
+            for module in modules {
+                let name = &module.name;
+                if name != &expected {
+                    return unsupported(format!("{file} defines {name}, expected {expected}"));
+                }
+                if program.has(name) {
                     return unsupported(format!("duplicate library module {name}"));
                 }
-                let mut payload = module.payload?;
-                rename(&mut payload);
-                program.load(&name, &payload).map_err(|stop| {
+                let payload = module.payload.as_ref().map_err(Clone::clone)?;
+                program.load(name, payload).map_err(|stop| {
                     Stop::Unsupported(format!("loading library module {name}: {stop:?}"))
                 })?;
-                module.name = name;
-                module.payload = Ok(payload);
                 collect(file, module);
             }
         }
@@ -119,37 +128,30 @@ impl Library {
     }
 }
 
-fn public_name(name: &str) -> Option<String> {
-    let name = name.strip_prefix("Elixir.ExNative.Std.")?;
-    Some(match name.strip_prefix("Erlang.") {
-        Some(erlang) => erlang.to_ascii_lowercase(),
-        None => format!("Elixir.{name}"),
-    })
-}
-
-/// Names can also occur in patterns, literal data and remote calls.
-fn rename(term: &mut Term) {
-    match term {
-        Term::Atom(name) => {
-            if let Some(public) = public_name(name) {
-                *name = public;
-            }
-        }
-        Term::Tuple(items) => items.iter_mut().for_each(rename),
-        Term::List { items, tail } => {
-            items.iter_mut().for_each(rename);
-            if let Some(tail) = tail {
-                rename(tail);
-            }
-        }
-        Term::Map(entries) => {
-            for (key, value) in entries {
-                rename(key);
-                rename(value);
-            }
-        }
-        Term::Binary(_) | Term::BitBinary { .. } | Term::Integer(_) | Term::Float(_) => {}
+// Check the declaration against its source file without touching atoms
+// in the expanded program. A misplaced file must fail during bootstrap.
+fn module_for_file(file: &str) -> Expanded<String> {
+    let Some((directory, filename)) = file.rsplit_once('/') else {
+        return unsupported(format!("invalid library path {file}"));
+    };
+    let Some(stem) = filename.strip_suffix(".ex") else {
+        return unsupported(format!("invalid library source {file}"));
+    };
+    if directory == "frontend/stdlib/erlang" {
+        return Ok(stem.to_owned());
     }
+    if directory != "frontend/stdlib" {
+        return unsupported(format!("unexpected library directory {directory}"));
+    }
+    let mut name = String::from("Elixir.");
+    let mut upper = true;
+    for c in stem.chars() {
+        if c != '_' {
+            name.push(if upper { c.to_ascii_uppercase() } else { c });
+        }
+        upper = c == '_' || c == '.';
+    }
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -158,60 +160,114 @@ mod tests {
     use exnative_eval::Value;
 
     fn source() -> Loader {
-        Loader(Rc::new(|file| match file {
-            "a.ex" => Some(
-                "defmodule ExNative.Std.Example do
-                def value(x), do: {__MODULE__, x + 1}
+        Loader(Rc::new(|file| {
+            match file {
+            "frontend/stdlib/map.ex" => Some(
+                r#"defmodule Map do
+                def value(x), do: {__MODULE__, x + 1, :"Elixir.ExNative.Std.PlainData", :"Elixir.ExNative.Std.Map"}
+            end"#
+                    .into(),
+            ),
+            "frontend/stdlib/erlang/ordsets.ex" => Some(
+                "defmodule :ordsets do
+                def value(x), do: Map.value(x)
             end"
                 .into(),
             ),
-            "b.ex" => Some(
-                "defmodule ExNative.Std.Erlang.Ordsets do
-                def value(x), do: ExNative.Std.Example.value(x)
-            end"
+            "frontend/stdlib/map_set.ex" => Some(
+                "defmodule MapSet do
+                   def empty, do: %MapSet{}
+                 end"
                 .into(),
             ),
-            "foreign.ex" => Some(
+            "frontend/stdlib/erlang/lists.ex" | "other/map.ex" => Some(
+                "defmodule :ordsets do
+ def empty, do: []
+end".into(),
+            ),
+            "frontend/stdlib/foreign.ex" => Some(
                 "defmodule Other do
                 def value, do: 1
             end"
                 .into(),
             ),
             _ => None,
+        }
         }))
     }
 
     #[test]
     fn public_names_reach_calls_and_values_and_loads_are_isolated() {
-        let library = Library::compile(&["a.ex".into(), "b.ex".into()], source()).expect("loads");
+        let library = Library::compile(
+            &[
+                "frontend/stdlib/map.ex".into(),
+                "frontend/stdlib/erlang/ordsets.ex".into(),
+            ],
+            source(),
+        )
+        .expect("loads");
         let mut first = library.program();
         let result = first
             .call("ordsets", "value", vec![Value::Int(4)], false)
             .expect("calls across modules");
-        let expected = Value::tuple(vec![Value::atom("Elixir.Example"), Value::Int(5)]);
+        let expected = Value::tuple(vec![
+            Value::atom("Elixir.Map"),
+            Value::Int(5),
+            Value::atom("Elixir.ExNative.Std.PlainData"),
+            Value::atom("Elixir.ExNative.Std.Map"),
+        ]);
         assert!(exnative_eval::order::exactly_equal(&result, &expected));
         let mut env = Env::new("user.ex");
         env.loader = Some(source());
-        let mut modules = require_file::require("foreign.ex", &env).expect("user module");
+        let mut modules =
+            require_file::require("frontend/stdlib/foreign.ex", &env).expect("user module");
         let payload = modules.remove(0).payload.expect("user payload");
-        first
-            .load("Elixir.Example", &payload)
-            .expect("shadows module");
-        assert!(first.call("Elixir.Example", "value", vec![], false).is_ok());
+        first.load("Elixir.Map", &payload).expect("shadows module");
+        assert!(first.call("Elixir.Map", "value", vec![], false).is_ok());
         assert!(
             library
                 .program()
-                .call("Elixir.Example", "value", vec![], false)
+                .call("Elixir.Map", "value", vec![], false)
                 .is_err()
         );
     }
 
     #[test]
+    fn library_layouts_do_not_leak_into_user_redefinitions() {
+        let path = "frontend/stdlib/map_set.ex";
+        let library = Library::compile(&[path.into()], source()).expect("public struct");
+        let text = (source().0)(path).unwrap();
+        let forms = exnative_syntax::parse::string_to_quoted(
+            &text,
+            "user.ex",
+            exnative_syntax::parse::Options {
+                columns: true,
+                token_metadata: false,
+            },
+        )
+        .unwrap();
+        for user in [library.clone(), library.without_vm()] {
+            let Expansion::Modules { modules, .. } =
+                user.expand(&forms, "user.ex", source()).unwrap()
+            else {
+                panic!("expected a module payload");
+            };
+            assert!(matches!(&modules[0].payload, Err(Stop::Unsupported(reason))
+                if reason == "a struct of the module being defined, which needs its defstruct"));
+        }
+    }
+
+    #[test]
     fn missing_foreign_and_duplicate_library_sources_fail() {
         for files in [
-            vec!["missing.ex".into()],
-            vec!["foreign.ex".into()],
-            vec!["a.ex".into(), "a.ex".into()],
+            vec!["frontend/stdlib/missing.ex".into()],
+            vec!["frontend/stdlib/foreign.ex".into()],
+            vec!["frontend/stdlib/erlang/lists.ex".into()],
+            vec!["other/map.ex".into()],
+            vec![
+                "frontend/stdlib/map.ex".into(),
+                "frontend/stdlib/map.ex".into(),
+            ],
         ] {
             assert!(Library::compile(&files, source()).is_err());
         }

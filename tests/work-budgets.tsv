@@ -4639,28 +4639,28 @@ snippets	instructions	55648	63359	exnative-application-0.0.0
 snippets	instructions	2104755097	2105924251	elixir -r snippets/closure-pin.ex -e NativeClosurePin.main() --
 snippets	instructions	39897	39896	exnative-application-0.0.0
 snippets	backstop	180	-	ten times the longest command, 17 s: elixir -r snippets/rle.ex -e NativeRle.main() -- 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0...(10048 bytes)
-stdlib-differential	instructions	3024906528	-	elixir stdlib/struct_rename.exs frontend
+stdlib-differential	instructions	3024906528	-	elixir stdlib/struct_rename.exs exnative-vm-library-tests
 stdlib-differential	instructions	2657468994	-	elixir stdlib/timer_oracle.exs
-stdlib-differential	instructions	244354738083	-	elixir stdlib/differential.exs frontend
-stdlib-differential	instructions	243198436220	-	elixir stdlib/differential.exs frontend --control
-stdlib-differential	instructions	35419377789	-	elixir stdlib/otp_lists.exs frontend source/lib/stdlib/test/lists_SUITE.erl --original
-stdlib-differential	instructions	38720637525	-	elixir stdlib/otp_lists.exs frontend source/lib/stdlib/test/lists_SUITE.erl
-stdlib-differential	instructions	38261310628	-	elixir stdlib/otp_lists.exs frontend source/lib/stdlib/test/lists_SUITE.erl --control
-stdlib-differential	instructions	24551551147	-	elixir stdlib/otp_ordsets.exs frontend/stdlib/erlang/ordsets.ex source/lib/stdlib/test original
-stdlib-differential	instructions	14968813321	-	elixir stdlib/otp_orddict.exs frontend/stdlib/erlang/orddict.ex source/lib/stdlib/test original
-stdlib-differential	instructions	4580099906	-	elixir stdlib/otp_queue.exs frontend/stdlib/erlang/queue.ex source/lib/stdlib/test/queue_SUITE.erl original
-stdlib-differential	instructions	24799038034	-	elixir stdlib/otp_ordsets.exs frontend/stdlib/erlang/ordsets.ex source/lib/stdlib/test candidate
-stdlib-differential	instructions	13427311593	-	elixir stdlib/otp_orddict.exs frontend/stdlib/erlang/orddict.ex source/lib/stdlib/test candidate
-stdlib-differential	instructions	5038284404	-	elixir stdlib/otp_queue.exs frontend/stdlib/erlang/queue.ex source/lib/stdlib/test/queue_SUITE.erl candidate
-stdlib-differential	instructions	3392636974	-	elixir stdlib/otp_ordsets.exs frontend/stdlib/erlang/ordsets.ex source/lib/stdlib/test control
-stdlib-differential	instructions	2820324318	-	elixir stdlib/otp_orddict.exs frontend/stdlib/erlang/orddict.ex source/lib/stdlib/test control
-stdlib-differential	instructions	4259684801	-	elixir stdlib/otp_queue.exs frontend/stdlib/erlang/queue.ex source/lib/stdlib/test/queue_SUITE.erl control
-stdlib-differential	instructions	3202449341	-	elixir stdlib/base64_malformed.exs frontend
-stdlib-differential	instructions	9669725767	-	elixir stdlib/otp_base64.exs frontend/stdlib/erlang/base64.ex source/lib/stdlib/test/base64_SUITE.erl original
-stdlib-differential	instructions	20287517917	-	elixir stdlib/otp_base64.exs frontend/stdlib/erlang/base64.ex source/lib/stdlib/test/base64_SUITE.erl candidate
-stdlib-differential	instructions	2675317956	-	elixir stdlib/otp_proplists.exs frontend/stdlib/erlang/proplists.ex source/lib/stdlib/test/proplists_SUITE.erl original
-stdlib-differential	instructions	3083597912	-	elixir stdlib/otp_proplists.exs frontend/stdlib/erlang/proplists.ex source/lib/stdlib/test/proplists_SUITE.erl candidate
-stdlib-differential	backstop	540	-	ten times the longest command, 52 s: elixir stdlib/differential.exs frontend
+stdlib-differential	instructions	244354738083	-	elixir stdlib/differential.exs exnative-vm-library-tests
+stdlib-differential	instructions	243198436220	-	elixir stdlib/differential.exs exnative-vm-library-tests --control
+stdlib-differential	instructions	35419377789	-	elixir stdlib/otp_lists.exs exnative-vm-library-tests source/lib/stdlib/test/lists_SUITE.erl --original
+stdlib-differential	instructions	38720637525	-	elixir stdlib/otp_lists.exs exnative-vm-library-tests source/lib/stdlib/test/lists_SUITE.erl
+stdlib-differential	instructions	38261310628	-	elixir stdlib/otp_lists.exs exnative-vm-library-tests source/lib/stdlib/test/lists_SUITE.erl --control
+stdlib-differential	instructions	24551551147	-	elixir stdlib/otp_ordsets.exs exnative-vm-library-tests/stdlib/erlang/ordsets.ex source/lib/stdlib/test original
+stdlib-differential	instructions	14968813321	-	elixir stdlib/otp_orddict.exs exnative-vm-library-tests/stdlib/erlang/orddict.ex source/lib/stdlib/test original
+stdlib-differential	instructions	4580099906	-	elixir stdlib/otp_queue.exs exnative-vm-library-tests/stdlib/erlang/queue.ex source/lib/stdlib/test/queue_SUITE.erl original
+stdlib-differential	instructions	24799038034	-	elixir stdlib/otp_ordsets.exs exnative-vm-library-tests/stdlib/erlang/ordsets.ex source/lib/stdlib/test candidate
+stdlib-differential	instructions	13427311593	-	elixir stdlib/otp_orddict.exs exnative-vm-library-tests/stdlib/erlang/orddict.ex source/lib/stdlib/test candidate
+stdlib-differential	instructions	5038284404	-	elixir stdlib/otp_queue.exs exnative-vm-library-tests/stdlib/erlang/queue.ex source/lib/stdlib/test/queue_SUITE.erl candidate
+stdlib-differential	instructions	3392636974	-	elixir stdlib/otp_ordsets.exs exnative-vm-library-tests/stdlib/erlang/ordsets.ex source/lib/stdlib/test control
+stdlib-differential	instructions	2820324318	-	elixir stdlib/otp_orddict.exs exnative-vm-library-tests/stdlib/erlang/orddict.ex source/lib/stdlib/test control
+stdlib-differential	instructions	4259684801	-	elixir stdlib/otp_queue.exs exnative-vm-library-tests/stdlib/erlang/queue.ex source/lib/stdlib/test/queue_SUITE.erl control
+stdlib-differential	instructions	3202449341	-	elixir stdlib/base64_malformed.exs exnative-vm-library-tests
+stdlib-differential	instructions	9669725767	-	elixir stdlib/otp_base64.exs exnative-vm-library-tests/stdlib/erlang/base64.ex source/lib/stdlib/test/base64_SUITE.erl original
+stdlib-differential	instructions	20287517917	-	elixir stdlib/otp_base64.exs exnative-vm-library-tests/stdlib/erlang/base64.ex source/lib/stdlib/test/base64_SUITE.erl candidate
+stdlib-differential	instructions	2675317956	-	elixir stdlib/otp_proplists.exs exnative-vm-library-tests/stdlib/erlang/proplists.ex source/lib/stdlib/test/proplists_SUITE.erl original
+stdlib-differential	instructions	3083597912	-	elixir stdlib/otp_proplists.exs exnative-vm-library-tests/stdlib/erlang/proplists.ex source/lib/stdlib/test/proplists_SUITE.erl candidate
+stdlib-differential	backstop	540	-	ten times the longest command, 47 s: elixir stdlib/differential.exs exnative-vm-library-tests
 supervision	instructions	2709024739	2709583220	elixir -r strategies.ex -e Logger.configure(level: :none); NativeSupervisorOracle.main() -- one_for_one
 supervision	instructions	292365	298241	exnative-application-0.0.0 one_for_one
 supervision	instructions	2708865325	2708199877	elixir -r strategies.ex -e Logger.configure(level: :none); NativeSupervisorOracle.main() -- one_for_all

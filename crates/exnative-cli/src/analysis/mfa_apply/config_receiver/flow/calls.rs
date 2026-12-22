@@ -103,6 +103,21 @@ impl<'a> Trace<'a, '_> {
             || self.paths.row_sources.contains_key(&cell)
     }
 
+    // Preserve the invocation as the read site when a writer can
+    // change the list. Both the call and a forwarded append use it.
+    #[cfg(feature = "independent")]
+    pub(super) fn snapshot_source(&self, cell: usize, expr: &TypedExpr) -> Option<Sources> {
+        let tracked = self.traces_reads(cell);
+        (tracked || self.paths.fixed_length(cell).is_some()).then(|| {
+            Sources::from([super::Source::Cell(
+                cell,
+                None,
+                Vec::new(),
+                tracked.then(|| std::ptr::from_ref(expr)),
+            )])
+        })
+    }
+
     // Identify a snapshot taken on entry. A wrapper with no arguments
     // can forward its callee's read at the same point. Do not move reads
     // across argument evaluation or an earlier statement in the body.
@@ -323,14 +338,21 @@ impl<'a> Trace<'a, '_> {
         #[cfg(feature = "independent")]
         if let Some(f) = self.functions.get(id)
             && let Some(cell) = snapshot_getter(&f.body)
-            && self.traces_reads(cell)
+            // The first visit may precede this getter's summary. A
+            // missing list origin would expose an unreachable Enum.at
+            // fallback that monotone summary growth could never remove.
+            && let Some(roots) = self.snapshot_source(cell, expr)
         {
-            return Sources::from([super::Source::Cell(
-                cell,
-                None,
-                Vec::new(),
-                Some(std::ptr::from_ref(expr)),
-            )]);
+            return roots;
+        }
+        #[cfg(feature = "independent")]
+        if self.writes.is_none()
+            && self.paths.max_list > 0
+            && inputs.is_empty()
+            && callee.is_none_or(|f| f.returned.is_empty())
+            && let Some(values) = self.fixed_forwarder(id)
+        {
+            return values;
         }
         #[cfg(feature = "independent")]
         let projection = std::cell::OnceCell::new();
@@ -372,22 +394,29 @@ impl<'a> Trace<'a, '_> {
     ) -> Sources {
         #[cfg(feature = "independent")]
         use super::Source;
-        #[cfg(feature = "independent")]
-        if self.writes.is_some() && self.is_concat(id) {
-            match inputs {
-                [left, right] => {
-                    let left_values = self.visit(left, vars, subjects);
-                    let right_values = self.visit(right, vars, subjects);
-                    return self.join(&[(left, left_values), (right, right_values)]);
-                }
-                [lists] => return Source::flatten(self.visit(lists, vars, subjects)),
-                _ => (),
-            }
-        }
         let mut args: Vec<_> = inputs
             .iter()
             .map(|arg| self.visit(arg, vars, subjects))
             .collect();
+        #[cfg(feature = "independent")]
+        if self.is_concat(id) {
+            match inputs {
+                [left, right] => {
+                    if let Some(rows) = self.append_positions(&args[0], &args[1]) {
+                        return rows;
+                    }
+                    if self.writes.is_some() {
+                        let b = args.pop().expect("right operand");
+                        let a = args.pop().expect("left operand");
+                        return self.join(&[(left, a), (right, b)]);
+                    }
+                }
+                [_] if self.writes.is_some() => {
+                    return Source::flatten(args.pop().expect("one visited operand"));
+                }
+                _ => (),
+            }
+        }
         if self.functions.get(id).is_some_and(|f| f.native_map_into)
             && let [_, _, transform] = inputs
             && let Some(closure) = self.literal(transform)
@@ -397,9 +426,23 @@ impl<'a> Trace<'a, '_> {
         }
         let result = self.call(id, inputs, &args, expr);
         #[cfg(feature = "independent")]
-        if self.writes.is_some()
-            && let Some(values) = self.indexed(id, inputs, &args, expr)
+        if !args.is_empty()
+            && let Some(rows) = self.forwarded_append(id, &args)
         {
+            return rows;
+        }
+        #[cfg(feature = "independent")]
+        if id.module == "ExNative.Native.EnumFinite"
+            && self
+                .functions
+                .get(id)
+                .is_some_and(|f| f.native_helper && f.origin.name == "drop")
+            && let [_, count] = inputs
+        {
+            return self.sliced(&args[0], count, false);
+        }
+        #[cfg(feature = "independent")]
+        if let Some(values) = self.indexed(id, inputs, &args, expr, &result) {
             return values;
         }
         #[cfg(feature = "independent")]

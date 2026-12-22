@@ -1,4 +1,4 @@
-defmodule ExNative.Std.Logger.App do
+defmodule Logger.App do
   @moduledoc false
   @compile {:no_warn_undefined, ExNative.Native.LoggerHandlerController}
 

@@ -1,4 +1,4 @@
-defmodule ExNative.Std.Erlang.Orddict do
+defmodule :orddict do
   @moduledoc false
   @compile {:no_warn_undefined, {:exnative_bif, :argument_error, 1}}
 

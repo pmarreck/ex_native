@@ -109,9 +109,13 @@ defmodule ExNative.Frontend.Parser do
   `Code.LoadError`.
   """
   def compile_file(path) when is_binary(path) do
+    compile_source(File.read!(path), path)
+  end
+
+  def compile_source(source, path) do
     file = Path.expand(path)
     options = [file: file] ++ Code.get_compiler_option(:parser_options)
-    forms = string_to_quoted!(File.read!(file), options)
+    forms = string_to_quoted!(source, options)
     OriginalMacroEvidence.parsed(file, forms)
     Code.compile_quoted(forms, file)
   end

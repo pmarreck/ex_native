@@ -20,8 +20,13 @@ config :my_app, :same, [MyApp.Handler, MyApp.Handler, MyApp.Handler]
 config :my_app, :pairs, handler: Missing.First, label: Missing.Ignore, handler: MyApp.Handler, handler: Missing.Third
 config :my_app, :conditional, handler: Missing.Start, handler: MyApp.Handler, handler: MyApp.Handler
 config :my_app, :both, handler: MyApp.Handler, handler: MyApp.Handler
+config :my_app, :handler, MyApp.Handler
+config :my_app, :bounds, [MyApp.Handler, Zulu.Missing]
+config :my_app, :alternate, Missing.Default
 EX
-cp "${1:-$(dirname "$0")/positions.ex}" positions/lib/main.ex
+fixture=${1:-$(dirname "$0")/positions.ex}
+cp "$fixture" positions/lib/main.ex
+cp "$(dirname "$fixture")/positions-order.ex" positions/lib/order.ex
 
 selected() {
   exn explain-reachability positions --"$target" --entry "MyApp.$1/0" |
@@ -43,6 +48,194 @@ rejected() {
       else "configuration names module " + $module end) + "\n(config :my_app, :" + $key + ")"))'
 }
 for target in native actor; do
+  # Sorting uses the full atom name. Equal atoms have distinct source
+  # sites even though calling either one prints the same output.
+  selected Order.unique '[[5,25]]'
+  rejected Order.second Missing.Late late
+  selected Order.last_sorted '[[5,40]]'
+  rejected Order.first_sorted Missing.Late late
+  selected Order.combined '[[5,25]]'
+  selected Order.descending '[[5,40]]'
+  selected Order.printed '[]'
+  rejected Order.uncertain unknown late
+  selected Order.known '[]' '[[19,42]]'
+  selected Order.replaced '[]' '[[23,57]]'
+  selected Order.highest '[[5,25]]'
+  selected Order.last_equal '[[5,40]]'
+  rejected Order.smallest Missing.Late late
+  selected Order.low '[[11,27]]'
+  rejected Order.high Zulu.Missing bounds
+  selected Order.low_printed '[]'
+  rejected Order.changing unknown late
+  # An indexed call can consume a configured list directly. The
+  # default still runs even if the list supplies the callback.
+  selected Order.indexed '[[5,40]]'
+  rejected Order.indexed_bad Missing.Late late
+  selected Order.numbered '[[5,40]]'
+  rejected Order.fetched_bad Missing.Late late
+  selected Order.fetched_copy '[[5,25]]'
+  selected Order.skipped '[[5,25]]'
+  rejected Order.used Missing.Default alternate
+  rejected Order.dynamic Missing.Late late
+  selected Order.fetched_data '[]'
+  selected Order.eager '[[5,25]]'
+  rejected Order.selected_write unknown late
+  # A forwarding getter and fixed-size views retain the same bounds.
+  # The default is still reachable after shortening the list.
+  selected Order.early '[[5,25]]'
+  selected Order.direct '[[5,40]]'
+  selected Order.tail_default '[[5,40]]'
+  selected Order.reverse_default '[[5,25]]'
+  selected Order.dropped_default '[[5,25]]'
+  selected Order.taken_default '[[5,40]]'
+  rejected Order.tail_outside Missing.Default alternate
+  rejected Order.reverse_outside Missing.Default alternate
+  rejected Order.taken_outside Missing.Default alternate
+  rejected Order.shortened Missing.Default alternate
+  # Empty alternatives have no element to mark. They still make the
+  # default reachable, including through a local, a helper and a view.
+  rejected Order.either Missing.Default alternate
+  rejected Order.either_bound Missing.Default alternate
+  rejected Order.either_called Missing.Default alternate
+  rejected Order.either_reversed Missing.Default alternate
+  rejected Order.either_longer Missing.Default alternate
+  selected Order.both_ok '[[5,25]]'
+  selected Order.either_valid '[[5,25],[10,27]]'
+  # Deduplication keeps the first physical occurrence in logical order.
+  selected Order.known_unique '[[5,25]]'
+  selected Order.unique_reverse '[[5,40]]'
+  selected Order.unique_cut '[[5,25]]'
+  rejected Order.unique_out Missing.Default alternate
+  rejected Order.unique_dropped Missing.Default alternate
+  rejected Order.unique_written Missing.Default alternate
+  # Endpoints evaluate defaults eagerly, but a known nonempty list
+  # never selects one. Both arms matter for length, even for non-atoms.
+  selected Order.first_default '[[5,25]]'
+  selected Order.reversed_last '[[5,25]]'
+  rejected Order.maybe_empty Missing.Default alternate
+  selected Order.last_distinct '[[5,40]]'
+  rejected Order.take_none Missing.Default alternate
+  selected Order.first_slice '[[5,25]]'
+  selected Order.first_distinct '[[5,25]]'
+  rejected Order.changed_endpoint Missing.Default alternate
+  rejected Order.empty_endpoint Missing.Default alternate
+  selected Order.short_endpoint '[[5,40]]'
+  selected Order.switched_endpoint '[[5,25],[10,27]]'
+  rejected Order.either_ints Missing.Default alternate
+  rejected Order.either_text Missing.Default alternate
+  selected Order.short_choice '[[5,25]]'
+  rejected Order.many_drops Missing.Default alternate
+  # The output index counts across both operands. Source positions
+  # still refer to the original configuration rows.
+  selected Order.right_good '[[3,41]]'
+  rejected Order.right_bad Missing.Raw reverse
+  rejected Order.right_bad_neg Missing.Raw reverse
+  selected Order.left_good '[[5,25]]'
+  rejected Order.left_bad Missing.Late late
+  selected Order.list_first '[[5,25]]'
+  selected Order.list_last '[[3,41]]'
+  selected Order.join_good '[[5,25]]'
+  rejected Order.join_bad Missing.Late late
+  selected Order.join_empty '[[5,25]]'
+  selected Order.join_empty_right '[[5,40]]'
+  selected Order.append_good '[[5,25]]'
+  rejected Order.append_bad Missing.Raw reverse
+  selected Order.append_last '[[3,41]]'
+  selected Order.second_list_last '[[3,41]]'
+  rejected Order.second_list_first Missing.Raw reverse
+  selected Order.concat_eager '[[3,41]]'
+  rejected Order.result_outside Missing.Default alternate
+  rejected Order.literal_before Missing.Raw reverse
+  rejected Order.written_right Missing.Other reverse
+  selected Order.slice_good '[[3,41]]'
+  rejected Order.slice_bad Missing.Raw reverse
+  rejected Order.folded_bad Missing.Late late
+  # A direct helper can permute its inputs. Check both the relative
+  # positions and the aliases that remain ordinary data.
+  selected Order.forwarded_first '[[5,25]]'
+  selected Order.forwarded_last '[[3,41]]'
+  rejected Order.forwarded_bad Missing.Raw reverse
+  rejected Order.forwarded_bad_enum Missing.Raw reverse
+  rejected Order.variable_left Missing.Raw reverse
+  rejected Order.variable_right Missing.Late late
+  selected Order.shifted_good '[[5,25]]'
+  rejected Order.shifted_bad Missing.Raw reverse
+  rejected Order.unknown_right unknown reverse
+  selected Order.safe_written '[]' '[[170,60]]'
+  selected Order.literal_head '[]'
+  selected Order.literal_direct '[]'
+  rejected Order.written_in_left Missing.Other reverse
+  rejected Order.chain_overflow Missing.Late late
+  rejected Order.alias_first Missing.Default alternate
+  rejected Order.alt_literal Missing.Late late
+  selected Order.appended_data '[]'
+  selected Order.raised '[]'
+  # Follow ordinary helpers through reassigned and reordered operands.
+  # Each call gets its own argument positions, including the dynamic write.
+  selected Order.wrap_first '[[5,25]]'
+  rejected Order.flip_missing Missing.Raw reverse
+  selected Order.flip_good '[[5,25]]'
+  selected Order.let_first '[[5,25]]'
+  selected Order.suffix_last '[[3,41]]'
+  selected Order.tag_good '[[3,41]]'
+  rejected Order.tag_missing Missing.Raw reverse
+  rejected Order.wrap_write unknown reverse
+  # Evaluate arguments before a getter in the helper. A snapshot
+  # already taken by the caller keeps the previous configuration.
+  rejected Order.indirect_bad Missing.Written reverse
+  rejected Order.redirected_bad Missing.Written reverse
+  rejected Order.direct_bad Missing.Written reverse
+  selected Order.saved_before_write '[[3,41]]'
+  selected Order.direct_saved '[[3,41]]'
+  selected Order.valid_after_write '[]' '[[240,60]]'
+  rejected Order.tagged_missing Missing.Late late
+  selected Order.literal_data '[]'
+  selected Order.wrapped_ordinary '[]'
+  selected Order.skip_inactive '[[5,25]]'
+  rejected Order.skip_active Missing.Late late
+  rejected Order.duplicate_bad Missing.Raw reverse
+  selected Order.duplicate_ok '[[3,41]]'
+  # Counts are relative to the current list. Negative counts select
+  # from the end without changing the order of the retained rows.
+  selected taken '[[2,25]]'
+  rejected taken_bad Missing.Raw mods
+  selected taken_wide '[[4,58]]'
+  selected taken_data '[]'
+  selected dropped '[[2,25]]'
+  rejected dropped_bad Missing.Raw mods
+  rejected dropped_unknown Missing.Raw mods
+  selected sliced '[[3,41]]'
+  rejected sliced_write unknown mods
+  # Reversing, consuming a tail and reversing again each change
+  # which physical row will be invoked. Ordinary data stays unmarked.
+  selected turned '[[3,41]]'
+  rejected turned_bad Missing.Raw mods
+  selected turned_twice '[[2,25]]'
+  selected turned_tail '[[2,25]]'
+  rejected tail_turned Missing.Raw mods
+  selected turned_data '[]'
+  selected copied '[[2,25]]'
+  rejected copied_bad Missing.Raw mods
+  rejected turned_unknown unknown mods
+  selected turned_fetch '[[4,58]]'
+  # Only the second field of a successful Enum.fetch result can be
+  # invoked. Keep the chosen row through a helper and a scalar store.
+  selected fetched '[[2,25]]'
+  rejected fetched_bad Missing.Raw mods
+  selected fetched_data '[]'
+  rejected fetched_middle Missing.Middle triple
+  selected fetched_same '[[6,40]]'
+  selected fetched_missing '[]'
+  rejected fetched_index Missing.Raw mods
+  selected fetched_write '[]' '[[421,42]]'
+  selected fetched_good '[]' '[[430,43]]'
+  selected fetched_unused '[]' '[[434,28]]'
+  rejected fetched_dynamic unknown handler
+  rejected fetched_late unknown handler
+  rejected fetched_cons unknown handler
+  rejected fetched_reverse unknown handler
+  rejected fetched_other_call Missing.Later handler
+  selected fetched_direct '[]' '[[447,43]]'
   # Each branch must replace the missing handler before the final read.
   # The :maps calls evaluate bad_map last and leave its handler installed.
   selected strict_operands '[]' '[[165,54],[165,76]]'

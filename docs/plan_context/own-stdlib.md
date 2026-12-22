@@ -4,30 +4,38 @@ Decision 0010 replaces library capture with ExNative's own standard
 library, written in Elixir and compiled by the same pipeline as user code.
 This note proposes how; it is approved by the owner with the decisions below.
 
-## Where it lives
+## Public names in the independent compiler
 
-`frontend/stdlib/`, one file per module (`frontend/stdlib/keyword.ex`,
-...), shipped with the frontend that compiles it. Our own Erlang-module
-replacements (`lists`, `maps`, ...) are also written in Elixir there, as
-`ExNative.Std.Erlang.Lists` for `lists`, since the rule forbids only
-original code, not the Erlang module names. They live in
-`frontend/stdlib/erlang/`, `erlang/lists.ex` for `lists`, and define the
-module's built-in functions too, so no captured module needs Erlang
-stand-ins for its BIFs. `frontend/stdlib.exs` loads both directories.
+The standard library lives under `frontend/stdlib/`. Each file declares
+its public module directly. For example, `map.ex` defines `Map` and
+`erlang/lists.ex` defines `:lists`. Both are ExNative implementations
+written in Elixir. The Rust expander checks the declaration against the
+file name. The compile-time evaluator and the backend receive the same
+definitions. Neither walks the resulting terms to translate module names.
 
-## Naming while today's frontend remains
+This distinction matters for literal atoms. A library function can return
+`__MODULE__` alongside `:"Elixir.ExNative.Std.PlainData"`. Only the first
+value names the declaring module. The Rust test calls that function
+through a second library module and checks both atom values. A separate
+test covers `%MapSet{}` within the library's own `MapSet` definition.
+The library can use its known struct layout during startup. User modules
+still need their own struct declaration.
 
-Today's frontend runs inside BEAM, where Elixir's own `Enum` is loaded and
-used by the frontend itself. Compiling a module named `Enum` there would
-replace it in that VM. So, until our own frontend replaces it, each
-source module is written as `defmodule ExNative.Std.Enum` and the
-frontend maps the module name back to `Enum` when it exports the
-definitions. Programs see `Enum` everywhere it is observable: calls,
-function captures, stack frames, `FunctionClauseError` and
-`UndefinedFunctionError` text, and `inspect` of captured functions. Calls
-between our own modules are written with their public names through an
-alias, so the files read as ordinary Elixir. When our frontend lands, the
-prefix and the mapping go away.
+## Isolation for tests and the optional Mix compiler
+
+Compiling our `Map` or `:lists` directly in a VM could replace a module
+the VM uses. The compatibility loader assigns a private name to the
+declaration before compiling it. It preserves the distinction between an
+alias and an atom so the locations in Elixir's debug information match
+the public source. The loader restores only the temporary identity when
+exporting the module. The comparison records a fresh expansion of each
+module and checks the complete payload against Rust. Tests that load
+our implementations alongside the originals use private copies, including
+the deliberate mutations that verify the tests can detect wrong results.
+
+The independent compiler embeds the public source directly. This change
+covers the standard library. Adapter helpers under `frontend/native_helpers`
+still use their separate name table.
 
 ## Precedence and retirement
 

@@ -27,7 +27,8 @@ impl<'a> Trace<'a, '_> {
             #[cfg(feature = "independent")]
             ExprKind::Integer(_) if self.writes.is_some() => Some(expr),
             #[cfg(feature = "independent")]
-            ExprKind::KeywordGet { .. }
+            ExprKind::CaseValue { .. }
+            | ExprKind::KeywordGet { .. }
             | ExprKind::ListEndpoint { .. }
             | ExprKind::Call(..)
             | ExprKind::TailCall { .. }
