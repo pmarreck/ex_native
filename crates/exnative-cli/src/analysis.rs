@@ -85,8 +85,10 @@ pub use system_info::{
     HomeDirectory, SystemInfoCall, SystemInfoItem, SystemInfoQuery, WorkingDirectory,
 };
 mod file_handle;
+mod given_options;
 mod inet;
 mod inet_text;
+mod socket_options;
 mod tail;
 mod tcp;
 pub use file_handle::{FileHandleCall, FileHandleOp, SeekOrigin};
@@ -141,6 +143,7 @@ pub use gen_server::{
     FailureContext, GenServerStartPlan, ReplyTag, RequestKind, ServerEvent, ServerOutcome,
     ServerReply, ServerRequest, ServerStop,
 };
+pub use given_options::{GivenOption, OptionLiteral};
 pub use inet::{InetAdapter, InetCall, InetOperation};
 pub use inet_text::{InetTextAdapter, InetTextCall, InetTextOperation};
 pub use inspection::InspectionDocumentLayout;
@@ -153,6 +156,7 @@ pub use pattern::{
     FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
     MatchFailure, MatchStep, StructFieldAccess,
 };
+pub use socket_options::{SocketOption, SocketOptionsAdapter, SocketOptionsCall};
 pub use supervisor::{
     ChildId, ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
 };
@@ -330,6 +334,7 @@ pub enum Adapter {
     Udp(UdpAdapter),
     Inet(InetAdapter),
     InetText(InetTextAdapter),
+    SocketOptions(SocketOptionsAdapter),
     Enumerable(enumerable::Callback),
     EnumerableFunctionReduce,
     Random(RandomOp),
@@ -1052,6 +1057,11 @@ impl Adapter {
             }
             ("inet", name, arity) if let Some(adapter) = InetTextAdapter::resolve(name, arity) => {
                 Some(Self::InetText(adapter))
+            }
+            ("inet", name, arity)
+                if let Some(adapter) = SocketOptionsAdapter::resolve(name, arity) =>
+            {
+                Some(Self::SocketOptions(adapter))
             }
             (module @ ("gen_tcp" | "inet"), name, arity) => {
                 TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
@@ -2327,6 +2337,7 @@ impl Adapter {
             Self::Udp(adapter) => adapter.name,
             Self::Inet(adapter) => adapter.name,
             Self::InetText(adapter) => adapter.name,
+            Self::SocketOptions(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorIdentityText(ActorIdentityKind::Pid) => "erlang.pid_to_list/1",
             Self::ActorIdentityText(ActorIdentityKind::Reference) => "erlang.ref_to_list/1",
@@ -2810,6 +2821,7 @@ impl Adapter {
             | Self::ApplicationStart { .. }
             | Self::ApplicationStop { .. }
             | Self::Inet(_)
+            | Self::SocketOptions(_)
             | Self::GenServer(_) => "actor-context",
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
@@ -3538,6 +3550,7 @@ impl TypedExpr {
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::Inet(InetCall { args: items, .. })
             | ExprKind::InetText(InetTextCall { args: items, .. })
+            | ExprKind::SocketOptions(SocketOptionsCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
             | ExprKind::Filename(_, items)
             | ExprKind::GlobalName(_, items, _)
@@ -4859,6 +4872,7 @@ pub enum ExprKind {
     Udp(UdpCall),
     Inet(InetCall),
     InetText(InetTextCall),
+    SocketOptions(SocketOptionsCall),
     ActorMakeRef,
     ActorIdentityText(ActorIdentityKind, Box<TypedExpr>),
     ActorAlias(Option<Box<TypedExpr>>),
@@ -9873,6 +9887,9 @@ impl Analyzer<'_> {
             Adapter::Inet(adapter) => return self.lower_inet(adapter, args.collect(), span),
             Adapter::InetText(adapter) => {
                 return Ok(self.lower_inet_text(adapter, args.collect()));
+            }
+            Adapter::SocketOptions(adapter) => {
+                return self.lower_socket_options(adapter, args.collect(), span);
             }
             Adapter::Enumerable(callback) => {
                 return self.lower_enumerable(callback, args.collect(), span);
@@ -15354,6 +15371,7 @@ fn is_actor_operation(id: &FunctionId) -> bool {
         "inet" => {
             TcpAdapter::resolve("inet", &id.name, id.arity).is_some()
                 || InetAdapter::resolve(&id.name, id.arity).is_some()
+                || SocketOptionsAdapter::resolve(&id.name, id.arity).is_some()
         }
         _ => false,
     }

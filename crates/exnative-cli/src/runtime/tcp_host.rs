@@ -5,14 +5,14 @@ impl TcpSocket {
     pub async fn connect_host(
         addresses: Vec<std::net::IpAddr>,
         port: u16,
-        options: TcpOptions,
+        given: GivenOptions<'_>,
         timeout: Option<Duration>,
         started: std::time::Instant,
     ) -> Result<Self, TcpError> {
         let mut result = Err(TcpError::Invalid);
         for address in addresses {
             let left = timeout.map(|timeout| timeout.saturating_sub(started.elapsed()));
-            result = Self::connect((address, port).into(), options, left).await;
+            result = Self::connect((address, port).into(), given, left).await;
             if matches!(result, Ok(_) | Err(TcpError::Invalid | TcpError::Timeout)) {
                 break;
             }

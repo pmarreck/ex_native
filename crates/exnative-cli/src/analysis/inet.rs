@@ -60,7 +60,7 @@ impl Analyzer<'_> {
         let operation = adapter.operation;
         let mut suspends = false;
         let families = match operation {
-            SocketName | PeerName => self.require_socket(adapter, &args[0])?,
+            SocketName | PeerName => self.socket_families(adapter.name, &args[0])?,
             Address | Addresses => {
                 self.record_capability("host-lookup", adapter.name);
                 if let Some(timeout) = args.get(2) {
@@ -107,9 +107,9 @@ impl Analyzer<'_> {
 
     /// The families that the socket may have. As in OTP, a socket reports
     /// every address in its own family.
-    fn require_socket(
+    pub(super) fn socket_families(
         &mut self,
-        adapter: InetAdapter,
+        name: &'static str,
         socket: &TypedExpr,
     ) -> Result<Vec<IpFamily>, Diagnostic> {
         let mut families = Vec::new();
@@ -125,7 +125,7 @@ impl Analyzer<'_> {
                     ));
                 }
             };
-            self.record_capability(capability, adapter.name);
+            self.record_capability(capability, name);
             families.push(if self.shapes.is_ipv6_socket(ty) {
                 IpFamily::Inet6
             } else {

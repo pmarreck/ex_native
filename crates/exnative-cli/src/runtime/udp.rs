@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use socket2::{Domain, Protocol, Socket as RawSocket, Type};
+use socket2::{Domain, Protocol, SockRef, Socket as RawSocket, Type};
 #[cfg(windows)]
 use tokio::io::Interest;
 #[cfg(unix)]
@@ -18,8 +18,14 @@ use tokio::io::unix::AsyncFd;
 #[cfg(windows)]
 use tokio::net::UdpSocket as TokioUdpSocket;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
+use tokio::task::coop::consume_budget;
 
-const RECEIVE_BUFFER_SIZE: usize = 9 * 1024;
+use super::socket_runtime::{OptionName, OptionValue, OwnedSocket, SocketOptions};
+
+// Larger buffers are not on the stack.
+const SMALL_BUFFER_SIZE: usize = 9 * 1024;
+// No packet is longer than its length can tell.
+const MAX_BUFFER_SIZE: usize = 64 * 1024;
 // The length in an IPv4 header counts the header, and the one in IPv6 does not.
 const MAX_IPV4_PAYLOAD_SIZE: usize = u16::MAX as usize - 20 - 8;
 const MAX_IPV6_PAYLOAD_SIZE: usize = u16::MAX as usize - 8;
@@ -33,11 +39,6 @@ const MESSAGE_TOO_LARGE: i32 = 10040; // WSAEMSGSIZE
 const ADDRESS_FAMILY_UNSUPPORTED: i32 = libc::EAFNOSUPPORT;
 #[cfg(windows)]
 const ADDRESS_FAMILY_UNSUPPORTED: i32 = 10047; // WSAEAFNOSUPPORT
-
-#[derive(Clone, Copy, Debug)]
-pub struct UdpOptions {
-    pub reuseaddr: bool,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UdpError {
@@ -139,51 +140,11 @@ impl PartialEq for UdpSocket {
 
 impl Eq for UdpSocket {}
 
-#[derive(Debug)]
-pub struct UdpOwner {
-    sockets: Mutex<Option<Vec<UdpSocket>>>,
-}
-
-impl Default for UdpOwner {
-    fn default() -> Self {
-        Self {
-            sockets: Mutex::new(Some(Vec::new())),
-        }
-    }
-}
-
-impl UdpOwner {
-    pub fn retain(&self, socket: &UdpSocket) {
-        let mut registry = lock(&self.sockets);
-        let Some(sockets) = registry.as_mut() else {
-            drop(registry);
-            socket.close();
-            return;
-        };
-        if sockets.len() == sockets.capacity() {
-            sockets.retain(|socket| socket.is_open());
-        }
-        sockets.push(socket.clone());
-    }
-
-    pub fn close_all(&self) {
-        let sockets = lock(&self.sockets).take().unwrap_or_default();
-        for socket in sockets {
-            socket.close();
-        }
-    }
-}
-
-impl Drop for UdpOwner {
-    fn drop(&mut self) {
-        self.close_all();
-    }
-}
-
 struct Socket {
     ipv6: bool,
     port: u16,
     fd: Mutex<Option<UdpIo>>,
+    options: Mutex<SocketOptions>,
     closed: Notify,
     // The reactor holds one poll waker per direction. Reject overlapping reads
     // as inet does, and serialize writes so all writers can make progress.
@@ -272,17 +233,18 @@ impl UdpIo {
 }
 
 impl UdpSocket {
-    /// The current Tokio runtime must have its I/O driver enabled.
-    pub fn open(address: SocketAddr, options: UdpOptions) -> Result<Self, UdpError> {
+    /// Opens a socket with options, each of them given once. The current Tokio
+    /// runtime must have its I/O driver enabled.
+    pub fn open(
+        address: SocketAddr,
+        given: &[(OptionName, OptionValue)],
+    ) -> Result<Self, UdpError> {
         // As in OTP, the system decides whether an IPv6 wildcard address
         // takes IPv4 packets too.
         let domain = Domain::for_address(address);
         let socket = RawSocket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_nonblocking(true)?;
-        // OTP ignores the option on Windows unless reuseport is also set.
-        if options.reuseaddr && cfg!(not(windows)) {
-            socket.set_reuse_address(true)?;
-        }
+        let options = SocketOptions::new(true, given, &SockRef::from(&socket));
         socket.bind(&address.into())?;
         let socket = StdUdpSocket::from(socket);
         let port = socket.local_addr()?.port();
@@ -291,6 +253,7 @@ impl UdpSocket {
             ipv6: address.is_ipv6(),
             port,
             fd: Mutex::new(Some(fd)),
+            options: Mutex::new(options),
             closed: Notify::new(),
             reader: AsyncMutex::new(()),
             writer: AsyncMutex::new(()),
@@ -368,6 +331,9 @@ impl UdpSocket {
         length: i64,
         timeout: Option<Duration>,
     ) -> Result<(SocketAddr, Vec<u8>), UdpError> {
+        // A read need not wait, as when it finds a packet, has no time or is not
+        // the only one. A program that repeats such reads must let others run too.
+        consume_budget().await;
         if !self.is_open() {
             return Err(UdpError::Closed);
         }
@@ -378,10 +344,19 @@ impl UdpSocket {
         }
         let _reader = self.0.reader.try_lock().map_err(|_| UdpError::Already)?;
         // The pinned inet driver ignores the requested length for UDP. The
-        // system receive call determines what happens beyond its 9 KiB buffer.
+        // system receive call determines what happens beyond its buffer, which
+        // has the size that the socket has when a packet is there.
         self.io(Direction::Read, timeout, |socket| {
-            let mut buffer = [0; RECEIVE_BUFFER_SIZE];
-            let (count, source) = socket.recv_from(&mut buffer)?;
+            let size = lock(&self.0.options).buffer().min(MAX_BUFFER_SIZE);
+            let mut small = [0; SMALL_BUFFER_SIZE];
+            let mut large = Vec::new();
+            let buffer = if size <= SMALL_BUFFER_SIZE {
+                &mut small[..size]
+            } else {
+                large.resize(size, 0);
+                &mut large[..]
+            };
+            let (count, source) = socket.recv_from(buffer)?;
             let mut data = Vec::new();
             data.try_reserve_exact(count)
                 .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
@@ -432,6 +407,29 @@ impl UdpSocket {
                 .map_err(|_| UdpError::Timeout)?,
             None => ready.await,
         }
+    }
+}
+
+impl OwnedSocket for UdpSocket {
+    fn id(&self) -> usize {
+        Arc::as_ptr(&self.0).addr()
+    }
+
+    fn is_closed(&self) -> bool {
+        !self.is_open()
+    }
+
+    fn close(&self) {
+        UdpSocket::close(self);
+    }
+
+    fn with_options<T>(
+        &self,
+        operation: impl FnOnce(&mut SocketOptions, Option<&SockRef<'_>>) -> T,
+    ) -> T {
+        let fd = lock(&self.0.fd);
+        let system = fd.as_ref().map(|fd| SockRef::from(fd.socket()));
+        operation(&mut lock(&self.0.options), system.as_ref())
     }
 }
 

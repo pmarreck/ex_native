@@ -1,6 +1,6 @@
 use super::{FunctionId, IpFamily, Mapping, Representation, Shape, Type, TypedExpr};
 use super::{TcpCall, TcpOperation};
-use super::{expression, inet, integer_option, iodata, references};
+use super::{expression, inet, integer_option, iodata, references, socket_options};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -67,6 +67,7 @@ pub(super) fn emit<'a>(
         }"#
         .replace('\n', " "),
         Port => "_tcp_arg0.port()".into(),
+        Give => "_actor.give_tcp(_tcp_arg0, _tcp_arg1)".into(),
         Close => {
             rust.push_str("_tcp_arg0.close(); \"ok\" }");
             return;
@@ -75,7 +76,7 @@ pub(super) fn emit<'a>(
     let error = call
         .error
         .expect("all TCP operations except close can fail");
-    let atom = if call.lookup.is_some() {
+    let atom = if call.lookup.is_some() || call.operation == Give {
         "_error"
     } else {
         "_error.atom()"
@@ -93,7 +94,7 @@ pub(super) fn emit<'a>(
             "ExnShared::new((\"ok\", Integer::Small(i64::from(_value))))"
         }
         Port => "ExnShared::new((\"ok\", i64::from(_value)))",
-        Send | Shutdown => "\"ok\"",
+        Send | Shutdown | Give => "\"ok\"",
         Close => unreachable!("close was handled above"),
     };
     let success = representation
@@ -119,7 +120,8 @@ fn accepted(listener: Type, representation: Representation<'_>) -> String {
 /// or an address out of range, and for any address of the other family.
 fn listen(call: &TcpCall, exit: Option<&str>, representation: Representation<'_>) -> String {
     let (args, _) = call.arguments();
-    let options = options(call);
+    let options = socket_options::given(&call.options.0);
+    let backlog = call.backlog;
     let Some(exit) = exit else {
         let port = unsigned("_tcp_arg0", "u16", representation);
         let address = if args.len() == 1 {
@@ -127,13 +129,15 @@ fn listen(call: &TcpCall, exit: Option<&str>, representation: Representation<'_>
         } else {
             ipv4("_tcp_arg1", representation)
         };
-        return format!("tcp_runtime::TcpSocket::listen(({address}, {port}).into(), {options})");
+        return format!(
+            "tcp_runtime::TcpSocket::listen(({address}, {port}).into(), {options}, {backlog})"
+        );
     };
     let address = bind_address("_tcp_arg1", args.get(1), call.mismatched, representation);
     let port = integer_option("_tcp_arg0", "u16", representation);
     format!(
         "match {address}.zip({port}) {{ \
-         Some(_tcp_address) => tcp_runtime::TcpSocket::listen(_tcp_address.into(), {options}), \
+         Some(_tcp_address) => tcp_runtime::TcpSocket::listen(_tcp_address.into(), {options}, {backlog}), \
          None => {exit} }}"
     )
 }
@@ -160,7 +164,7 @@ fn connect(call: &TcpCall, exit: Option<&str>, representation: Representation<'_
     let (args, _) = call.arguments();
     let timeout = timeout(args, 2, representation);
     let port = unsigned("_tcp_arg1", "u16", representation);
-    let options = options(call);
+    let options = socket_options::given(&call.options.0);
     let connected = |address: &str| {
         format!(
             "tcp_runtime::TcpSocket::connect(({address}, {port}).into(), {options}, _tcp_timeout).await"
@@ -201,7 +205,7 @@ fn connect_host(
     let host = inet::host("&_tcp_arg0", args[0].ty, true, representation);
     let family = inet::family(family);
     let port = unsigned("_tcp_arg1", "u16", representation);
-    let options = options(call);
+    let options = socket_options::given(&call.options.0);
     format!(
         "{{ let _tcp_timeout: Option<std::time::Duration> = {timeout}; \
          let _tcp_started = std::time::Instant::now(); \
@@ -211,13 +215,6 @@ fn connect_host(
          .await.map_err(tcp_runtime::TcpError::atom) }}, \
          Err(_error) => Err(_error) }} {{ \
          Err(\"einval\") => {exit}, _tcp_result => _tcp_result }} }}"
-    )
-}
-
-fn options(call: &TcpCall) -> String {
-    format!(
-        "tcp_runtime::TcpOptions {{ exit_on_close: {}, reuseaddr: {} }}",
-        call.options.exit_on_close, call.options.reuseaddr
     )
 }
 

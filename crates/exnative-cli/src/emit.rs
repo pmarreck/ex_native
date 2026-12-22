@@ -51,6 +51,7 @@ mod raw_grapheme;
 mod references;
 mod regex_raw;
 mod resource;
+mod socket_options;
 mod source_map;
 mod source_stack;
 mod split_keyword;
@@ -83,9 +84,9 @@ use crate::analysis::{
     cond_failure_span, puts_types,
 };
 use crate::analysis::{
-    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, InetCall,
-    InetOperation, InetTextCall, InetTextOperation, IpFamily, MathLibrary, RawErrorKind,
-    SystemEnvOp, UdpCall, UdpOperation,
+    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, GivenOption,
+    InetCall, InetOperation, InetTextCall, InetTextOperation, IpFamily, MathLibrary, OptionLiteral,
+    RawErrorKind, SocketOption, SocketOptionsCall, SystemEnvOp, UdpCall, UdpOperation,
 };
 use crate::command_line::ApplicationProfile;
 use crate::compare::Comparison;
@@ -1696,10 +1697,18 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         source_stack::emit(&mut rust, failures, representation);
     }
     let entry_call = if actors {
+        if program.uses_network() {
+            rust.push_str("\nmod socket_runtime {\n");
+            rust.push_str(include_str!("runtime/socket_owner.rs"));
+            rust.push_str(include_str!("runtime/socket_options.rs"));
+            rust.push_str("\n}\n");
+        }
         if program.uses_tcp() {
             rust.push_str("\nmod tcp_runtime {\n");
             rust.push_str(include_str!("runtime/tcp.rs"));
             rust.push_str(include_str!("runtime/tcp_error.rs"));
+            rust.push_str(include_str!("runtime/tcp_read.rs"));
+            rust.push_str(include_str!("runtime/tcp_options.rs"));
             if capabilities.contains_key("tcp-host-connect") {
                 rust.push_str(include_str!("runtime/tcp_host.rs"));
             }
@@ -1724,6 +1733,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
+        if program.uses_network() {
+            rust.push_str(include_str!("runtime/actor_sockets.rs"));
+        }
         if capabilities.contains_key("actor-global") {
             rust.push_str(include_str!("runtime/global_names.rs"));
         }
@@ -4071,6 +4083,9 @@ fn expression<'a>(
         }
         ExprKind::InetText(call) => {
             inet_text::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
+        ExprKind::SocketOptions(call) => {
+            socket_options::emit(expr.ty, call, indices, rust, line, mappings, representation)
         }
         ExprKind::Tcp(call) => {
             tcp::emit(expr.ty, call, indices, rust, line, mappings, representation)

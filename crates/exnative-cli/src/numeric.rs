@@ -655,6 +655,7 @@ impl Proof<'_> {
             | ExprKind::Udp(_)
             | ExprKind::Inet(_)
             | ExprKind::InetText(_)
+            | ExprKind::SocketOptions(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
             | ExprKind::ListIntegerKeySort(_)

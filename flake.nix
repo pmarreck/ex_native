@@ -8581,6 +8581,25 @@
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
+        socket-owner = applicationTargetWith "actor" networkFixtures "socket-owner" "NativeSocketOwner.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        socket-options = applicationTargetWith "actor" networkFixtures "socket-options" "NativeSocketOptions.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        socket-buffers = applicationTargetWith "actor" networkFixtures "socket-buffers" "NativeSocketBuffers.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        socket-endings = applicationTargetWith "actor" networkFixtures "socket-endings" "NativeSocketEndings.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
         inet-text = applicationTargetWith "actor" networkFixtures "inet-text" "NativeInetText.main/0" {
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;

@@ -1,7 +1,16 @@
+use super::given_options::GivenOptions;
 use super::tcp::{IpFamily, split_exit};
-use super::{Adapter, Analyzer, ExprKind, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, MatchFailure, SocketOption, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
+
+/// The options that OTP lets gen_udp.open/2 take.
+const UDP: &[SocketOption] = &[
+    SocketOption::Buffer,
+    SocketOption::ReceiveBuffer,
+    SocketOption::ReuseAddress,
+    SocketOption::SendBuffer,
+];
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub enum UdpOperation {
@@ -9,6 +18,8 @@ pub enum UdpOperation {
     Port,
     Send,
     Receive,
+    /// Makes another process the socket's owner.
+    Give,
     Close,
 }
 
@@ -26,6 +37,7 @@ impl UdpAdapter {
             ("send", 4) => (Send, "gen_udp.send/4"),
             ("recv", 2) => (Receive, "gen_udp.recv/2"),
             ("recv", 3) => (Receive, "gen_udp.recv/3"),
+            ("controlling_process", 2) => (Give, "gen_udp.controlling_process/2"),
             ("close", 1) => (Close, "gen_udp.close/1"),
             _ => return None,
         };
@@ -43,12 +55,13 @@ pub struct UdpCall {
     pub operation: UdpOperation,
     /// The call's arguments, and after them its exit if `exits` is set.
     pub args: Vec<TypedExpr>,
-    /// Only open takes it.
-    pub reuseaddr: bool,
+    /// Only open takes them.
+    pub options: GivenOptions,
     /// Set when the socket or the address may be IPv6, or the host a name. As in
     /// OTP, open and send then exit with :badarg for an address out of range,
     /// open for a port out of range, and send for a term that is no host. An
-    /// IPv4 call raises an ArgumentError for them instead.
+    /// IPv4 call raises an ArgumentError for them instead. A new owner of a
+    /// closed socket makes the call raise a MatchError.
     exits: bool,
     /// Set when the options to open name another family than the address has.
     pub mismatched: bool,
@@ -84,7 +97,7 @@ impl Analyzer<'_> {
                 self.reject("EXN-TYPE", "expected a local UDP socket", &args[0].span)
             })?,
         };
-        let mut reuseaddr = false;
+        let mut options = GivenOptions::default();
         let mut mismatched = false;
         let mut exits = false;
         let mut lookup = false;
@@ -93,7 +106,7 @@ impl Analyzer<'_> {
                 self.require_integer(Adapter::Udp(adapter), &args[0])?;
                 let named = IpFamily::named(&args[1]);
                 let ip;
-                (ip, reuseaddr) = self.udp_options(args.remove(1), named)?;
+                (ip, options) = self.udp_options(args.remove(1), named)?;
                 let address = ip.map(|(ip, family)| {
                     args.push(ip);
                     family
@@ -131,10 +144,19 @@ impl Analyzer<'_> {
                 let peer = self.ip_tuple(&sockets);
                 Some(self.shapes.tuple(vec![peer, Type::Integer, Type::Binary]))
             }
+            Give => {
+                self.require_local_pid(&args[1])?;
+                exits = true;
+                None
+            }
             Close => None,
         };
         if exits {
-            let exit = self.badarg_exit(&args[0], span);
+            let exit = if operation == Give {
+                self.failed_option(&args[0], span)
+            } else {
+                self.badarg_exit(&args[0], span)
+            };
             args.push(exit);
         }
         let success = payload.map_or(Type::ATOM, |payload| {
@@ -150,7 +172,7 @@ impl Analyzer<'_> {
             ExprKind::Udp(UdpCall {
                 operation,
                 args,
-                reuseaddr,
+                options,
                 exits,
                 mismatched,
                 lookup,
@@ -158,6 +180,33 @@ impl Analyzer<'_> {
                 error,
             }),
         ))
+    }
+
+    /// What OTP raises for a new owner of a closed socket. It matches the
+    /// answer for an option of the socket on success.
+    fn failed_option(&mut self, argument: &TypedExpr, span: &Span) -> TypedExpr {
+        let id = format!("{}.option", argument.id);
+        let atom = |analyzer: &mut Self, name: &str| TypedExpr {
+            id: format!("{id}.{name}"),
+            span: span.clone(),
+            ty: analyzer.shapes.atom(name),
+            kind: ExprKind::Atom(name.into()),
+        };
+        let answer = ["error", "einval"].map(|name| atom(self, name));
+        let answer = TypedExpr {
+            id: format!("{id}.answer"),
+            span: span.clone(),
+            ty: self.shapes.tuple(vec![Type::ATOM, Type::ATOM]),
+            kind: ExprKind::Tuple(answer.into()),
+        };
+        let failure = MatchFailure::Assignment(Some(span.clone()));
+        let (ty, kind) = self.case_expression(vec![answer], Vec::new(), false, failure);
+        TypedExpr {
+            id,
+            span: span.clone(),
+            ty,
+            kind,
+        }
     }
 
     /// Lowers inet.port/1 for a socket whose family only the running program
@@ -221,13 +270,13 @@ impl Analyzer<'_> {
         }
     }
 
-    /// The address to open a socket on with its family, and whether to reuse
-    /// it.
+    /// The address to open a socket on with its family, and the options that
+    /// change the socket.
     fn udp_options(
         &self,
         expression: TypedExpr,
         named: Option<IpFamily>,
-    ) -> Result<(Option<(TypedExpr, IpFamily)>, bool), Diagnostic> {
+    ) -> Result<(Option<(TypedExpr, IpFamily)>, GivenOptions), Diagnostic> {
         let invalid = || {
             let family = match named {
                 None | Some(IpFamily::Inet) => "IPv4",
@@ -236,7 +285,7 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
                 format!(
-                    "UDP currently requires literal :binary and active: false options with an optional {family} :ip and an optional literal boolean :reuseaddr"
+                    "UDP currently requires literal :binary and active: false options with an optional {family} :ip, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf"
                 ),
                 &expression.span,
             )
@@ -246,7 +295,7 @@ impl Analyzer<'_> {
         };
         let mut binary = false;
         let mut passive = false;
-        let mut reuseaddr = false;
+        let mut options = GivenOptions::default();
         let mut ip = None;
         for item in items {
             match item.kind {
@@ -259,16 +308,13 @@ impl Analyzer<'_> {
                     };
                     match (key.as_str(), &value.kind) {
                         ("active", ExprKind::Atom(value)) if value == "false" => passive = true,
-                        ("reuseaddr", ExprKind::Atom(value))
-                            if matches!(value.as_str(), "true" | "false") =>
-                        {
-                            reuseaddr = value == "true";
-                        }
+                        ("active", _) => return Err(self.active_socket(&value.span)),
+                        ("mode", ExprKind::Atom(value)) if value == "binary" => binary = true,
                         ("ip", _) if ip.is_none() => {
                             let family = self.require_ip(&value, named)?;
                             ip = Some((value, family));
                         }
-                        _ => return Err(invalid()),
+                        (key, value) => options.set(key, value, UDP).ok_or_else(invalid)?,
                     }
                 }
                 _ => return Err(invalid()),
@@ -277,6 +323,6 @@ impl Analyzer<'_> {
         if !binary || !passive {
             return Err(invalid());
         }
-        Ok((ip, reuseaddr))
+        Ok((ip, options))
     }
 }

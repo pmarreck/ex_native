@@ -1,6 +1,6 @@
 use super::{FunctionId, IpFamily, Mapping, Representation, Shape, Type, TypedExpr};
 use super::{UdpCall, UdpOperation};
-use super::{expression, inet, integer_option, references, tcp};
+use super::{expression, inet, integer_option, references, socket_options, tcp};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -53,12 +53,19 @@ pub(super) fn emit<'a>(
             format!("_udp_socket.recv(({length}).unwrap_or(-1), {timeout}).await")
         }
         Port => "_udp_socket.port()".into(),
+        Give => {
+            let failure = exit.expect("a closed socket makes the call fail");
+            format!(
+                "match _actor.give_udp(_udp_socket, _udp_arg1) {{ \
+                 Err(\"closed\") => {{ {failure} }}, _given => _given }}"
+            )
+        }
         Close => {
             rust.push_str("_udp_socket.close(); \"ok\" }");
             return;
         }
     };
-    let atom = if call.lookup {
+    let atom = if call.lookup || call.operation == Give {
         "_error"
     } else {
         "_error.atom()"
@@ -75,7 +82,7 @@ pub(super) fn emit<'a>(
             "ExnShared::new((\"ok\", {}))",
             inet::integer("_value", representation)
         ),
-        Send => "\"ok\"".into(),
+        Send | Give => "\"ok\"".into(),
         Receive => {
             let address = inet::ip_tuple(
                 "_value.0.ip()",
@@ -103,10 +110,7 @@ pub(super) fn emit<'a>(
 /// or an address out of range, and for any address of the other family.
 fn open(call: &UdpCall, exit: Option<&str>, representation: Representation<'_>) -> String {
     let (args, _) = call.arguments();
-    let options = format!(
-        "udp_runtime::UdpOptions {{ reuseaddr: {} }}",
-        call.reuseaddr
-    );
+    let options = socket_options::given(&call.options.0);
     let Some(exit) = exit else {
         let port = tcp::unsigned("_udp_arg0", "u16", representation);
         let address = if args.len() == 1 {

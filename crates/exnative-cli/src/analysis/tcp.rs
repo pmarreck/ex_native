@@ -1,3 +1,4 @@
+use super::given_options::{DEFAULT_BACKLOG, GivenOptions};
 use super::{Adapter, Analyzer, ExprKind, RaiseOrigin, Shape, TransferKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
@@ -10,6 +11,8 @@ pub enum TcpOperation {
     Send,
     Shutdown,
     Port,
+    /// Makes another process the socket's owner.
+    Give,
     Close,
 }
 
@@ -33,6 +36,7 @@ impl TcpAdapter {
             ("gen_tcp", "send", 2) => (Send, "gen_tcp.send/2"),
             ("gen_tcp", "shutdown", 2) => (Shutdown, "gen_tcp.shutdown/2"),
             ("inet", "port", 1) => (Port, "inet.port/1"),
+            ("gen_tcp", "controlling_process", 2) => (Give, "gen_tcp.controlling_process/2"),
             ("gen_tcp", "close", 1) => (Close, "gen_tcp.close/1"),
             _ => return None,
         };
@@ -50,24 +54,6 @@ impl TcpOperation {
 
     pub fn creates_socket(self) -> bool {
         matches!(self, Self::Listen | Self::Accept | Self::Connect)
-    }
-}
-
-/// The literal options of a listen or connect call that change its socket.
-#[derive(Clone, Copy)]
-pub struct TcpOptions {
-    pub exit_on_close: bool,
-    /// Only listen takes it.
-    pub reuseaddr: bool,
-}
-
-impl Default for TcpOptions {
-    /// What OTP does without them.
-    fn default() -> Self {
-        Self {
-            exit_on_close: true,
-            reuseaddr: false,
-        }
     }
 }
 
@@ -102,7 +88,10 @@ pub struct TcpCall {
     pub operation: TcpOperation,
     /// The call's arguments, and after them its exit if `exits` is set.
     pub args: Vec<TypedExpr>,
-    pub options: TcpOptions,
+    /// Only listen and connect take them.
+    pub options: GivenOptions,
+    /// Only listen takes it.
+    pub backlog: u16,
     /// Set when the socket or the address is IPv6, or the host may be a name. As
     /// in OTP, the call then exits with :badarg for an address or a listen port
     /// out of range, or for a term that is no host. An IPv4 call raises an
@@ -149,7 +138,8 @@ impl Analyzer<'_> {
         self.record_capability("actor-context", adapter.name);
         let operation = adapter.operation;
         let full_adapter = Adapter::Tcp(adapter);
-        let mut options = TcpOptions::default();
+        let mut options = GivenOptions::default();
+        let mut backlog = DEFAULT_BACKLOG;
         let (mut named, mut address) = (None, None);
         let mut may_be_name = false;
         if !operation.creates_socket() || operation == Accept {
@@ -159,9 +149,9 @@ impl Analyzer<'_> {
             Listen => {
                 self.require_integer(full_adapter, &args[0])?;
                 named = IpFamily::named(&args[1]);
-                let (ip, given) = self.tcp_options(args.remove(1), true)?;
-                options = given;
-                if let Some((ip, family)) = ip {
+                let given = self.tcp_options(args.remove(1), true)?;
+                (options, backlog) = (given.given, given.backlog);
+                if let Some((ip, family)) = given.ip {
                     address = Some(family);
                     args.push(ip);
                 }
@@ -176,7 +166,7 @@ impl Analyzer<'_> {
                     address = Some(self.require_ip(&args[0], named)?);
                 }
                 self.require_integer(full_adapter, &args[1])?;
-                (_, options) = self.tcp_options(args.remove(2), false)?;
+                options = self.tcp_options(args.remove(2), false)?.given;
                 if let Some(timeout) = args.get(2) {
                     self.require_socket_timeout(timeout)?;
                 }
@@ -210,6 +200,7 @@ impl Analyzer<'_> {
                     ));
                 }
             }
+            Give => self.require_local_pid(&args[1])?,
             Port | Close => {}
         }
         let (family, mismatched) = IpFamily::settle(named, address);
@@ -227,7 +218,7 @@ impl Analyzer<'_> {
             Accept => self.shapes.tuple(vec![Type::ATOM, args[0].ty]),
             Receive => self.shapes.tuple(vec![Type::ATOM, Type::Binary]),
             Port => self.shapes.tuple(vec![Type::ATOM, Type::Integer]),
-            Send | Shutdown | Close => Type::ATOM,
+            Send | Shutdown | Give | Close => Type::ATOM,
         };
         let error = (operation != Close).then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
         let result = error.map_or(success, |error| {
@@ -242,6 +233,7 @@ impl Analyzer<'_> {
                 operation,
                 args,
                 options,
+                backlog,
                 exits,
                 mismatched,
                 lookup: may_be_name.then_some(family),
@@ -334,70 +326,5 @@ impl Analyzer<'_> {
             "expected a socket timeout in milliseconds or :infinity",
             &expression.span,
         ))
-    }
-
-    fn tcp_options(
-        &self,
-        expression: TypedExpr,
-        listen: bool,
-    ) -> Result<(Option<(TypedExpr, IpFamily)>, TcpOptions), Diagnostic> {
-        let named = IpFamily::named(&expression);
-        let invalid = || {
-            let family = match named {
-                None | Some(IpFamily::Inet) => "IPv4",
-                Some(IpFamily::Inet6) => "IPv6",
-            };
-            self.reject(
-                "EXN-ACTOR-UNSUPPORTED",
-                format!(
-                    "TCP currently requires passive binary raw options. Listen accepts an {family} :ip option and a literal boolean :reuseaddr, and both calls accept a literal boolean :exit_on_close."
-                ),
-                &expression.span,
-            )
-        };
-        let ExprKind::List { items, tail: None } = expression.kind else {
-            return Err(invalid());
-        };
-        let mut binary = false;
-        let mut passive = false;
-        let mut options = TcpOptions::default();
-        let mut ip = None;
-        for item in items {
-            match item.kind {
-                ExprKind::Atom(value) if value == "binary" => binary = true,
-                ExprKind::Atom(value) if matches!(value.as_str(), "inet" | "inet6") => {}
-                ExprKind::Tuple(fields) => {
-                    let [key, value] = <[_; 2]>::try_from(fields).map_err(|_| invalid())?;
-                    let ExprKind::Atom(key) = key.kind else {
-                        return Err(invalid());
-                    };
-                    match (key.as_str(), &value.kind) {
-                        ("active", ExprKind::Atom(value)) if value == "false" => passive = true,
-                        ("packet", ExprKind::Atom(value)) if value == "raw" => {}
-                        ("packet", ExprKind::Integer(0)) => {}
-                        ("exit_on_close", ExprKind::Atom(value))
-                            if matches!(value.as_str(), "true" | "false") =>
-                        {
-                            options.exit_on_close = value == "true";
-                        }
-                        ("reuseaddr", ExprKind::Atom(value))
-                            if listen && matches!(value.as_str(), "true" | "false") =>
-                        {
-                            options.reuseaddr = value == "true";
-                        }
-                        ("ip", _) if listen && ip.is_none() => {
-                            let family = self.require_ip(&value, named)?;
-                            ip = Some((value, family));
-                        }
-                        _ => return Err(invalid()),
-                    }
-                }
-                _ => return Err(invalid()),
-            }
-        }
-        if !binary || !passive {
-            return Err(invalid());
-        }
-        Ok((ip, options))
     }
 }

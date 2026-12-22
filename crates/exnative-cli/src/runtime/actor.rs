@@ -444,9 +444,9 @@ struct ProcessRecord<M, R: ExitReason> {
     /// `ActorDictionary`.
     dictionary: Arc<dyn std::any::Any + Send + Sync>,
     #[cfg(feature = "tcp")]
-    tcp: super::tcp_runtime::TcpOwner,
+    tcp: super::socket_runtime::Sockets<super::tcp_runtime::TcpSocket>,
     #[cfg(feature = "udp")]
-    udp: super::udp_runtime::UdpOwner,
+    udp: super::socket_runtime::Sockets<super::udp_runtime::UdpSocket>,
     #[cfg(feature = "actor-raw-file")]
     raw_files: super::file_handle::RawFileOwner,
 }
@@ -805,24 +805,12 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             applications: Vec::new(),
             dictionary: self.dictionary.clone(),
             #[cfg(feature = "tcp")]
-            tcp: super::tcp_runtime::TcpOwner::default(),
+            tcp: Default::default(),
             #[cfg(feature = "udp")]
-            udp: super::udp_runtime::UdpOwner::default(),
+            udp: Default::default(),
             #[cfg(feature = "actor-raw-file")]
             raw_files: super::file_handle::RawFileOwner::default(),
         }
-    }
-
-    #[cfg(feature = "tcp")]
-    pub fn retain_tcp(&self, socket: &super::tcp_runtime::TcpSocket) {
-        let tasks = self.system.tasks.lock().unwrap();
-        tasks.endpoints[&self.pid().process].tcp.retain(socket);
-    }
-
-    #[cfg(feature = "udp")]
-    pub fn retain_udp(&self, socket: &super::udp_runtime::UdpSocket) {
-        let tasks = self.system.tasks.lock().unwrap();
-        tasks.endpoints[&self.pid().process].udp.retain(socket);
     }
 
     #[cfg(feature = "actor-raw-file")]
@@ -1254,9 +1242,9 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         // Ordinary exits must still release tables before notifying monitors.
         let removed_tables = (!tasks.closing).then(|| tasks.tables.remove_owner(pid.process));
         #[cfg(feature = "tcp")]
-        process.tcp.close_all();
+        drop(process.tcp);
         #[cfg(feature = "udp")]
-        process.udp.close_all();
+        drop(process.udp);
         #[cfg(feature = "actor-raw-file")]
         process.raw_files.close_all();
         if let Some(name) = process.name {
