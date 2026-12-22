@@ -1641,6 +1641,10 @@
           ./tests/m0/independent-fetch-defaults.sh
           ./tests/m0/independent-runtime-fetch.sh
           ./tests/m0/independent-read-order.sh
+          ./tests/m0/independent-callback-message.sh
+          ./tests/m0/independent-config-mailbox.sh
+          ./tests/m0/independent-server-control.sh
+          ./tests/m0/independent-server-self.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup
@@ -6659,7 +6663,7 @@
         map_set = native "map_set" "NativeMapSetContract.main/0" bigintVendor;
         enum_module_order = withOptions "native" "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         mapset_enumerable = native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
-        collection_into = withOptions "native" "collection_into" "NativeIntoContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        collection_into = native "collection_into" "NativeIntoContract.main/0" bigintVendor;
         process = native "process" "NativeStdlibProcess.main/0" bigintVendor;
         term_order = withOptions "native" "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         access_paths = native "access_paths" "NativeAccessPaths.main/0" bigintVendor;

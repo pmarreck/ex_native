@@ -8,6 +8,8 @@ mod collect;
 #[cfg(feature = "independent")]
 mod concat;
 mod defaults;
+#[cfg(feature = "independent")]
+mod delivery;
 mod inputs;
 #[cfg(feature = "independent")]
 mod iteration;
@@ -17,6 +19,8 @@ mod mailbox;
 mod project;
 #[cfg(feature = "independent")]
 mod sequence;
+#[cfg(feature = "independent")]
+mod server;
 #[cfg(feature = "independent")]
 pub(super) use sequence::printed;
 mod summary;
@@ -43,6 +47,10 @@ type Receivers<'a> = BTreeMap<(Source, Site<'a>), &'a Span>;
 struct Summary<'a> {
     returned: Sources,
     #[cfg(feature = "independent")]
+    escaping: inputs::Transfers,
+    #[cfg(feature = "independent")]
+    sent: delivery::Deliveries,
+    #[cfg(feature = "independent")]
     writes: writes::Writes,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
@@ -60,9 +68,25 @@ struct Trace<'a, 'b> {
     #[cfg(feature = "independent")]
     for_source: Sources,
     shapes: &'b crate::shapes::Shapes,
-    map_fields: BTreeMap<usize, Sources>,
+    pattern_slots: BTreeMap<usize, Sources>,
     #[cfg(feature = "independent")]
-    sent: BTreeMap<Option<&'a str>, Sources>,
+    sent: delivery::Deliveries,
+    #[cfg(feature = "independent")]
+    inbox: Option<&'b delivery::Inbox>,
+    #[cfg(feature = "independent")]
+    registered: &'b BTreeMap<String, Sources>,
+    #[cfg(feature = "independent")]
+    name_reads: std::collections::BTreeSet<String>,
+    #[cfg(feature = "independent")]
+    events: &'b server::Events,
+    #[cfg(feature = "independent")]
+    event_reads: std::collections::BTreeSet<server::Route>,
+    #[cfg(feature = "independent")]
+    callback: Option<&'a TypedExpr>,
+    #[cfg(feature = "independent")]
+    replacement: Option<[Sources; 2]>,
+    #[cfg(feature = "independent")]
+    protected: inputs::Protected,
     #[cfg(feature = "independent")]
     prefixes: BTreeMap<usize, (usize, Sources)>,
     // A literal right operand guarantees overwrites even when bound to a variable.
@@ -87,6 +111,10 @@ impl<'a> Trace<'a, '_> {
         vars: &BTreeMap<u32, Sources>,
         subjects: &[Sources],
     ) -> Sources {
+        #[cfg(feature = "independent")]
+        if let Some(values) = self.delivery(expr, vars, subjects) {
+            return values;
+        }
         #[cfg(feature = "independent")]
         if self.writes.is_some() && self.write(expr, vars, subjects) {
             return Sources::from([Source::Unknown]);
@@ -118,37 +146,20 @@ impl<'a> Trace<'a, '_> {
         match &expr.kind {
             ExprKind::Atom(atom) => Sources::from([Source::Literal(atom.clone())]),
             #[cfg(feature = "independent")]
-            ExprKind::ActorSend {
-                pid,
-                value,
-                options,
-            } if matches!(pid.kind, ExprKind::ActorSelf) => {
-                let sent = self.visit(value, vars, subjects);
-                if let Some(opts) = options {
-                    self.visit(opts, vars, subjects);
-                }
-                self.sent
-                    .entry(value.first_tuple_atom())
-                    .or_default()
-                    .extend(sent.iter().cloned());
-                if options.is_some() {
-                    Sources::from([Source::Unknown])
-                } else {
-                    sent
-                }
-            }
+            // The selected clause supplies the value of a receive.
+            // With no timeout there is no alternative return expression.
+            ExprKind::ActorReceive {
+                matcher,
+                after: None,
+                ..
+            } => self.visit(matcher, vars, subjects),
             ExprKind::Tuple(fields)
                 if matches!(
                     self.shapes.get(expr.ty),
                     Some(crate::shapes::Shape::Closure { .. })
                 ) =>
             {
-                let captures = fields
-                    .iter()
-                    .map(|v| self.visit(v, vars, subjects))
-                    .collect();
-                self.captures.insert(std::ptr::from_ref(expr), captures);
-                Sources::from([Source::Unknown])
+                self.closure(expr, fields, vars, subjects)
             }
             ExprKind::Tuple(fields)
                 if fields.len() == 3 && expr.first_tuple_atom() == Some("via") =>
@@ -181,10 +192,7 @@ impl<'a> Trace<'a, '_> {
             ExprKind::Project {
                 value,
                 projection:
-                    Projection::TupleElement(i @ (0 | 1))
-                    | Projection::ActorTupleElement {
-                        index: i @ (0 | 1), ..
-                    },
+                    Projection::TupleElement(i) | Projection::ActorTupleElement { index: i, .. },
             } => field(*i, &self.visit(value, vars, subjects)),
             // get_all_env/1 appends one optional [{key, value}] per
             // setting. Retain each key until a keyword lookup selects it.
@@ -250,9 +258,15 @@ impl<'a> Trace<'a, '_> {
                 result.extend(pair(1, without(roots, &keys)));
                 result
             }
-            ExprKind::Tuple(fields) if fields.len() == 2 => {
-                let mut result = pair(0, self.visit(&fields[0], vars, subjects));
-                result.extend(pair(1, self.visit(&fields[1], vars, subjects)));
+            ExprKind::Tuple(fields) => {
+                let mut result = Sources::new();
+                for (position, value) in fields.iter().enumerate() {
+                    result.extend(super::sources::tuple_field(
+                        position,
+                        Some(expr.ty.canonical_key()),
+                        self.visit(value, vars, subjects),
+                    ));
+                }
                 result
             }
             #[cfg(feature = "independent")]
@@ -449,6 +463,22 @@ impl<'a> Trace<'a, '_> {
                 clauses,
                 ..
             } => self.trace_case(inputs, *module_subject, clauses, vars, subjects),
+            #[cfg(feature = "independent")]
+            ExprKind::GenServerStart(plan) => self.server(expr, plan, vars, subjects),
+            #[cfg(feature = "independent")]
+            ExprKind::GenServerRequest(request)
+                if request.kind.is_call()
+                    || matches!(
+                        request.kind,
+                        crate::analysis::RequestKind::Cast
+                            | crate::analysis::RequestKind::GetState
+                            | crate::analysis::RequestKind::ReplaceState
+                            | crate::analysis::RequestKind::ChangeCode
+                    ) =>
+            {
+                self.request(expr, request, vars, subjects)
+            }
+            #[cfg(not(feature = "independent"))]
             // The lowered init/1 call uses an actor input placeholder.
             // Resolve its parameter against the value passed at startup,
             // including a snapshot taken before an environment write.
@@ -478,32 +508,7 @@ impl<'a> Trace<'a, '_> {
                 target: id,
                 args: inputs,
                 ..
-            } => {
-                #[cfg(feature = "independent")]
-                if self.writes.is_some() && self.is_concat(id) {
-                    match inputs.as_slice() {
-                        [left, right] => {
-                            let left_values = self.visit(left, vars, subjects);
-                            let right_values = self.visit(right, vars, subjects);
-                            return self.join(&[(left, left_values), (right, right_values)]);
-                        }
-                        [lists] => return Source::flatten(self.visit(lists, vars, subjects)),
-                        _ => (),
-                    }
-                }
-                let mut args: Vec<_> = inputs
-                    .iter()
-                    .map(|arg| self.visit(arg, vars, subjects))
-                    .collect();
-                if self.functions.get(id).is_some_and(|f| f.native_map_into)
-                    && let [_, _, transform] = inputs.as_slice()
-                    && let Some(closure) = self.literal(transform)
-                    && let Some(captures) = self.captures.get(&std::ptr::from_ref(closure))
-                {
-                    args.extend_from_slice(captures);
-                }
-                self.call(id, inputs, &args, expr)
-            }
+            } => self.invoke(id, inputs, expr, vars, subjects),
             _ => {
                 // Descendants may contain a dispatch. A comparison or a
                 // container does not itself forward an atom to its caller.

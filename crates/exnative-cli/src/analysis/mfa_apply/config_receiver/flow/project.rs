@@ -9,7 +9,13 @@ impl Trace<'_, '_> {
         let mut projected = values.clone();
         for step in steps {
             match step {
-                MatchStep::Variant(_) | MatchStep::Variants(_) | MatchStep::TupleFields(_) => (),
+                MatchStep::Variant(id) | MatchStep::Variants(id) | MatchStep::TupleFields(id) => {
+                    // A cons pattern also uses TupleFields for its synthetic
+                    // prefix. It has no narrowed tuple subject.
+                    if let Some(origins) = self.pattern_slots.get(id) {
+                        projected.clone_from(origins);
+                    }
+                }
                 #[cfg(feature = "independent")]
                 MatchStep::ListTail { prefix } => {
                     let Some((skip, roots)) = self.prefixes.get(prefix) else {
@@ -29,9 +35,9 @@ impl Trace<'_, '_> {
                         self.paths,
                     );
                 }
-                MatchStep::Field(i @ (0 | 1)) => projected = field(*i, &projected),
+                MatchStep::Field(i) => projected = field(*i, &projected),
                 MatchStep::MapValue(id) | MatchStep::OwnedMapValue(id) => {
-                    projected = self.map_fields.get(id).cloned().unwrap_or_default();
+                    projected = self.pattern_slots.get(id).cloned().unwrap_or_default();
                 }
                 _ => return Sources::from([Source::Unknown]),
             }

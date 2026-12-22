@@ -67,7 +67,7 @@ impl Analyzer<'_> {
     // Select the layouts the lookup can actually return. A required
     // lookup raises when no key matches. Optional lookups add the
     // fallback separately, including when a known field was removed.
-    pub(super) fn computed_map_field(&mut self, map: Type, key: Type) -> Option<(Type, bool)> {
+    pub(super) fn computed_map_field(&mut self, map: Type, key: Type) -> Option<Type> {
         let names = self.shapes.exact_atoms(key)?;
         let Shape::Map(_, Some(fields)) = self.shapes.get(map)? else {
             return None;
@@ -76,8 +76,7 @@ impl Analyzer<'_> {
             .iter()
             .filter_map(|name| fields.get(name).copied())
             .collect();
-        let all_present = selected.len() == names.len();
-        (!selected.is_empty()).then(|| (self.shapes.union(selected), all_present))
+        (!selected.is_empty()).then(|| self.shapes.union(selected))
     }
 
     pub(super) fn lower_maps_get_required(
@@ -108,7 +107,7 @@ impl Analyzer<'_> {
             // for the actual map lookup and its exception arguments.
             if !matches!(key.kind, ExprKind::Atom(_))
                 && let Some(super::MapFieldAccess::Map { field, .. }) = &mut access
-                && let Some((selected, _)) = self.computed_map_field(member, key.ty)
+                && let Some(selected) = self.computed_map_field(member, key.ty)
             {
                 *field = selected;
             }
@@ -355,9 +354,8 @@ impl Analyzer<'_> {
                 let (key, map) = (&operands[0], &operands[1]);
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
                 let entries = layouts(self, map)?;
-                let remaining = self.shapes.with_partial_fields(map.ty);
                 if operation == MapsOperation::Remove {
-                    remaining
+                    map.ty
                 } else {
                     let values: Vec<_> = entries
                         .iter()
@@ -369,7 +367,7 @@ impl Analyzer<'_> {
                         Type::ATOM
                     } else {
                         let value = self.shapes.union(values);
-                        let found = self.shapes.tuple(vec![value, remaining]);
+                        let found = self.shapes.tuple(vec![value, map.ty]);
                         self.shapes.union([found, Type::ATOM])
                     }
                 }

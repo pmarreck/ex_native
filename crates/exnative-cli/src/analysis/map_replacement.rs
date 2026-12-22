@@ -250,12 +250,7 @@ impl Analyzer<'_> {
             let Some(Shape::Map(entries, _)) = self.shapes.get(storage) else {
                 return storage;
             };
-            let result = self.shapes.map_literal(*entries, Some(fields), false);
-            return if self.shapes.has_partial_fields(map) {
-                self.shapes.with_partial_fields(result)
-            } else {
-                result
-            };
+            return self.shapes.map_literal(*entries, Some(fields), false);
         };
         // Map.put overwrites this key on every input. The presence
         // and previous type of that field can differ across variants.
@@ -271,12 +266,7 @@ impl Analyzer<'_> {
             return storage;
         };
         fields.insert(atom, value);
-        let result = self.shapes.map_literal(*entries, Some(fields), false);
-        if self.shapes.has_partial_fields(map) {
-            self.shapes.with_partial_fields(result)
-        } else {
-            result
-        }
+        self.shapes.map_literal(*entries, Some(fields), false)
     }
 
     // Preserve the right-hand map's replacements even when values share
@@ -300,12 +290,7 @@ impl Analyzer<'_> {
             };
             fields.extend(known);
         }
-        let result = self.shapes.map_literal(entries, Some(fields), false);
-        if self.shapes.has_partial_fields(left) || self.shapes.has_partial_fields(right) {
-            self.shapes.with_partial_fields(result)
-        } else {
-            result
-        }
+        self.shapes.map_literal(entries, Some(fields), false)
     }
 
     pub(super) fn exact_map_update_layout(
@@ -320,12 +305,7 @@ impl Analyzer<'_> {
         let distinct_float_keys = members
             .iter()
             .all(|member| self.shapes.has_distinct_float_keys(*member));
-        let result = self.replaced_map_layout(entries, known, distinct_float_keys, key, value);
-        if self.shapes.has_partial_fields(map) {
-            self.shapes.with_partial_fields(result)
-        } else {
-            result
-        }
+        self.replaced_map_layout(entries, known, distinct_float_keys, key, value)
     }
 
     fn shared_map_fields(

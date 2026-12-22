@@ -206,8 +206,17 @@ impl Analyzer<'_> {
             literals,
             defaults,
             startup_only,
+            tags,
         }) = projected
         {
+            for tag in tags {
+                let error = self.reject("EXN-GENSERVER", format!("{failure}. Cannot prove which message tagged {tag:?} supplies the callback."), &expr.span);
+                self.env
+                    .local_dispatch
+                    .callback_tags
+                    .entry(tag)
+                    .or_insert(error);
+            }
             for field in startup_only {
                 let error = self.reject("EXN-GENSERVER", failure, &expr.span);
                 self.env

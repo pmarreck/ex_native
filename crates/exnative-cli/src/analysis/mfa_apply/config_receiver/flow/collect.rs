@@ -210,14 +210,7 @@ impl<'a> Trace<'a, '_> {
                 _ => &[],
             };
             for ((receiver, site), &span) in &summary.receivers {
-                let origins = receiver.resolve_with(&args, self.paths, &|index, layout, values| {
-                    self.overlay_argument(
-                        index.and_then(|i| fields.get(i)),
-                        values,
-                        Sources::new(),
-                        layout,
-                    )
-                });
+                let origins = self.instantiate(receiver, fields, &args);
                 for origin in origins {
                     self.receivers.entry((origin, *site)).or_insert(span);
                 }

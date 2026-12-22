@@ -11,6 +11,7 @@ use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod fetch;
+mod message;
 mod startup;
 pub(super) use fetch::{result, selection};
 
@@ -18,6 +19,7 @@ pub(super) type CallbackFields = BTreeMap<(usize, Vec<String>), BTreeSet<String>
 
 pub(in crate::analysis) struct CallbackProjection {
     pub(super) fields: CallbackFields,
+    pub(super) tags: BTreeSet<String>,
     pub(super) startup_only: BTreeSet<(usize, String)>,
     pub(super) literals: BTreeSet<WrittenAtom>,
     // A default is code at the lookup site. It may legitimately call
@@ -223,6 +225,7 @@ impl Analyzer<'_> {
             // Resolve all environments once. Rebuilding or cloning the whole
             // table for each return would make a wide choice quadratic.
             let input = self.callback_input(callee);
+            let mut tags = BTreeSet::new();
             let mut fields = CallbackFields::new();
             let mut startup_only = BTreeSet::new();
             let mut literals = BTreeSet::new();
@@ -237,12 +240,14 @@ impl Analyzer<'_> {
                 for (path, choices) in projected.fields {
                     fields.entry(path).or_default().extend(choices);
                 }
+                tags.extend(projected.tags);
                 startup_only.extend(projected.startup_only);
                 literals.extend(projected.literals);
                 defaults.extend(projected.defaults);
             }
             return (!fields.is_empty() || !literals.is_empty()).then_some(CallbackProjection {
                 fields,
+                tags,
                 startup_only,
                 literals,
                 defaults,
@@ -326,7 +331,8 @@ impl Analyzer<'_> {
             let index = function.params.iter().position(|(v, _)| *v == version)?;
             args.get(index)
         };
-        let resolve = |body: &TypedExpr, shadowed: &BTreeSet<u32>| {
+        let mut tags = BTreeSet::new();
+        let mut resolve = |body: &TypedExpr, shadowed: &BTreeSet<u32>| {
             // A fresh read in the body happens at invocation. Only inspect
             // a direct read here. A callee variable can share its version
             // number with an unrelated binding in the caller.
@@ -392,7 +398,12 @@ impl Analyzer<'_> {
                 _ => self.callback_value(arg)?,
             };
             let source = if let Some((_, default)) = saved {
-                source.payload(default)?
+                if let CallbackValue::Received(cell, key, tag) = source {
+                    tags.insert(tag);
+                    CallbackValue::Field(cell, key, default)
+                } else {
+                    source.payload(default)?
+                }
             } else {
                 source
             };
@@ -475,6 +486,7 @@ impl Analyzer<'_> {
         }
         Some(CallbackProjection {
             fields,
+            tags,
             startup_only,
             literals,
             defaults,

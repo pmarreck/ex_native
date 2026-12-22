@@ -267,21 +267,21 @@ pub(super) struct Recursion {
 // The same function may run both inside and outside a nested handler.
 // Carry that distinction along call edges, including recursive edges.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct Handled {
+pub(super) struct Handled {
     throw: bool,
     exit: bool,
     error: bool,
 }
 
 impl Handled {
-    fn covers(self, tag: TransferKind) -> bool {
+    pub(super) fn covers(self, tag: TransferKind) -> bool {
         match tag {
             TransferKind::Throw => self.throw,
             TransferKind::Exit => self.exit,
         }
     }
 
-    fn protected(mut self, caught: &[(CatchReason, Box<TypedExpr>)]) -> Self {
+    pub(super) fn protected(mut self, caught: &[(CatchReason, Box<TypedExpr>)]) -> Self {
         for (reason, handler) in caught {
             // A missing match rethrows. Guards and partial patterns
             // must continue to contribute to the enclosing handler.
@@ -425,9 +425,7 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
     match kind {
         ExprKind::RaiseKeyError { .. } => Some(Ok("KeyError".to_owned())),
         ExprKind::RaiseException { module, .. } => Some(Ok(module.clone())),
-        ExprKind::Raise(RaiseKind::Runtime | RaiseKind::ExplicitRuntime, ..) => {
-            Some(Ok("RuntimeError".to_owned()))
-        }
+        ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError".to_owned())),
         ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError".to_owned())),
         ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
             Some(Ok("ArgumentError".to_owned()))

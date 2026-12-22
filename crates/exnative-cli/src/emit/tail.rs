@@ -43,7 +43,25 @@ pub(super) fn dispatchers<'a>(
         } else {
             ""
         };
-        writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}{warning}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
+        // A boxed recursive call breaks the size cycle, but a spawned child
+        // can still require Send for the very dispatcher being checked.
+        // Give that cycle a checked Send boundary outside the tail loop.
+        let erase_future = representation.actor_context
+            && program.boxed_futures.contains(&group.members[0])
+            && group.members.iter().any(|id| {
+                let mut spawns = false;
+                program.functions[id].body.walk(&mut |expr| {
+                    spawns |= matches!(expr.kind, ExprKind::ActorSpawn { .. });
+                });
+                spawns
+            });
+        let output = format!("Result<{result}, {error}>");
+        if erase_future {
+            writeln!(rust, "}}\n\nfn exn_dispatch_{dispatch}<'actor>(mut state: ExnDispatch{dispatch}, _actor: &'actor ActorContext{warning}) -> std::pin::Pin<Box<dyn std::future::Future<Output={output}> + Send + 'actor>> {{ Box::pin(async move {{").unwrap();
+        } else {
+            writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}{warning}) -> {output} {{").unwrap();
+        }
+        rust.push_str("    'exn_dispatch: loop {\n        match state {\n");
         for member in &group.members {
             let function = &program.functions[member];
             let line = rust.lines().count() + 1;
@@ -88,7 +106,11 @@ pub(super) fn dispatchers<'a>(
             }
             rust.push_str("),\n");
         }
-        rust.push_str("        }\n    }\n}\n\n");
+        rust.push_str("        }\n    }\n");
+        if erase_future {
+            rust.push_str("}) ");
+        }
+        rust.push_str("}\n\n");
     }
 }
 

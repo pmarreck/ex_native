@@ -13,7 +13,10 @@ use exnative_syntax::term::Term;
 
 fn literal(term: &Term, refs: &Lowering) -> Option<Value> {
     if let Some(version) = variable(term) {
-        return refs.literals.get(&version).cloned();
+        return refs
+            .literals
+            .get(&version)
+            .map(|binding| binding.value.clone());
     }
     let items = |parts: &[Term]| {
         parts
@@ -47,11 +50,19 @@ fn literal(term: &Term, refs: &Lowering) -> Option<Value> {
     }
 }
 
-pub(super) fn bind(left: &Term, right: &Term, refs: &mut Lowering) {
+pub(super) fn bind(left: &Term, right: &Term, span: &Span, refs: &mut Lowering) {
     if let Some(version) = variable(left)
         && let Some(value) = literal(right, refs)
     {
-        refs.literals.insert(version, value);
+        let origin = if exnative_expander::meta::is_literal(right) {
+            exnative_expander::quoted::to_string(right).map(|text| (span.clone(), text))
+        } else {
+            None
+        };
+        refs.literals.insert(
+            version,
+            super::call_types::condition::BoundLiteral { value, origin },
+        );
     }
 }
 

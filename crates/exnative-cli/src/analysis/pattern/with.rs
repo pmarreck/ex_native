@@ -86,7 +86,7 @@ impl Analyzer<'_> {
                 WithStep::Effect { value } => Step::Effect(value),
             })
             .collect();
-        let body = self.match_sequence(&steps, &context, outer)?;
+        let body = self.match_sequence(&steps, &context, outer, None)?;
         Ok((body.ty, body.kind))
     }
 
@@ -117,7 +117,7 @@ impl Analyzer<'_> {
                 _ => Step::Effect(item),
             })
             .collect();
-        let body = self.match_sequence(&steps, &context, outer)?;
+        let body = self.match_sequence(&steps, &context, outer, None)?;
         Ok((body.ty, body.kind))
     }
 
@@ -126,6 +126,7 @@ impl Analyzer<'_> {
         steps: &[Step<'_>],
         context: &Sequence<'_>,
         scope: &[(u32, Type)],
+        _previous: Option<&TypedExpr>,
     ) -> Result<TypedExpr, Diagnostic> {
         let Some((step, remaining)) = steps.split_first() else {
             let success = context
@@ -153,7 +154,7 @@ impl Analyzer<'_> {
                 if final_step || effect.diverges() {
                     return Ok(effect);
                 }
-                let next = self.match_sequence(remaining, context, scope)?;
+                let next = self.match_sequence(remaining, context, scope, Some(&effect))?;
                 return Ok(TypedExpr {
                     id: value.id.clone(),
                     span: value.span.clone(),
@@ -198,17 +199,24 @@ impl Analyzer<'_> {
                 let fields = plan.bindings.iter().map(|(version, (subject, _))| {
                     (*version, subject.index, subject.steps.as_slice())
                 });
-                self.with_pair_fields(fields, &plan.checks, &value, |analyzer| {
-                    analyzer.configuration_scope(versions, &value, |analyzer| {
-                        analyzer.inspection_scope(pattern, &value, |analyzer| {
-                            analyzer.trace_binding(pattern, &value, |analyzer| {
-                                analyzer.with_registry_spec(pattern, &value, |analyzer| {
-                                    analyzer.match_sequence(remaining, context, &scope)
+                self.with_pair_fields(
+                    fields,
+                    &plan.checks,
+                    &value,
+                    #[cfg(feature = "independent")]
+                    _previous.map(|e| (e, rhs)),
+                    |analyzer| {
+                        analyzer.configuration_scope(versions, &value, |analyzer| {
+                            analyzer.inspection_scope(pattern, &value, |analyzer| {
+                                analyzer.trace_binding(pattern, &value, |analyzer| {
+                                    analyzer.with_registry_spec(pattern, &value, |analyzer| {
+                                        analyzer.match_sequence(remaining, context, &scope, None)
+                                    })
                                 })
                             })
                         })
-                    })
-                })?
+                    },
+                )?
             };
             clauses.push(plan.clause(guards, next));
         }

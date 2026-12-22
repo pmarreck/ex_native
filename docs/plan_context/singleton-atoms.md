@@ -2916,3 +2916,234 @@ Compare 28 outcomes with pinned Elixir across three worker counts.
 Check the exact source locations, including key choices, sibling data,
 dead defaults, and later replacements. Check both unsafe unguarded
 calls and the complete diagnostics for two missing nested modules.
+
+### Callback snapshots sent to self
+
+A process can send itself a tagged configuration map and save the
+result of Map.fetch/2 in a local closure. Trace the selected receive
+body back to the original read. A later replacement of the setting
+does not change that message. Require an adjacent send, an exact tag
+and a single unguarded receive clause without a timeout.
+
+Before using the projection, check the reachable senders. A second
+send with the same tag can win even when the most recent send appears
+immediately above receive. Until we can distinguish their destinations
+and order, also reject unknown sends, message timers and plain replies
+that could interfere with the proof.
+
+Pinned Elixir chose the first callback both with an empty mailbox and
+with an earlier message under another tag. The two generated programs
+must agree at one, two and four workers, including the precise module
+role. Earlier matching sends and plain replies selected the second
+callback in Elixir. Check conservative diagnostics in these cases,
+the timer, wildcard and timeout controls, and the complete missing
+module error for the original configuration field.
+
+### Distinguish competing messages from unsupported receive clauses
+
+An ambiguous mailbox has its own explanation at the callback call.
+Test it against an earlier send, a message sent through a variable,
+a timer and an explicit GenServer reply. The guarded, wildcard and
+timeout controls fail earlier during projection. An exact diagnostic
+distinguishes those failures from the final sender check.
+
+### Configured module references across actor messages
+
+Keep the source of a configured value when a process sends it to
+a helper or another actor. A saved map keeps its original contents
+when the application later changes that setting. Carry both message
+and pid parameters to the call site before interpreting them. A
+receive in another function can then select the field that reaches
+apply/3. The original module must be available at build time.
+
+Compare 20 cases with pinned Elixir at one, two and four workers.
+Include a pid returned from a helper, a recursive relay, a message
+sent through another actor, both timer layouts and a plain GenServer
+reply. Check that an unrelated tag, a sibling's mailbox and a child
+sending to itself do not mark a second module. Verify the full
+diagnostics for 20 missing modules and 11 unrestricted writes.
+
+The analysis joins deliveries by lowered function. Multiple instances
+of an actor running the same function can still share possible inputs.
+It does not prove the order of concurrent sends.
+
+### Configured callbacks in spawned processes
+
+Carry module origins through nested tuples, larger message tuples,
+and local pid lists and registrations. Preserve the distinction between
+a child sending to itself through a helper and a child sending to a
+captured parent. Name resolution here covers local registrations.
+
+A GenServer init/1 callback can spawn a process whose configured
+apply/3 can in turn call init/1. For a recursive async dispatcher
+with a retained call and a spawn, return a boxed Send future. Rust
+checks Send at that boundary. The tail loop stays inside the future.
+
+Compare 14 outcomes with pinned Elixir, including init/1, handle_info/2,
+a choice of two keys, a monitored child and Process.whereis/1. Run
+each at one, two and four workers. Compare all 13 missing module
+and 13 unrestricted write diagnostics. These callback tests cover
+a setting read without a subsequent update inside the callback.
+
+### Local registration across helpers and OTP message ordering
+
+Carry local registrations across function calls. Resolve pid parameters
+before publishing possible destinations to readers of that name. The
+analysis joins possible registrations and makes no claim about which
+process owns a name after concurrent changes. Preserve the outer message
+layout when a plain GenServer reply or an Erlang timer wraps a tuple.
+
+Compare five registration and lookup paths and two wrapped messages
+against pinned Elixir. For each, check the complete errors for a missing
+module and an unbounded name. Exercise a running GenServer separately.
+A call to its own pid with infinite timeout and an Erlang call to its
+registered name with timeout zero must both exit with calling_self.
+The next cast sees the updated state. A plain message between casts
+doubles the incremented state. Run all eight cases at one, two and four
+workers, with the expected output recorded independently of the build.
+
+### Snapshots saved during GenServer startup
+
+An omitted timeout and a literal infinity both wait for init/1. Walk
+the registration and argument in source order, which differs between
+the Elixir and Erlang APIs. Preserve a callback saved before a write
+during initialization or after start returns. Keep the pre-start value
+when registration can fail. If a later read might see a partial update
+from failed initialization, keep all possible writes. Other callbacks
+and directory operations must leave the setting alone for this proof.
+
+Runtime apply/3 includes public functions with the same name and arity.
+If every clause first compares a bare parameter to a different literal
+atom, the call cannot reach that body. Its arguments still execute.
+Use this fact only for configuration ordering and preserve the actual
+dispatch and failure behavior.
+
+Compare eleven valid programs with pinned Elixir and at one, two and
+four native workers. Check 23 missing modules and eleven unbounded writes.
+Cover a competing writer, another read in init/1, a read after startup,
+a matching literal, a catch-all, a tuple, an alias, a captured closure
+and a handle_continue/2 callback. Swap a read and a write between
+the registration and the startup argument to distinguish the two APIs.
+A projected registration evaluates the entire tuple before extracting
+the local name.
+
+### Configured modules in GenServer requests and replies
+
+Associate each server with its startup expression. Match calls and
+casts to callback inputs using the operation and payload layout. Trace
+self-casts, local names, initial and updated state, callback replies
+and explicit GenServer.reply/2. A synchronous self-call cannot supply
+the server with a request. A helper may receive a pid as a parameter.
+Resolve its pending reply inside containers before substituting another
+caller's parameters, including when the caller has fewer arguments.
+
+Compare 21 results with pinned Elixir at one, two and four workers.
+Inspect module roles, including a second server and two possible keys.
+Check all 20 missing module and 20 unrestricted write diagnostics.
+
+Multiple instances of one startup expression can share possible inputs.
+This analysis does not establish the order of concurrent requests.
+
+### Configured modules in GenServer messages and continuations
+
+Follow raw OTP requests and ordinary messages to their respective
+callbacks. Keep sends to self within the server. Carry configured
+values and deferred reply destinations through continuation arguments,
+server state and handle_info/2. A helper can project a server pid from
+one tuple and extract the reply from another.
+
+Compare 13 results with pinned Elixir at one, two and four workers.
+Check receiver positions and all 13 missing module and 13 unrestricted
+write diagnostics. Include a second raw cast whose payload is ignored.
+The analysis combines possible states and messages at each startup
+site and does not infer a schedule.
+
+### Configured modules returned through OTP messages
+
+Associate replies to explicit raw calls with the sender's mailbox when
+the request supplies its own pid. Keep reference-tagged replies out of
+receives that require a literal atom. Resolve registered names inside
+tuple arguments. Limit pending projections to the depth of the actual
+reply type so recursive helpers cannot accumulate unbounded paths.
+
+Compare seven results with pinned Elixir at one, two and four workers.
+Check the source roles and all seven missing module and seven unrestricted
+write diagnostics. Include an ignored reply with an invalid module and
+a guarded cast. Compatible replies at a shared startup site can still
+join. This analysis does not identify individual reference values.
+
+### Configured modules read by system state queries
+
+A system query observes the state associated with its destination
+without invoking handle_call/3. Keep the initial state and callback
+updates separate from ordinary replies. Carry the query through
+a helper even when it unpacks both the pid and the returned state.
+
+Compare six results with pinned Elixir at one, two and four workers.
+Assert the exact source positions and all six missing module and six
+unrestricted write diagnostics. Include a cast before the query and
+a different server initialized with an unused missing module. The
+analysis joins possible states at a startup site. It makes no claim
+that a particular update must have run before a query.
+
+### Configured modules and state replacement
+
+Trace a replacement function's captures and the prior state into the
+protected server invocation. A successful result can supply both the
+reply and a later state read. Keep closure environments associated
+with their own callable alternatives. Two functions may use the same
+capture index for unrelated configuration values.
+
+Compare 20 outcomes across 17 programs with pinned Elixir, each at one,
+two and four workers. Assert exact role positions, 17 missing module
+diagnostics and 17 unrestricted write diagnostics. Include a failed
+replacement followed by a read or call, successive replacements,
+separate servers and both branch orders for closures sharing a slot.
+
+The analysis joins possible states and replacement requests with the
+same startup site and function layout. It does not infer a schedule.
+
+### Configured modules during code changes
+
+Route system commands to the running server and carry configured
+values from the old version, state and extra arguments into code_change/3.
+The module field in the system command does not select the callback.
+Preserve the result of a successful try expression through TryValue,
+including an explicit else that projects a field. Join the possible
+handler results. Resolve nested patterns from the subject stored
+in each pattern slot so a returned error can wrap a callback result
+without losing a field. Keep unrelated modules in discarded fields as data.
+
+Compare 13 outcomes in 11 programs with pinned Elixir at one, two and
+four workers. Check source positions, 11 missing module diagnostics
+and 11 unrestricted write diagnostics. Cover state reads after an
+upgrade, errors returned by a callback, and ordinary try expressions
+outside a server. This analysis does not prove suspension order.
+
+### Configured modules in throw and exit reasons
+
+Carry configured values through explicit throws and exits. Keep their
+origins separate in each function summary and bind the selected reason
+at the handler. Use the same exhaustiveness check as catch inference
+to let unmatched reasons reach enclosing handlers. A transfer from an
+else clause or a handler goes to the surrounding scope. Child process
+callbacks have their own handlers.
+
+Check 14 outcomes across 11 programs with pinned Elixir and native
+executables at one, two and four workers. Verify the module source
+positions and compare all 22 missing and unbounded diagnostics. Include
+a helper, nested patterns and handlers, and both kinds of transfer
+from code_change/3. Explicit throws and exits do not establish the
+provenance of arbitrary exception structs or implicit runtime errors.
+
+### Thrown GenServer callback results
+
+Include thrown values in the outcome of the particular callback
+that threw them. Keep the effects of evaluating a name or timeout
+in the caller. Test init, call, cast, info and continue separately.
+Use the same thrown tuple shape in a startup option and init with
+different configured values to detect cross-process contamination.
+
+Compare 11 results from eight programs against pinned Elixir at one,
+two and four workers. Verify exact module positions and 16 missing
+or unrestricted module errors. Exits do not update server state.

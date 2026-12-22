@@ -453,7 +453,7 @@ struct Lowering {
     frame_file: Option<String>,
     reserved: BTreeSet<String>,
     next: usize,
-    literals: std::collections::BTreeMap<u32, exnative_eval::value::Value>,
+    literals: std::collections::BTreeMap<u32, call_types::condition::BoundLiteral>,
     directories: std::collections::BTreeMap<u32, remote::Directory>,
     child_modules: std::collections::BTreeMap<u32, remote::ChildTarget>,
     binding_limit: u32,

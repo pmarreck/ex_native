@@ -1,8 +1,7 @@
 # A closure can carry a snapshot across a write. Only the value used as
 # a receiver is a module reference, including when another closure reads
 # a sibling key to pass as ordinary data in the very same call.
-mkdir -p capture-config/{config,lib}
-cat >capture-config/mix.exs <<'EX'
+mkdir -p capture-config/{config,lib};cat >capture-config/mix.exs <<'EX'
 defmodule Subscribers.MixProject do
   use Mix.Project
   def project, do: [app: :subscribers, version: "0.1.0"]

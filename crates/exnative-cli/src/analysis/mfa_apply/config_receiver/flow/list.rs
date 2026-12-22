@@ -20,7 +20,16 @@ impl<'a> Trace<'a, '_> {
         #[cfg(feature = "independent")]
         let mut batches = Vec::new();
         #[cfg(feature = "independent")]
-        if tail.is_none() && items.iter().all(|item| item.ty.is_atom()) {
+        if tail.is_none()
+            && items.iter().all(|item| {
+                item.ty.is_atom()
+                    || matches!(
+                        self.shapes.get(item.ty),
+                        Some(crate::shapes::Shape::ActorPid)
+                    )
+            })
+        {
+            // A list of pids can select the actor that receives a message.
             // apply/2 passes keys through a list even in the read-only
             // trace. Keep each position so a lookup can exclude unrelated
             // fields. Writers also need distinct sites for repeated atoms.

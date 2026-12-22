@@ -19,6 +19,5 @@ defmodule Dispatch do
     IO.inspect(:erl_helper.call_double(Doubler, 4))
   end
 
-  def computed_list, do: hd([Doubler]).double(1)
-  def computed, do: String.to_existing_atom(hd(System.argv())).double(1)
+  def computed, do: hd([Doubler]).double(1)
 end

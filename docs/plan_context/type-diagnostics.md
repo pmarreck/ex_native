@@ -115,3 +115,21 @@ rebinding, a disjunctive guard, an unknown parameter and a later
 clause with no list guard. A second comparison matched 11 map
 operation locations and names and 11 condition and clause messages
 with their line numbers. Elixir participates only in verification.
+
+## Conditional warnings after literal assignments
+
+The earlier table records the baseline. The independent compiler now
+warns on a list passed to Map.fetch!/2 and constant type predicates.
+For example, after `value = :ok`, the test `if is_integer(value)` is
+always false. Report the source assignment, inferred type and result.
+Use the version of the variable at the test so a later assignment to
+an unknown argument cannot inherit the earlier fact. Keep both branches
+and the normal exception and rescue behavior.
+
+Compare warning text and line against pinned Elixir for 13 cases
+involving scalar bindings, including reassignment, negation and a case
+clause that cannot match. Both independent targets agreed. Also check
+11 map call sites and 11 literal condition and clause warnings per
+target. This covers direct assignments of literal atoms, integers,
+floats and binaries. Compound bindings and aliases need separate
+origin information before reporting their inferred types.

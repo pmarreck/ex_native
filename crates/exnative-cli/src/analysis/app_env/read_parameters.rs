@@ -44,6 +44,7 @@ pub(in crate::analysis) enum CallbackValue {
     Map(usize),
     Field(usize, crate::shapes::TypeKey, CallbackFallback),
     Fetched(usize, crate::shapes::TypeKey),
+    Received(usize, crate::shapes::TypeKey, String),
 }
 #[cfg(feature = "independent")]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

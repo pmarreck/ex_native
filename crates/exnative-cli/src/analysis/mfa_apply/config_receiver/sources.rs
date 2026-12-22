@@ -45,6 +45,14 @@ pub(super) enum Side {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Source {
+    #[cfg(feature = "independent")]
+    Spawned(crate::analysis::FunctionId),
+    #[cfg(feature = "independent")]
+    Server(*const super::TypedExpr),
+    #[cfg(feature = "independent")]
+    Caller(*const super::TypedExpr, TypeKey),
+    #[cfg(feature = "independent")]
+    Pending(tuples::Pending, Vec<Selection>),
     Parameter(usize, Vec<Selection>),
     #[cfg(feature = "independent")]
     ItemParameter(usize, Vec<Selection>, iteration::Items, Option<TypeKey>),
@@ -85,7 +93,7 @@ pub(super) enum Source {
         key: String,
         fallback: Box<Source>,
     },
-    Pair(usize, Box<Source>),
+    TupleField(usize, Option<TypeKey>, Box<Source>),
     Member(Key, TypeKey, Box<Source>, Side),
     Guarded(BTreeSet<Test>, Box<Source>),
     // A put prepends a pair. Deleting a key only removes pairs.
@@ -101,6 +109,15 @@ pub(super) enum Source {
 }
 
 pub(super) type Sources = BTreeSet<Source>;
+
+// Resolve deferred operations at the caller even when they are nested
+// inside a tuple, map or list returned by another helper.
+pub(super) enum Operation {
+    Collect(Option<usize>, TypeKey, Sources),
+    #[cfg(feature = "independent")]
+    Reply(tuples::Pending),
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Selection {
     key: Key,
@@ -171,6 +188,13 @@ impl Source {
                 .project_without(key, removed, paths)
                 .guarded(tests.iter().cloned()),
             Self::Without(root, removed, _) => root.project_without(key, removed.clone(), paths),
+            #[cfg(feature = "independent")]
+            Self::Pending(_, keys) => {
+                if keys.len() <= paths.depth() {
+                    keys.push(Selection { key, removed });
+                }
+                result
+            }
             Self::Parameter(_, keys)
             | Self::Collected(_, _, _, keys)
             | Self::FieldParameter(_, _, keys)
@@ -196,12 +220,12 @@ impl Source {
         &self,
         args: &[Sources],
         paths: &Paths,
-        collect: &impl Fn(Option<usize>, TypeKey, Sources) -> Sources,
+        resolve: &mut impl FnMut(Operation) -> Sources,
     ) -> Sources {
         if let Self::Via(directory) = self {
-            return via(directory.resolve_with(args, paths, collect));
+            return via(directory.resolve_with(args, paths, resolve));
         }
-        let (mut roots, keys) = match self {
+        let (roots, keys) = match self {
             Self::Cell(index, position, keys, site) => (
                 Sources::from([Self::Cell(*index, *position, Vec::new(), *site)]),
                 keys,
@@ -212,23 +236,25 @@ impl Source {
             ),
             Self::Parameter(index, keys) => (args[*index].clone(), keys),
             #[cfg(feature = "independent")]
+            Self::Pending(reply, keys) => (resolve(Operation::Reply(reply.clone())), keys),
+            #[cfg(feature = "independent")]
             Self::Values(side, row, items) => {
-                return Self::elements(*side, *row, items.resolve_with(args, paths, collect));
+                return Self::elements(*side, *row, items.resolve_with(args, paths, resolve));
             }
             #[cfg(feature = "independent")]
             Self::Tail(skip, inner) => {
-                return Self::tail(inner.resolve_with(args, paths, collect), *skip, paths);
+                return Self::tail(inner.resolve_with(args, paths, resolve), *skip, paths);
             }
             #[cfg(feature = "independent")]
             Self::ItemParameter(index, prefix, selector, fallback) => {
                 let input = Self::Parameter(*index, prefix.clone());
-                let roots = input.resolve_with(args, paths, collect);
+                let roots = input.resolve_with(args, paths, resolve);
                 let values = Self::items_in_caller(&roots, selector, args, paths);
                 return Self::with_fallback(values, *fallback);
             }
             #[cfg(feature = "independent")]
             Self::Batch(layout, item) => {
-                return Self::batch(*layout, item.resolve_with(args, paths, collect));
+                return Self::batch(*layout, item.resolve_with(args, paths, resolve));
             }
             #[cfg(feature = "independent")]
             Self::Flattened(index) => return Self::flatten(args[*index].clone()),
@@ -236,9 +262,13 @@ impl Source {
                 // Project the container before folding its entries. Only
                 // a bare argument can use the caller's literal list.
                 let source = Self::Parameter(*index, prefix.clone());
-                let values = source.resolve_with(args, paths, collect);
+                let values = source.resolve_with(args, paths, resolve);
                 (
-                    collect(prefix.is_empty().then_some(*index), *layout, values),
+                    resolve(Operation::Collect(
+                        prefix.is_empty().then_some(*index),
+                        *layout,
+                        values,
+                    )),
                     keys,
                 )
             }
@@ -247,7 +277,7 @@ impl Source {
                 return Self::map_fallback(
                     &args[*map],
                     key,
-                    fallback.resolve_with(args, paths, collect),
+                    fallback.resolve_with(args, paths, resolve),
                     paths,
                 );
             }
@@ -259,14 +289,14 @@ impl Source {
             Self::FieldParameter(index, position, keys) => (field(*position, &args[*index]), keys),
             Self::Without(root, removed, prepended) => {
                 return exclude(
-                    root.resolve_with(args, paths, collect),
+                    root.resolve_with(args, paths, resolve),
                     resolve_removed(removed, args),
                     *prepended,
                 );
             }
             Self::Guarded(tests, value) => {
                 return value
-                    .resolve_with(args, paths, collect)
+                    .resolve_with(args, paths, resolve)
                     .into_iter()
                     .map(|item| {
                         item.guarded(
@@ -286,18 +316,23 @@ impl Source {
                 return insert(
                     Sources::new(),
                     &keys,
-                    value.resolve_with(args, paths, collect),
+                    value.resolve_with(args, paths, resolve),
                     *layout,
                 )
                 .into_iter()
                 .map(|v| v.on_side(*side))
                 .collect();
             }
-            Self::Pair(position, source) => {
-                return pair(*position, source.resolve_with(args, paths, collect));
+            Self::TupleField(position, layout, source) => {
+                return tuple_field(
+                    *position,
+                    *layout,
+                    source.resolve_with(args, paths, resolve),
+                );
             }
             _ => return Sources::from([self.clone()]),
         };
+        let mut roots = roots;
         for key in keys {
             roots = exclude(roots, resolve_removed(&key.removed, args), false);
             roots = match &key.key {
@@ -383,41 +418,10 @@ impl Source {
     }
 }
 
-pub(super) fn field(index: usize, values: &Sources) -> Sources {
-    values
-        .iter()
-        .filter_map(|value| match value {
-            Source::Guarded(tests, inner) => field(index, &Sources::from([*inner.clone()]))
-                .into_iter()
-                .next()
-                .map(|value| value.guarded(tests.iter().cloned())),
-            Source::Via(directory) if index == 1 => Some(*directory.clone()),
-            Source::Fetched(cell) if index == 1 => {
-                Some(Source::Cell(*cell, None, Vec::new(), None))
-            }
-            Source::Pair(position, source) => (*position == index).then(|| *source.clone()),
-            Source::Parameter(arg, keys) if keys.is_empty() => {
-                Some(Source::FieldParameter(*arg, index, Vec::new()))
-            }
-            _ => Some(Source::Unknown),
-        })
-        .collect()
-}
-
-// Keep the selected field distinct from the residual map in a take
-// result. One envelope suffices for a pair forwarded through a helper.
-// Avoid building infinitely many wrappers across recursive summaries.
-pub(super) fn pair(index: usize, values: Sources) -> Sources {
-    values
-        .into_iter()
-        .map(|source| {
-            source.transform(|source| match source {
-                Source::Pair(..) | Source::Via(_) => Source::Unknown,
-                other => Source::Pair(index, Box::new(other)),
-            })
-        })
-        .collect()
-}
+mod tuples;
+#[cfg(feature = "independent")]
+pub(super) use tuples::{Pending, Response};
+pub(super) use tuples::{field, pair, tuple_field};
 
 pub(super) fn lookup(roots: &Sources, keys: &Sources, paths: &Paths) -> Sources {
     roots
@@ -466,8 +470,11 @@ impl Source {
             #[cfg(feature = "independent")]
             Self::Batch(shape, item) => layout == *shape || item.contains_layout(layout),
             Self::Member(_, shape, item, _) => layout == *shape || item.contains_layout(layout),
+            Self::TupleField(_, Some(shape), item) => {
+                layout == *shape || item.contains_layout(layout)
+            }
             Self::Via(item)
-            | Self::Pair(_, item)
+            | Self::TupleField(_, None, item)
             | Self::Without(item, ..)
             | Self::Guarded(_, item) => item.contains_layout(layout),
             _ => false,

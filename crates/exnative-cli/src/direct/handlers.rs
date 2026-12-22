@@ -153,9 +153,9 @@ pub(super) fn lower(
 /// Recognize the wrappers produced by Kernel.raise/1 and /2. An explicit
 /// error/3 with other arguments must remain a call: evaluating those
 /// arguments might have effects or supply different stack information.
-pub(super) fn raised(args: &[Term]) -> Option<(Term, bool)> {
-    let (exception, error_info) = match args {
-        [exception] => (exception, false),
+pub(super) fn raised(args: &[Term]) -> Option<Term> {
+    let exception = match args {
+        [exception] => exception,
         [exception, none, options] if atom(none) == Some("none") => {
             let [_] = list(options)? else { return None };
             let (map, _, fields) = triple(get(options, "error_info")?)?;
@@ -164,7 +164,7 @@ pub(super) fn raised(args: &[Term]) -> Option<(Term, bool)> {
             {
                 return None;
             }
-            (exception, true)
+            exception
         }
         _ => return None,
     };
@@ -177,23 +177,22 @@ pub(super) fn raised(args: &[Term]) -> Option<(Term, bool)> {
     if atom(dot) != Some(".") {
         return None;
     }
-    let term = match (atom(module)?, atom(name)?) {
+    match (atom(module)?, atom(name)?) {
         ("Elixir.RuntimeError", "exception") => match list(arg) {
-            Some([]) => Term::Binary(b"runtime error".to_vec()),
-            Some([_]) => get(arg, "message").cloned()?,
-            None => arg.clone(),
-            _ => return None,
+            Some([]) => Some(Term::Binary(b"runtime error".to_vec())),
+            Some([_]) => get(arg, "message").cloned(),
+            None => Some(arg.clone()),
+            _ => None,
         },
         // The helper distinguishes a module owner from a string or an
         // existing exception after the argument type becomes known.
-        ("Elixir.Kernel.Utils", "raise") => exception.clone(),
+        ("Elixir.Kernel.Utils", "raise") => Some(exception.clone()),
         // Kernel.raise(Module) passes Module.exception([]) and the standard
         // error metadata checked above. Keep the constructor call so user
         // implementations run once. Ordinary error/1 stays on its own path.
-        (_, "exception") if error_info && list(arg).is_some_and(|items| items.is_empty()) => {
-            exception.clone()
+        (_, "exception") if args.len() == 3 && list(arg).is_some_and(|items| items.is_empty()) => {
+            Some(exception.clone())
         }
-        _ => return None,
-    };
-    Some((term, error_info))
+        _ => None,
+    }
 }

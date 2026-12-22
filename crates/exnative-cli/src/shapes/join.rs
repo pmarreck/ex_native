@@ -103,8 +103,6 @@ impl Shapes {
                     self.join_fields(ty, other, memo)
                 });
                 assert!(fields.next().is_none());
-                merged.partial_fields =
-                    self.shapes[a.0].partial_fields || self.shapes[b.0].partial_fields;
                 merged.start_targets = self.shapes[a.0]
                     .start_targets
                     .as_ref()

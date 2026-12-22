@@ -277,7 +277,7 @@ check_json "$stderr" '
 compiler 0 check "$fixtures/unsupported.ex" Unsupported.finite_list/0
 compiler 1 check "$fixtures/unsupported.ex" Unsupported.main/0 --diagnostics json
 check_json "$stderr" '
-    .code == "EXN-UNSUPPORTED" and (.message | contains("rescue without a class list")) and
+    .code == "EXN-UNSUPPORTED" and (.message | contains("prepending to a recursive list")) and
     .span.line == 6 and .path == ["Unsupported.main/0"]
 '
 

@@ -99,7 +99,7 @@ pub(super) fn argument(
     if let Node::Variable { version } = map.node
         && (refs.guarded_list == Some(version)
             || matches!(
-                refs.literals.get(&version),
+                refs.literals.get(&version).map(|binding| &binding.value),
                 Some(exnative_eval::Value::List { .. })
             ))
     {

@@ -10,11 +10,21 @@ pub(super) fn summaries<'a>(
     #[cfg(feature = "independent")] writer: Option<&Project>,
 ) -> BTreeMap<FunctionId, Summary<'a>> {
     let mut known = BTreeMap::new();
+    #[cfg(feature = "independent")]
+    let mut inboxes = BTreeMap::<FunctionId, super::delivery::Inbox>::new();
     // Add facts monotonically. Each function has finitely many parameter
     // positions and environment cells, including in a recursive cycle.
     // Record dependencies even before a callee has a summary. Revisit
     // only readers of newly discovered facts, including callback users.
     use std::collections::BTreeSet;
+    #[cfg(feature = "independent")]
+    let mut events = super::server::Events::new();
+    #[cfg(feature = "independent")]
+    let mut event_readers = BTreeMap::<super::server::Route, BTreeSet<&FunctionId>>::new();
+    #[cfg(feature = "independent")]
+    let mut registered = BTreeMap::<String, Sources>::new();
+    #[cfg(feature = "independent")]
+    let mut readers = BTreeMap::<String, BTreeSet<&FunctionId>>::new();
     let mut callers: BTreeMap<FunctionId, BTreeSet<&FunctionId>> = BTreeMap::new();
     let mut pending: BTreeSet<_> = functions.keys().collect();
     while !pending.is_empty() {
@@ -46,9 +56,25 @@ pub(super) fn summaries<'a>(
                 #[cfg(feature = "independent")]
                 for_source: Default::default(),
                 shapes,
-                map_fields: BTreeMap::new(),
+                pattern_slots: BTreeMap::new(),
                 #[cfg(feature = "independent")]
-                sent: BTreeMap::new(),
+                sent: Default::default(),
+                #[cfg(feature = "independent")]
+                callback: None,
+                #[cfg(feature = "independent")]
+                replacement: None,
+                #[cfg(feature = "independent")]
+                protected: Default::default(),
+                #[cfg(feature = "independent")]
+                inbox: inboxes.get(id),
+                #[cfg(feature = "independent")]
+                registered: &registered,
+                #[cfg(feature = "independent")]
+                name_reads: BTreeSet::new(),
+                #[cfg(feature = "independent")]
+                events: &events,
+                #[cfg(feature = "independent")]
+                event_reads: BTreeSet::new(),
                 #[cfg(feature = "independent")]
                 prefixes: BTreeMap::new(),
                 literals: BTreeMap::new(),
@@ -67,8 +93,87 @@ pub(super) fn summaries<'a>(
             }
             let receivers = trace.receivers;
             #[cfg(feature = "independent")]
-            let (writes, lists) = (trace.writes, trace.lists);
+            let (writes, lists, mut sent, transfers) = (
+                trace.writes,
+                trace.lists,
+                trace.sent,
+                trace.protected.escaping,
+            );
+            #[cfg(feature = "independent")]
+            for tag in trace.name_reads {
+                readers.entry(tag).or_default().insert(id);
+            }
+            #[cfg(feature = "independent")]
+            for event in trace.event_reads {
+                event_readers.entry(event).or_default().insert(id);
+            }
+            // Only publish resolved messages. A parameter number
+            // from the sender has no meaning inside the receiving
+            // function. Calls propagate symbolic sends to their root.
+            #[cfg(feature = "independent")]
+            if function.params.is_empty() {
+                super::server::route_messages(&mut sent);
+                for (key, sources) in &sent.events {
+                    if !matches!(key.0, super::delivery::Recipient::Server(_)) {
+                        continue;
+                    }
+                    let values = events.entry(key.clone()).or_default();
+                    let before = values.len();
+                    values.extend(sources.iter().cloned());
+                    if before != values.len()
+                        && let Some(users) = event_readers.get(key)
+                    {
+                        pending.extend(users.difference(&remaining).copied());
+                    }
+                }
+                // Registrations are visible across calls. Publish concrete
+                // destinations only, and revisit each name's readers when
+                // another possible pid becomes known.
+                for (tag, sources) in &sent.registered {
+                    let pids = registered.entry(tag.clone()).or_default();
+                    let before = pids.len();
+                    pids.extend(
+                        sources
+                            .iter()
+                            .filter(|s| matches!(s, Source::Spawned(_) | Source::Server(_)))
+                            .cloned(),
+                    );
+                    if pids.len() != before
+                        && let Some(users) = readers.get(tag)
+                    {
+                        pending.extend(users.difference(&remaining).copied());
+                    }
+                }
+                for ((recipient, tag), sources) in &sent.messages {
+                    let super::delivery::Recipient::Function(target) = recipient else {
+                        continue;
+                    };
+                    let Some((callee, _)) = functions.get_key_value(target) else {
+                        continue;
+                    };
+                    let inbox = inboxes
+                        .entry(target.clone())
+                        .or_default()
+                        .entry(tag.clone())
+                        .or_default();
+                    let before = inbox.len();
+                    inbox.extend(sources.iter().cloned());
+                    if before != inbox.len() && !remaining.contains(callee) {
+                        pending.insert(callee);
+                    }
+                }
+            }
             let summary = known.entry(id.clone()).or_default();
+            #[cfg(feature = "independent")]
+            {
+                changed |= summary.sent.merge(sent);
+                for (kind, origins) in transfers {
+                    let escaping = summary.escaping.entry(kind).or_default();
+                    let before = escaping.len();
+                    escaping.extend(origins);
+                    changed |= escaping.len() != before;
+                }
+            }
             #[cfg(feature = "independent")]
             if let Some(writes) = writes {
                 summary.lists.extend(lists);

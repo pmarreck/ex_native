@@ -45,19 +45,31 @@ impl<'a> Trace<'a, '_> {
         let layout = expr.ty.canonical_key();
         self.dependencies.insert(id.clone());
         let callee = self.known.get(id);
+        let collects_map = self.functions.get(id).is_some_and(|f| f.native_map_into)
+            && inputs.get(1).is_some_and(|seed| {
+                let types = self.shapes.alternatives(&seed.ty);
+                !types.is_empty()
+                    && types.iter().all(|&ty| {
+                        matches!(self.shapes.get(ty), Some(crate::shapes::Shape::Map(..)))
+                    })
+            });
 
         if let Some(callee) = callee {
             #[cfg(feature = "independent")]
+            for (kind, reasons) in &callee.escaping {
+                for reason in reasons {
+                    let values = self.instantiate(reason, inputs, args);
+                    self.protected
+                        .escaping
+                        .entry(*kind)
+                        .or_default()
+                        .extend(values);
+                }
+            }
+            #[cfg(feature = "independent")]
             if self.writes.is_some() {
                 for (cell, source, site) in &callee.writes {
-                    let values = source.resolve_with(args, self.paths, &|index, output, values| {
-                        self.overlay_argument(
-                            index.and_then(|i| inputs.get(i)),
-                            values,
-                            Sources::new(),
-                            output,
-                        )
-                    });
+                    let values = self.instantiate(source, inputs, args);
                     let mut site = *site;
                     if self
                         .functions
@@ -69,15 +81,80 @@ impl<'a> Trace<'a, '_> {
                     self.record(*cell, site, values);
                 }
             }
+            #[cfg(feature = "independent")]
+            for (name, sources) in &callee.sent.registered {
+                for source in sources {
+                    let pids = self.instantiate(source, inputs, args);
+                    self.sent
+                        .registered
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(pids);
+                }
+            }
+            #[cfg(feature = "independent")]
+            if callee.sent.receives {
+                self.forward(id);
+            }
+            #[cfg(feature = "independent")]
+            for ((destination, event), sources) in &callee.sent.events {
+                for source in sources {
+                    let values = self.instantiate(source, inputs, args);
+                    for recipient in self.recipient_argument(destination, inputs, args) {
+                        use super::{delivery::Recipient, server::Event};
+                        let route = match (recipient, *event) {
+                            (Recipient::Caller(site, ty), Event::Explicit) => {
+                                (Recipient::Server(site), Event::Reply(ty))
+                            }
+                            other => other,
+                        };
+                        self.sent
+                            .events
+                            .entry(route)
+                            .or_default()
+                            .extend(values.iter().cloned());
+                    }
+                }
+            }
+            #[cfg(feature = "independent")]
+            for (route, sources) in &callee.sent.messages {
+                for source in sources {
+                    let values = self.instantiate(source, inputs, args);
+                    for recipient in self.recipient_argument(&route.0, inputs, args) {
+                        self.sent
+                            .messages
+                            .entry((recipient, route.1.clone()))
+                            .or_default()
+                            .extend(values.iter().cloned());
+                    }
+                }
+            }
+            // A local Enum.into transform receives its captures as
+            // separate arguments below. Replaying those same captures as
+            // anonymous tuple fields through the generic collection helper
+            // loses keyword ordering. Retain the full closure for writes,
+            // transfers and messages, including :sys.replace_state.
+            #[cfg(feature = "independent")]
+            let receiver_args = if args.len() > inputs.len()
+                && inputs.len() == 3
+                && collects_map
+                && let Some(crate::shapes::Shape::Closure { id: transform, .. }) =
+                    self.shapes.get(inputs[2].ty)
+                && self
+                    .functions
+                    .get(transform)
+                    .is_some_and(|f| f.params.len() == args.len() - inputs.len() + 1)
+            {
+                let mut local = args.to_vec();
+                local[2] = Sources::from([super::Source::Unknown]);
+                Some(local)
+            } else {
+                None
+            };
+            #[cfg(feature = "independent")]
+            let args = receiver_args.as_deref().unwrap_or(args);
             for ((source, site), &span) in &callee.receivers {
-                let origins = source.resolve_with(args, self.paths, &|index, output, values| {
-                    self.overlay_argument(
-                        index.and_then(|i| inputs.get(i)),
-                        values,
-                        Sources::new(),
-                        output,
-                    )
-                });
+                let origins = self.instantiate(source, inputs, args);
                 for origin in origins {
                     self.receivers.entry((origin, *site)).or_insert(span);
                 }
@@ -99,13 +176,7 @@ impl<'a> Trace<'a, '_> {
             }
         }
         if let [incoming, seed, ..] = args
-            && self.functions.get(id).is_some_and(|f| f.native_map_into)
-            && !self.shapes.alternatives(&inputs[1].ty).is_empty()
-            && self
-                .shapes
-                .alternatives(&inputs[1].ty)
-                .iter()
-                .all(|&ty| matches!(self.shapes.get(ty), Some(crate::shapes::Shape::Map(..))))
+            && collects_map
         {
             let projection =
                 self.transform(&inputs[2..], &inputs[0], incoming, &args[inputs.len()..]);
@@ -179,15 +250,77 @@ impl<'a> Trace<'a, '_> {
                 } else {
                     s
                 };
-                s.resolve_with(args, self.paths, &|index, output, values| {
-                    self.overlay_argument(
-                        index.and_then(|i| inputs.get(i)),
-                        values,
-                        Sources::new(),
-                        output,
-                    )
-                })
+                self.instantiate(s, inputs, args)
             })
             .collect()
+    }
+}
+
+impl<'a> Trace<'a, '_> {
+    pub(super) fn invoke(
+        &mut self,
+        id: &FunctionId,
+        inputs: &'a [TypedExpr],
+        expr: &'a TypedExpr,
+        vars: &super::BTreeMap<u32, Sources>,
+        subjects: &[Sources],
+    ) -> Sources {
+        #[cfg(feature = "independent")]
+        use super::Source;
+        #[cfg(feature = "independent")]
+        if self.writes.is_some() && self.is_concat(id) {
+            match inputs {
+                [left, right] => {
+                    let left_values = self.visit(left, vars, subjects);
+                    let right_values = self.visit(right, vars, subjects);
+                    return self.join(&[(left, left_values), (right, right_values)]);
+                }
+                [lists] => return Source::flatten(self.visit(lists, vars, subjects)),
+                _ => (),
+            }
+        }
+        let mut args: Vec<_> = inputs
+            .iter()
+            .map(|arg| self.visit(arg, vars, subjects))
+            .collect();
+        if self.functions.get(id).is_some_and(|f| f.native_map_into)
+            && let [_, _, transform] = inputs
+            && let Some(closure) = self.literal(transform)
+            && let Some(captures) = self.captures.get(&std::ptr::from_ref(closure))
+        {
+            args.extend_from_slice(captures);
+        }
+        self.call(id, inputs, &args, expr)
+    }
+}
+
+impl<'a> Trace<'a, '_> {
+    pub(super) fn instantiate(
+        &mut self,
+        source: &super::Source,
+        inputs: &'a [TypedExpr],
+        args: &[Sources],
+    ) -> Sources {
+        use super::super::sources::Operation;
+        source.resolve_with(args, self.paths, &mut |operation| match operation {
+            Operation::Collect(index, output, values) => self.overlay_argument(
+                index.and_then(|i| inputs.get(i)),
+                values,
+                Sources::new(),
+                output,
+            ),
+            #[cfg(feature = "independent")]
+            Operation::Reply(reply) => {
+                let target = super::delivery::Recipient::Parameter(reply.arg, reply.pid_field);
+                let mut values = Sources::new();
+                for recipient in self.recipient_argument(&target, inputs, args) {
+                    values.extend(self.response(recipient, reply.response, reply.depth));
+                }
+                reply
+                    .reply_fields
+                    .into_iter()
+                    .fold(values, |sources, index| super::field(index, &sources))
+            }
+        })
     }
 }

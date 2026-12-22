@@ -55,16 +55,21 @@ impl<'a> Trace<'a, '_> {
             };
             #[cfg(not(feature = "independent"))]
             let values = values.as_slice();
-            let outer = std::mem::take(&mut self.map_fields);
+            let outer = std::mem::take(&mut self.pattern_slots);
             #[cfg(feature = "independent")]
             let prefixes = std::mem::take(&mut self.prefixes);
             let mut shadowed = Vec::new();
             let mut local = vars.clone();
-            let mut variants = BTreeMap::new();
             for check in &clause.checks {
-                if let MatchCheck::Variant { id, value, .. } = check {
+                // Narrowing a nested subject starts a new projection path
+                // at the slot. Save the origins at that point, before
+                // later fields are selected from the narrowed value.
+                if let MatchCheck::Variant { id, value, .. }
+                | MatchCheck::Variants { id, value, .. }
+                | MatchCheck::TupleFields { id, value, .. } = check
+                {
                     let sources = self.visit(value, vars, values);
-                    variants.insert(*id, sources);
+                    self.pattern_slots.insert(*id, sources);
                     continue;
                 }
                 #[cfg(feature = "independent")]
@@ -80,7 +85,7 @@ impl<'a> Trace<'a, '_> {
                 {
                     let roots = self.visit(value, vars, values);
                     let keys = self.visit(key, vars, values);
-                    self.map_fields
+                    self.pattern_slots
                         .insert(*id, lookup(&roots, &keys, self.paths));
                     continue;
                 }
@@ -89,16 +94,7 @@ impl<'a> Trace<'a, '_> {
                 }
             }
             for (version, value) in &clause.bindings {
-                // A guard on {:ok, mod} can rebind mod to a variant
-                // slot whose input is the payload, not the whole pair.
-                let origins = if let ExprKind::CaseValue { steps, .. } = &value.kind
-                    && let [super::MatchStep::Variant(slot)] = steps.as_slice()
-                    && let Some(sources) = variants.get(slot)
-                {
-                    sources.clone()
-                } else {
-                    self.visit(value, &local, values)
-                };
+                let origins = self.visit(value, &local, values);
                 local.insert(*version, origins);
                 let assigned = match &value.kind {
                     ExprKind::CaseValue { subject, steps } if steps.is_empty() => &inputs[*subject],
@@ -115,7 +111,7 @@ impl<'a> Trace<'a, '_> {
                 self.visit(guard, &local, values);
             }
             returned.extend(self.visit(&clause.body, &local, values));
-            self.map_fields = outer;
+            self.pattern_slots = outer;
             #[cfg(feature = "independent")]
             {
                 self.prefixes = prefixes;

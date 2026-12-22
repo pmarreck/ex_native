@@ -220,25 +220,8 @@ sed -i 's/:map, %{callback: MyApp.First/:map, %{callback: Missing.Stale/' snapsh
 for variant in sent sent_missing; do
   mkdir "$variant"
   cp -r seed/{lib,config,mix.exs} "$variant/"
-  cat >"$variant/lib/main.ex" <<'EX'
-defmodule MyApp.First do
-  use GenServer
-  @impl true
-  def init(label), do: {:ok, {:first, label}}
-end
-defmodule MyApp.Second do
-  use GenServer
-  @impl true
-  def init(label), do: {:ok, {:second, label}}
-end
-defmodule MyApp do
-  def start(mod, label) do
-    {:ok, pid} = GenServer.start(mod, label)
-    IO.inspect(:sys.get_state(pid))
-    GenServer.stop(pid)
-  end
-  def copied do
-    opts = Application.fetch_env!(:my_app, :map)
+  sed -i '/opts = Application.fetch_env!/q' "$variant/lib/main.ex"
+  cat >>"$variant/lib/main.ex" <<'EX'
     Application.put_env(:my_app, :map, Map.put(opts, :callback, Missing.Later))
     Application.put_env(:my_app, :other, opts)
     Application.put_env(:my_app, :other, %{callback: MyApp.Second, retries: 1})

@@ -514,20 +514,10 @@ impl Analyzer<'_> {
         reason: TypedExpr,
         span: &Span,
     ) -> Result<Result<(Type, ExprKind), TypedExpr>, Diagnostic> {
-        self.exception_struct_raise_with_info(reason, span, false)
-    }
-
-    pub(super) fn exception_struct_raise_with_info(
-        &mut self,
-        reason: TypedExpr,
-        span: &Span,
-        error_info: bool,
-    ) -> Result<Result<(Type, ExprKind), TypedExpr>, Diagnostic> {
         self.exception_struct_raise_at(
             reason,
             span,
             self.source_origin().map(super::RaiseOrigin::Call),
-            error_info,
         )
     }
 
@@ -536,7 +526,6 @@ impl Analyzer<'_> {
         reason: TypedExpr,
         span: &Span,
         origin: Option<super::RaiseOrigin>,
-        error_info: bool,
     ) -> Result<Result<(Type, ExprKind), TypedExpr>, Diagnostic> {
         let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(reason.ty).cloned() else {
             if self.may_be_exception(reason.ty) {
@@ -567,7 +556,6 @@ impl Analyzer<'_> {
                 ExprKind::RaiseKeyError {
                     exception: Box::new(reason),
                     origin,
-                    error_info,
                 },
             )));
         }
@@ -595,7 +583,6 @@ impl Analyzer<'_> {
                         message: RaisedMessage::Builtin(message),
                         exception: Box::new(reason),
                         origin,
-                        error_info,
                     },
                 )));
             }
@@ -643,7 +630,6 @@ impl Analyzer<'_> {
                 message: RaisedMessage::Callback(instance, ty),
                 exception: Box::new(reason),
                 origin,
-                error_info,
             },
         )))
     }

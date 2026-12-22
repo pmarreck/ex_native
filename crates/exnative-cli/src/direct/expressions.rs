@@ -166,7 +166,7 @@ pub(super) fn expression(
                     let [left, right] = args else {
                         return Err("invalid assignment".into());
                     };
-                    super::updates::bind(left, right, refs);
+                    super::updates::bind(left, right, &span, refs);
                     super::remote::bind_child(left, right, refs);
                     super::remote::bind(&mut refs.directories, left, right, |_, module| {
                         module.map_or(super::remote::Directory::Global, |m| {
@@ -196,6 +196,7 @@ pub(super) fn expression(
                         forms,
                         &span,
                         refs.frame_file.as_deref(),
+                        &refs.literals,
                         &mut refs.call_warnings,
                     );
                     Node::Case {
@@ -301,7 +302,7 @@ pub(super) fn expression(
                             }
                             if module == "erlang"
                                 && name == "error"
-                                && let Some((message, error_info)) = super::handlers::raised(args)
+                                && let Some(message) = super::handlers::raised(args)
                             {
                                 let node = Node::Raise {
                                     message: Box::new(expression(
@@ -310,7 +311,6 @@ pub(super) fn expression(
                                         &span,
                                         refs,
                                     )?),
-                                    error_info,
                                 };
                                 return Ok(Expr { id, span, node });
                             }

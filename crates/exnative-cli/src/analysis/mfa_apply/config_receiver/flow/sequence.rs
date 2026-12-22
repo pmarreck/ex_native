@@ -10,6 +10,7 @@ type Site = *const TypedExpr;
 // The same batch expression can write several distinct settings. Preserve
 // each complete list even if it has no members to trace through a call.
 mod copies;
+mod entry;
 mod handlers;
 mod insertions;
 mod list;
@@ -180,7 +181,12 @@ impl<'a> Proof<'a> {
                     {
                         relevant.insert(id.clone());
                     }
-                    ExprKind::Call(callee, _) | ExprKind::TailCall { target: callee, .. } => {
+                    ExprKind::Call(callee, args)
+                    | ExprKind::TailCall {
+                        target: callee,
+                        args,
+                        ..
+                    } if entry::may_enter(program, callee, args) => {
                         callers
                             .entry(callee.clone())
                             .or_default()
@@ -290,7 +296,10 @@ impl<'a> Proof<'a> {
     fn visit(&mut self, e: &TypedExpr, mut after: Demand) -> Option<Demand> {
         let site = std::ptr::from_ref(e);
         match &e.kind {
-            ExprKind::Block(items) => {
+            // A projection evaluates the complete tuple before selecting
+            // one field, including calls inside a local OTP registration.
+            ExprKind::Project { value, .. } => after = self.visit(value, after)?,
+            ExprKind::Block(items) | ExprKind::Tuple(items) => {
                 for item in items.iter().rev() {
                     after = self.visit(item, after)?;
                 }
@@ -409,6 +418,41 @@ impl<'a> Proof<'a> {
                 };
                 after = self.protected(body, normal, &handlers)?;
             }
+            // Without a deadline, start waits for init/1. Other callbacks
+            // may run concurrently, so require them and any directory
+            // callbacks to leave this setting alone. Keep the pre-start
+            // demand for a skipped init. If a later read could observe a
+            // partial update on failure, protected declines the proof.
+            ExprKind::GenServerStart(plan)
+                if plan.options.timeout.as_ref().is_none_or(
+                    |timeout| matches!(&timeout.kind, ExprKind::Atom(name) if name == "infinity"),
+                ) && e.children().all(|child| {
+                    std::ptr::eq(child, &plan.init)
+                        || std::ptr::eq(child, &plan.argument)
+                        || plan
+                            .options
+                            .name
+                            .as_ref()
+                            .is_some_and(|name| std::ptr::eq(child, name))
+                        || !self.touches(child)
+                }) =>
+            {
+                let before_init = self.protected(&plan.init, after.clone(), &after)?;
+                after.add(before_init);
+                // Walk backwards. Erlang passes registration first,
+                // while Elixir evaluates the name option after the argument.
+                if !plan.otp
+                    && let Some(name) = &plan.options.name
+                {
+                    after = self.visit(name, after)?;
+                }
+                after = self.visit(&plan.argument, after)?;
+                if plan.otp
+                    && let Some(name) = &plan.options.name
+                {
+                    after = self.visit(name, after)?;
+                }
+            }
             ExprKind::ListAccess(_, value) => after = self.visit(value, after)?,
             ExprKind::ListEndpoint { list, default, .. } => {
                 // List.first/2 and List.last/2 evaluate both arguments,
@@ -460,9 +504,10 @@ impl<'a> Proof<'a> {
         let mut effect = false;
         expr.walk(&mut |e| {
             effect |= match &e.kind {
-                ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. } => {
-                    self.relevant.contains(id)
-                }
+                ExprKind::Call(id, args)
+                | ExprKind::TailCall {
+                    target: id, args, ..
+                } => self.relevant.contains(id) && entry::may_enter(self.program, id, args),
                 ExprKind::EnvBatchWrite { cells, .. } => cells.iter().any(|(c, _)| *c == self.cell),
                 ExprKind::EnvWrite { cell, .. } => *cell == self.cell,
                 ExprKind::EnvRead { cell, .. } if *cell == self.cell => {

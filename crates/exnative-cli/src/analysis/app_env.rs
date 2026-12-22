@@ -43,6 +43,7 @@ pub(super) use cell::{ReceiverOrigins, ReceiverSource};
 pub struct LocalDispatch {
     pub(super) uses: BTreeMap<(super::FunctionId, String), BTreeSet<String>>,
     pub origins: BTreeSet<WrittenAtom>,
+    pub(super) callback_tags: BTreeMap<String, Diagnostic>,
     // An unguarded fetch cannot dispatch a numeric update. Prove
     // the original field is still the only reaching value.
     pub(super) startup_only: BTreeMap<(usize, String), Diagnostic>,

@@ -9,7 +9,55 @@ use exnative_expander::{
 };
 use exnative_syntax::term::Term;
 
-fn predicate(expr: &Term) -> Option<(bool, String)> {
+use crate::direct::variable;
+use std::collections::BTreeMap;
+
+pub(in crate::direct) struct BoundLiteral {
+    pub(in crate::direct) value: Value,
+    // Only an actual literal assignment justifies printing an origin.
+    // An alias may carry the same value through a different expression.
+    pub(in crate::direct) origin: Option<(Span, String)>,
+}
+type Bindings = BTreeMap<u32, BoundLiteral>;
+
+fn bound_predicate(
+    operand: &Term,
+    bindings: &Bindings,
+    file: Option<&str>,
+    span: &Span,
+) -> Option<(Value, String)> {
+    let (name, at, _) = triple(operand)?;
+    if is_true(at, "generated") {
+        return None;
+    }
+    let name = atom(name)?;
+    let binding = bindings.get(&variable(operand)?)?;
+    let (site, source) = binding.origin.as_ref()?;
+    let ty = match &binding.value {
+        Value::Atom(_) => source.as_str(),
+        Value::Int(_) | Value::Big(_) => "integer()",
+        Value::Float(_) => "float()",
+        Value::Binary(_) => "binary()",
+        _ => return None,
+    };
+    let file = file
+        .filter(|_| site.file == span.file)
+        .unwrap_or(&site.file);
+    Some((
+        binding.value.clone(),
+        format!(
+            "\nwhere \"{name}\" was given the type:\n\n    # type: {ty}\n    # from: {file}:{}:{}\n    {name} = {source}\n",
+            site.line, site.column
+        ),
+    ))
+}
+
+fn predicate(
+    expr: &Term,
+    bindings: &Bindings,
+    file: Option<&str>,
+    span: &Span,
+) -> Option<(bool, String, String)> {
     let (head, at, args) = triple(expr)?;
     let (dot, _, target) = triple(head)?;
     let [module, name] = list(target)? else {
@@ -21,16 +69,25 @@ fn predicate(expr: &Term) -> Option<(bool, String)> {
     }
     let name = atom(name)?;
     if name == "not" {
-        let (result, text) = predicate(operand)?;
-        return Some((!result, format!("not {text}")));
+        let (result, text, note) = predicate(operand, bindings, file, span)?;
+        return Some((!result, format!("not {text}"), note));
     }
-    if !name.starts_with("is_") || !literal(operand) {
+    if !name.starts_with("is_") {
+        return None;
+    }
+    let mut origin = String::new();
+    if variable(operand).is_none() && !literal(operand) {
         return None;
     }
     // For unary type tests only the outer constructor matters. Never
     // evaluate an expression inside a container, or mistake a call's
     // three-element syntax tuple for a runtime tuple.
     let value = match operand {
+        term if variable(term).is_some() => {
+            let (value, note) = bound_predicate(term, bindings, file, span)?;
+            origin = note;
+            value
+        }
         term if meta::is_literal(term) => Value::from_term(term)?,
         Term::List { .. } => Value::list(vec![]),
         Term::Tuple(pair) if pair.len() == 2 => Value::tuple(vec![]),
@@ -43,7 +100,11 @@ fn predicate(expr: &Term) -> Option<(bool, String)> {
     let result = exnative_eval::erlang::call(name, vec![value])
         .ok()?
         .as_boolean()?;
-    Some((result, format!("{name}({})", quoted::to_string(operand)?)))
+    Some((
+        result,
+        format!("{name}({})", quoted::to_string(operand)?),
+        origin,
+    ))
 }
 
 fn literal(term: &Term) -> bool {
@@ -69,12 +130,13 @@ pub(in crate::direct) fn check(
     forms: &[Term],
     span: &Span,
     relative_file: Option<&str>,
+    bindings: &Bindings,
     out: &mut Vec<Diagnostic>,
 ) {
     if is_true(meta, "generated") {
         return;
     }
-    let Some((result, expression)) = predicate(subject) else {
+    let Some((result, expression, note)) = predicate(subject, bindings, relative_file, span) else {
         return;
     };
     if let Some(marker) = get(meta, "type_check") {
@@ -82,7 +144,7 @@ pub(in crate::direct) fn check(
             && let Some((_, at, _)) = triple(subject)
         {
             out.push(warning(at, span, format!(
-                "the following conditional expression:\n\n    {expression}\n\nwill always evaluate to:\n\n    {result}\n"
+                "the following conditional expression:\n\n    {expression}\n\nwill always evaluate to:\n\n    {result}\n{note}"
             )));
         }
         return;
@@ -243,4 +305,48 @@ end"#;
     assert!(find(5).ends_with("    # type: false\n    # from: labels.ex:5:7\n    other\n"));
     assert!(find(12).contains("\n    _other ->\n"));
     assert!(!find(12).contains("# from:"));
+}
+
+#[test]
+fn report_the_assignment_of_the_tested_version_only() {
+    let source = r#"defmodule Bound do
+  def test(input) do
+    value = :ok
+    first = if is_integer(value), do: :bad, else: :ok
+    value = input
+    second = if is_integer(value), do: :yes, else: :no
+    {first,second}
+  end
+  def other(value), do: if(is_atom(value), do: :yes, else: :no)
+  def changed(input) do
+    value = input
+    first = if is_integer(value), do: :yes, else: :no
+    value = 7
+    {first, if(not is_integer(value), do: :bad, else: :ok)}
+  end
+end"#;
+    let program = crate::direct::lower("bound.ex", source, Some(Default::default())).unwrap();
+    let mut warnings = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .collect::<Vec<_>>();
+    warnings.sort_by_key(|w| w.span.as_ref().unwrap().line);
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0].span.as_ref().unwrap().line, 4);
+    assert_eq!(
+        warnings[0].message,
+        "the following conditional expression:\n\n    is_integer(value)\n\nwill always evaluate to:\n\n    false\n\nwhere \"value\" was given the type:\n\n    # type: :ok\n    # from: bound.ex:3:11\n    value = :ok\n"
+    );
+    assert_eq!(warnings[1].span.as_ref().unwrap().line, 14);
+    assert!(
+        warnings[1]
+            .message
+            .contains("not is_integer(value)\n\nwill always evaluate to:\n\n    false")
+    );
+    assert!(
+        warnings[1]
+            .message
+            .ends_with("# type: integer()\n    # from: bound.ex:13:11\n    value = 7\n")
+    );
 }

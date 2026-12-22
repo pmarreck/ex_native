@@ -133,6 +133,7 @@ impl Analyzer<'_> {
         bindings: impl Iterator<Item = (u32, usize, &'s [MatchStep])>,
         checks: &[MatchCheck],
         value: &TypedExpr,
+        #[cfg(feature = "independent")] prior: Option<(&TypedExpr, &crate::wire::Expr)>,
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
         // Cells are allocated lazily. A list can be bound before the
@@ -146,7 +147,10 @@ impl Analyzer<'_> {
         #[cfg(feature = "independent")]
         let update = self.map_update(value);
         #[cfg(feature = "independent")]
-        let callback = self.callback_input(value);
+        let callback = self.callback_input(value).or_else(|| {
+            let (previous, rhs) = prior?;
+            self.received_callback(previous, rhs, value)
+        });
         #[cfg(feature = "independent")]
         let has_fields = callback.is_some()
             || keywords.is_some()
