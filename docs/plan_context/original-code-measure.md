@@ -39,18 +39,6 @@ reached definitions for which the frontend cannot establish a trace,
 including definitions loaded from cached BEAMs. This distinction keeps
 missing trace evidence from counting as an observed zero.
 
-`tests/original-code/measure.sh` summarizes all four measures and the
-unmeasured definitions for every program the project check emits. New
-project fixtures enter the summary automatically. The script fails if
-a report lacks any required evidence field, and when a measure that has
-reached zero across the corpus rises: any library function or adapted
-adapter in any program. Injected definitions, observed macro expansions
-and untraced functions have not reached zero, so they are reported but not
-yet enforced. Controls in `tests/suite/project-artifacts.sh` show the
-summary rejecting a library function and an adapted adapter and accepting an
-injected definition. The Phoenix probe remains
-outside the project summary.
-
 The r479 project report covers 32 programs. It records zero library
 functions or adapted adapters, six injected definitions, 77 observed
 stock macro expansions, and 57 reached functions without a trace.
@@ -62,9 +50,37 @@ controls reject reports with an observed stock macro, an adapted
 definition, an injected definition, an unmeasured function or missing
 evidence. See [the collection milestone](own-stdlib.md).
 
-### Project enforcement on December 18, 2026
+### Project enforcement
 
-Extend original-code enforcement to the wider project corpus, resolve
-unmeasured macro expressions in reached definitions, and ratchet injected
-definitions and macro expansions once they reach zero; library functions and
-adapted adapters fail the project summary since dfab644.
+The project check now requires a complete report for every program.
+The December 18 comparison covered 152 ordinary programs in each of
+the default and safe profiles. Both had zero library functions,
+injected definitions, adapted adapters, stock macro expansions and
+unmeasured definitions. The Phoenix probe remains outside this summary.
+
+The stock compiler runs a positive control in the supervised OTP
+fixture. Its runtime configuration must expand Kernel.if/2 exactly
+once. The aggregate checks the exact program, entry, trace and absence
+of other original code. It requires this control once and retains its
+report in `original-code/stock-control.json` alongside the independent
+summary. An ordinary program with the same directory name still counts.
+
+`tests/original-code/measure.sh` rejects every nonempty source category,
+including unknown categories. Missing fields, malformed counts and
+unmeasured functions also fail. The controls in
+`tests/suite/project-artifacts.sh` exercise each failure, including
+a missing, duplicate or contaminated stock control.
+
+The independent compiler checks the final reachable definitions before
+emission on both targets. It reports the offending function for original
+code, a stock expansion or missing evidence. Unreachable definitions do
+not enter the report. Explicit frame comparisons and the separate stock
+compiler retain their own measurement paths.
+
+The direct frontend constructs definitions with an empty stock expansion
+record because its compiler inputs exclude the stock frontend. The
+provenance check catches a contradictory report. The separate Nix input
+check verifies the dependency boundary. All 248 project source packages
+and diagnostics matched byte for byte with the guard enabled. In a
+separate fault injection build, each target accepted a clean entry and
+rejected the three contaminated entries before writing Rust.

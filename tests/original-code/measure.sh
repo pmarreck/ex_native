@@ -30,11 +30,17 @@ for program in "$@"; do
         report=$out/reach.json
         name=$target:$entry
     fi
-    # A report without the field is an error, not a count of zero.
-    jq -ce --arg name "$name" '
-        if (.original | type) == "object"
-            and (.original_macro_expansions | type) == "object"
-            and (.unmeasured_macro_functions | type) == "array"
+    # Require one complete report. Empty buckets and nonpositive counts
+    # cannot certify a zero result or cancel evidence from another entry.
+    jq -cse --arg name "$name" '
+        def names: type == "array" and all(.[]; type == "string" and length > 0);
+        def bucket: type == "object" and length > 0 and
+            all(.[]; type == "number" and . > 0 and floor == .);
+        if length != 1 then error("missing or malformed original-code evidence") else .[0] end |
+        if (.entry | type == "string" and length > 0)
+            and (.original | type == "object" and all(.[]; names and length > 0))
+            and (.original_macro_expansions | type == "object" and all(.[]; bucket))
+            and (.unmeasured_macro_functions | names)
         then {
             program: $name, entry,
             original: (.original | map_values(length)),
@@ -63,12 +69,13 @@ jq -r '
     (.sources[:15][] | "  \(.source): \(.functions) in \(.programs) programs"),
     "Macro expansions in reached functions: \(.macro_expansions) observed, \(.unmeasured_macro_functions) functions lack an expansion trace",
     "The Phoenix probe is outside this report."' "$out/summary.json" | tee "$out/report.txt"
-# Library functions and adapted adapters have reached zero across the
-# project corpus, so a program that reaches either fails the suite. Injected
-# definitions and macro expansions have not reached zero yet.
-jq -e '.library_functions == 0 and .adapted_adapters == 0' "$out/summary.json" > /dev/null || {
-    jq -r '.sources[] | select((.source | startswith("library:")) or (.source | startswith("adapted:")))
-        | "  \(.source): \(.functions) in \(.programs) programs"' "$out/summary.json" >&2
-    printf 'original library functions or adapted adapters rose above zero\n' >&2
+# Check every source, including categories introduced after this gate.
+jq -e '.programs > 0 and .sources == [] and .macro_expansions == 0 and
+    .unmeasured_macro_functions == 0' "$out/summary.json" > /dev/null || {
+    jq -r 'select(.original != {} or .macro_expansions != 0 or .unmeasured_macro_functions != 0)
+        | "  \(.program) (\(.entry)): \(.macro_expansions) expansions, \(.unmeasured_macro_functions) unmeasured functions"' \
+        "$out/programs.jsonl" >&2
+    jq -r '.sources[] | "  \(.source): \(.functions) in \(.programs) programs"' "$out/summary.json" >&2
+    printf 'expected complete zero-original-code evidence for every project program\n' >&2
     exit 1
 }

@@ -14,6 +14,7 @@ pub enum EtsOperation {
     Delete,
     DeleteObject,
     Match,
+    MatchObject,
     MatchDelete,
     Select,
     SelectMany,
@@ -38,6 +39,7 @@ impl EtsOperation {
             ("delete", 2) => Some(Self::Delete),
             ("delete_object", 2) => Some(Self::DeleteObject),
             ("match", 2) => Some(Self::Match),
+            ("match_object", 2) => Some(Self::MatchObject),
             ("match_delete", 2) => Some(Self::MatchDelete),
             ("select", 2) => Some(Self::Select),
             ("select_count", 2) => Some(Self::SelectCount),
@@ -63,6 +65,7 @@ impl EtsOperation {
             Self::Delete => "ets.delete/2",
             Self::DeleteObject => "ets.delete_object/2",
             Self::Match => "ets.match/2",
+            Self::MatchObject => "ets.match_object/2",
             Self::MatchDelete => "ets.match_delete/2",
             Self::Select | Self::SelectMany => "ets.select/2",
             Self::SelectCount => "ets.select_count/2",
@@ -154,6 +157,7 @@ impl Analyzer<'_> {
                 Type::ATOM
             }
             EtsOperation::MatchDelete
+            | EtsOperation::MatchObject
             | EtsOperation::Select
             | EtsOperation::SelectCount
             | EtsOperation::SelectDelete => {
@@ -165,7 +169,9 @@ impl Analyzer<'_> {
                     ));
                 }
                 self.record_capability("ets-pattern", operation.name());
-                if operation == EtsOperation::MatchDelete {
+                if operation == EtsOperation::MatchObject {
+                    self.shapes.list(self.ets_row)
+                } else if operation == EtsOperation::MatchDelete {
                     Type::ATOM
                 } else {
                     self.record_capability("ets-match-spec", operation.name());
@@ -289,7 +295,7 @@ impl Analyzer<'_> {
         Ok((
             self.shapes.list(Some(projection)),
             ExprKind::Ets(EtsCall {
-                operation: EtsOperation::Select,
+                operation: EtsOperation::Match,
                 args,
                 rows: Vec::new(),
                 reference,

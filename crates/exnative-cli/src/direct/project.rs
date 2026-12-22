@@ -1,5 +1,6 @@
 //! Load a local project without starting Mix or reading its build products.
 mod configuration;
+mod headers;
 mod manifest;
 mod resources;
 pub(super) mod runtime;
@@ -70,6 +71,7 @@ struct Graph {
     config_path: PathBuf,
     optional: BTreeMap<String, Vec<String>>,
     paths: BTreeMap<String, PathBuf>,
+    header_apps: BTreeMap<String, BTreeSet<String>>,
     active: BTreeSet<PathBuf>,
     units: Vec<Unit>,
     specs: Vec<ApplicationSpec>,
@@ -118,6 +120,7 @@ impl Graph {
         self.active.insert(root.clone());
         self.paths.insert(app.clone(), root.clone());
         let mut selected = BTreeSet::new();
+        let mut header_apps = BTreeSet::from([app.clone()]);
         for dep in &manifest.deps {
             let name = &dep.app;
             if !selected.insert(name) {
@@ -131,7 +134,9 @@ impl Graph {
             // Compile-only dependencies still provide modules, resources
             // and application defaults, even when absent from startup.
             self.load(&root.join(&dep.path), Some(name), &dep.profile)?;
+            header_apps.extend(self.header_apps[&dep.app].iter().cloned());
         }
+        self.header_apps.insert(app.clone(), header_apps);
         let mut sources = BTreeSet::new();
         for path in manifest.paths {
             let dir = root.join(path);
@@ -177,7 +182,7 @@ impl Graph {
             let relative = utf8(path.strip_prefix(&root).map_err(|e| e.to_string())?)?.to_owned();
             let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
             let forms = if path.extension().is_some_and(|e| e == "erl") {
-                erlang_module(&path, &file, &text)?
+                erlang_module(&path, &file, &text, self, &app)?
             } else {
                 let (forms, warnings) = super::parse_source(&file, &text)?;
                 if expected.is_none() {
@@ -478,9 +483,15 @@ pub(super) fn bootstrap(out: &mut Compilation, file: &str, metadata: bool) -> Re
 // The shared expander provides Kernel imports to Elixir source. An
 // Erlang definition must never accidentally turn into one of those
 // macros or a special form. Reject collisions until namespaces split.
-fn erlang_module(path: &Path, file: &str, text: &str) -> Result<Term, String> {
+fn erlang_module(
+    path: &Path,
+    file: &str,
+    text: &str,
+    graph: &Graph,
+    app: &str,
+) -> Result<Term, String> {
     use exnative_expander::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS, SPECIAL_FORMS, contains};
-    let module = exnative_syntax::erlang::module(text).map_err(|e| format!("{file}:{e}"))?;
+    let module = headers::parse(graph, app, path, text).map_err(|e| format!("{file}:{e}"))?;
     if path.file_stem().and_then(|s| s.to_str()) != Some(module.name.as_str()) {
         return Err(format!("{file}: Erlang module must match its filename"));
     }

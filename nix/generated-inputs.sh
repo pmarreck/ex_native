@@ -24,7 +24,16 @@ for control in "$@"; do
 done
 comm -23 "$work/generated" "$work/controls" >"$work/programs"
 test -s "$work/programs"
-bash "$walker" "$work/programs" >"$work/inputs"
+# The independent test runner also generates and compiles programs inside
+# its sandbox. Follow those inputs even when no package has its own drv.
+grep -E '/[a-z0-9]{32}-exnative-independent-source-.+[.]drv$' "$closure" >"$work/matches" || test "$?" = 1
+sort -u "$work/matches" >"$work/runners"
+if [[ ! -s $work/runners ]]; then
+  echo "Missing independent source test builds" >&2
+  exit 1
+fi
+cat "$work/programs" "$work/runners" >"$work/roots"
+bash "$walker" "$work/roots" >"$work/inputs"
 forbidden='elixir|erlang|exnative-(compiled-frontend|frontend|parser-oracle|parser-alias-join-frames|expander-recordings|evaluator-recordings|erlang-reference-project)'
 grep -E "/[a-z0-9]{32}-($forbidden)(-|[.])" "$work/inputs" >"$work/rejected" || test "$?" = 1
 if [[ -s $work/rejected ]]; then
@@ -33,3 +42,4 @@ if [[ -s $work/rejected ]]; then
   exit 1
 fi
 echo "$(wc -l <"$work/programs") generated programs have independent build inputs. Verified both stock map controls."
+echo "$(wc -l <"$work/runners") independent source test builds have independent inputs."

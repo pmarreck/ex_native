@@ -262,6 +262,11 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     program
         .verify_configuration_receivers(&project, &definitions)
         .map_err(|error| (1, error.source_excerpt(&options.source, json)))?;
+    // Explicit frame comparisons use the same analyzer and report their own provenance.
+    #[cfg(feature = "independent")]
+    if options.frontend_frame.is_none() {
+        direct::verify_independent(&program.reachability).map_err(internal)?;
+    }
     // Warnings about the program's own source, after the frontend's; captured
     // library code is compiled without them, as Elixir's precompiled library is.
     let mut warnings = frontend_warnings;

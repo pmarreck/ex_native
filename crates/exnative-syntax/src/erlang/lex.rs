@@ -5,13 +5,20 @@ use super::{Result, Term};
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Token<'a> {
     pub text: &'a str,
-    line: usize,
+    pub(super) line: usize,
+    pub(super) ends_form: bool,
+    pub(super) header: Option<&'a str>,
     column: usize,
 }
 
-impl Token<'_> {
+impl<'a> Token<'a> {
+    pub(super) fn substitute(self, text: &'a str) -> Self {
+        Self { text, ..self }
+    }
+    // Based integers use physical adjacency even after macro tokens
+    // acquire the line and column of their invocation.
     pub fn adjacent(&self, other: Token<'_>, distance: usize) -> bool {
-        self.line == other.line && self.column + self.text.len() + distance == other.column
+        self.text.as_ptr().wrapping_add(self.text.len() + distance) == other.text.as_ptr()
     }
     pub fn error(&self, problem: impl std::fmt::Display) -> String {
         let found = if self.text.is_empty() {
@@ -19,7 +26,11 @@ impl Token<'_> {
         } else {
             self.text
         };
-        format!("{}:{}: {problem}, found {found}", self.line, self.column)
+        let place = format!("{}:{}: {problem}, found {found}", self.line, self.column);
+        match self.header {
+            Some(path) => format!("{path}:{place}"),
+            None => place,
+        }
     }
 
     pub fn meta(&self) -> Term {
@@ -45,7 +56,7 @@ impl Token<'_> {
         matches!(self.text.as_bytes().first(), Some(b'A'..=b'Z' | b'_'))
     }
 
-    pub fn atom(&self) -> Option<&str> {
+    pub fn atom(&self) -> Option<&'a str> {
         if self.text.starts_with('\'') {
             return self.text.get(1..self.text.len().checked_sub(1)?);
         }
@@ -119,7 +130,9 @@ pub(super) fn tokens(mut input: &str) -> Result<Vec<Token<'_>>> {
                 .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@'))
                 .count(),
             b'0'..=b'9' => input.bytes().take_while(u8::is_ascii_digit).count(),
-            b'\'' | b'"' => {
+            b'"' => super::strings::scan(input, |_| ())
+                .map_err(|error| format!("{line}:{column}: {error}"))?,
+            b'\'' => {
                 let end = input[1..]
                     .bytes()
                     .position(|c| c == first || matches!(c, b'\\' | b'\n'));
@@ -131,8 +144,8 @@ pub(super) fn tokens(mut input: &str) -> Result<Vec<Token<'_>>> {
                 end + 2
             }
             _ if first.is_ascii_punctuation() => [
-                "=:=", "=/=", "->", "=<", ">=", "==", "/=", "++", "--", "||", "<-", "<<", ">>",
-                ":=", "=>", "<=",
+                "...", "::", "=:=", "=/=", "->", "=<", ">=", "==", "/=", "++", "--", "||", "<-",
+                "<<", ">>", ":=", "=>", "<=",
             ]
             .into_iter()
             .find(|op| input.starts_with(op))
@@ -140,12 +153,30 @@ pub(super) fn tokens(mut input: &str) -> Result<Vec<Token<'_>>> {
             _ => return Err(format!("{line}:{column}: unsupported Erlang token")),
         };
         let (text, rest) = input.split_at(width);
-        result.push(Token { text, line, column });
-        column += text.chars().count();
+        let ends_form = text == "."
+            && rest
+                .as_bytes()
+                .first()
+                .is_none_or(|c| c.is_ascii_whitespace() || *c == b'%');
+        result.push(Token {
+            text,
+            line,
+            column,
+            ends_form,
+            header: None,
+        });
+        if let Some((prefix, last)) = text.rsplit_once('\n') {
+            line += 1 + prefix.bytes().filter(|b| *b == b'\n').count();
+            column = 1 + last.chars().count();
+        } else {
+            column += text.chars().count();
+        }
         input = rest;
     }
     result.push(Token {
         text: "",
+        ends_form: false,
+        header: None,
         line,
         column,
     });

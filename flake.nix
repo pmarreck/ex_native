@@ -1128,13 +1128,28 @@
         diff -ru ${erlangManifestOracle} ${independentErlangManifest}
         touch "$out"
       '';
+      # Use the locked Hex archive directly. The complete Phoenix dependency
+      # tree invokes Mix and cannot be an input of the Rust compilation.
+      telemetrySource = let
+        line = pkgs.lib.findFirst (pkgs.lib.hasPrefix "  \"telemetry\":") (throw "missing telemetry lock")
+          (pkgs.lib.splitString "\n" (builtins.readFile ./tests/phoenix/mix.lock));
+        parts = builtins.match ''.*:telemetry, "([^"]+)", .*"hexpm", "([0-9a-f]{64})"}.*'' line;
+        archive = pkgs.fetchurl {
+          url = "https://repo.hex.pm/tarballs/telemetry-${builtins.elemAt parts 0}.tar";
+          sha256 = builtins.elemAt parts 1;
+        };
+      in pkgs.runCommand "exnative-telemetry-source" {} ''
+        mkdir "$out"
+        tar -xf ${archive} contents.tar.gz
+        tar -xzf contents.tar.gz --strip-components=1 -C "$out" src/telemetry_app.erl src/telemetry_sup.erl src/telemetry_pt.erl src/telemetry_ets.erl src/telemetry_handler_table.erl src/telemetry_test.erl src/telemetry.hrl
+      '';
       independentErlangFunctions = independentTest "erlang-functions" ./tests/m0/independent-erlang-functions.sh
-        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex}" "";
+        "${./tests/erlang/translation_basics.erl} rust ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${telemetrySource} ${beam.erlang.src}/lib/kernel/include/logger.hrl" "";
       erlangFunctionsOracle = pkgs.runCommand "exnative-erlang-functions-oracle" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
       } ''
-        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex}
+        bash ${./tests/m0/independent-erlang-functions.sh} ${./tests/erlang/translation_basics.erl} oracle ${./tests/erlang/translation_effects.erl} ${./tests/project/gen-server/otp_counter.erl} ${./tests/project/gen-server/monitored.ex} ${telemetrySource}
       '';
       erlangSourceComparison = pkgs.runCommand "exnative-erlang-source-comparison" {} ''
         diff -ru ${erlangFunctionsOracle} ${independentErlangFunctions}
@@ -1152,7 +1167,7 @@
       # Isolate independent source checks so a project test does not
       # rebuild the standalone programs or exercise the VM oracle.
       independentTest = name: script: arguments: result:
-        pkgs.runCommand "exnative-independent-${name}" {
+        pkgs.runCommand "exnative-independent-source-${name}" {
         # Publish generated Elixir separately from the tested programs.
         # The comparison reads these sources only after compilation has
         # succeeded without an Elixir executable.
@@ -1231,8 +1246,25 @@
         sed 's/4294967295/4294967296/' last-delay.ex >wide-delay.ex
         sed 's/4294967295/-1/' last-delay.ex >negative-delay.ex
         sed 's/shutdown: :infinity/type: :supervisor/;s/shutdown: :brutal_kill/type: :worker/' "$file" >implicit-delay.ex
+        # Both delay cases succeed. A stale substitution must not turn
+        # either check into a second run of the unchanged fixture.
+        changed() {
+          test -s "$1" && test -s "$2" || exit 1
+          if cmp -s "$1" "$2"; then
+            echo "Unchanged supervisor variant $2" >&2
+            exit 1
+          else
+            test "$?" = 1 || exit 1
+          fi
+        }
+        for variant in wrong-start wrong-id wrong-policy last-delay implicit-delay; do
+          changed "$file" "$variant.ex"
+        done
+        changed last-delay.ex wide-delay.ex
+        changed last-delay.ex negative-delay.ex
         file=${./tests/project/gen-server/supervisor-init.ex}
         sed '/def start_link(input), do:/d' "$file" >missing-arity.ex
+        changed "$file" missing-arity.ex
       '';
       projectSourceArgs = [
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
@@ -1595,6 +1627,7 @@
             wasiCompiler wasiCompilerBundle wasiSourceApplication
             cliPreference runtimeCodeEvidence
             applications.hello applications.calls applications.puts
+            independentStandalone independentProjects independentEnumerable
             independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest erlangNativeApplication
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
@@ -6207,7 +6240,7 @@
         cp "$report" "$out/reachability.json"
       '';
       etsTablesApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_tables"
-        "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; };
+        "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
       etsLookupDefaultApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_lookup_default"
         "NativeEtsLookupDefaultContract.main/0" { actorVendor = actorBigintVendor; };
       etsTablesEvidence = compareReferenceWith {
@@ -6235,7 +6268,7 @@
           (.adapters | has("ets.new/2") and has("ets.insert/2") and has("ets.insert_new/2") and has("ets.lookup/2") and
             has("ets.lookup_element/3") and has("ets.member/2") and has("ets.take/2") and
             has("ets.delete/2") and has("ets.delete_object/2") and has("ets.info/2") and
-            has("ets.match/2") and has("ets.match_delete/2") and has("ets.select/2") and
+            has("ets.match/2") and has("ets.match_object/2") and has("ets.match_delete/2") and has("ets.select/2") and
             has("ets.select_count/2") and has("ets.select_delete/2"))
         ' "$report"
         cp "$report" "$out/reachability.json"
@@ -6332,6 +6365,7 @@
         bash ${./tests/suite/check.sh} ${./test} ${./.push-checks} ${./tests/suite/fake-nix.sh}
         bash ${./tests/suite/project-artifacts.sh} ${./tests/project/aggregate.sh} ${./tests/original-code/measure.sh}
         bash ${./tests/suite/independent-build.sh} ${./tests/m0/independent-build.sh}
+        bash ${./tests/suite/generated-inputs.sh} ${./nix/generated-inputs.sh}
         touch "$out"
       '';
       mixPortReuseCheck = pkgs.runCommand "exnative-mix-port-reuse-check-helper" {

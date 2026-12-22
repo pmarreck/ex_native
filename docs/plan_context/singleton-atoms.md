@@ -856,15 +856,38 @@ gen_server startup track the callback separately from registration and state.
 The via directory is also a receiver across inline, locally saved, forwarded
 and helper-returned forms. The key stays data. Spawn and timer calls preserve
 module roles across forwarding, with the function atom specialized
-separately. Keep atom sets out of emitted Rust
+separately. Keep atom sets out of emitted Rust.
 
 ### Literal tracking and instance sharing on December 18, 2026
 
-Track literal atom sets through joins and returns in C5. Share function
-instances by representation. All 146 entry points produced identical packages
-and unchanged restart counts. The first wider comparison passed on 1,626
-generated trees. Finish the comparisons for shared helpers and literal
-tracking before enabling consumers.
+The 146 entry points produced identical packages and the same 134
+analysis restarts. The earlier atom and shared helper comparisons
+each matched generated Rust in 1,626 pairs across 439 checks.
+
+The literal join and return comparison stopped at the first difference
+in Base64. A second pass checked the complete paired inventory. Of
+1,626 pairs, 1,612 matched byte for byte. Seven programs differed in
+both profiles. Reviewing every changed line identified four causes.
+
+- Base64, path handling and two process I/O programs gained twelve
+  duplicate error arms per profile. The catch layout fix below removes
+  the duplicate conversions.
+- A missing atom in the map iterator example caused a scan and key
+  encoding for every stored entry. A union key can use direct lookup
+  when it contains the query's storage layout. Keep the fallback for
+  compatible composite keys with different representations.
+- String splitting renumbered three tuple types and their corresponding
+  union alternatives. Each caught term still maps to its original
+  payload type.
+- Unicode rescue reordered two groups of three distinct downcasts.
+  The type and payload pairing stayed the same.
+
+All seven programs passed separate pinned comparisons in both profiles
+after the fixes. The map regression requires two direct lookups for
+present and absent atom keys. The previous compiler emitted a scan for
+the absent one. These results cover the comparison milestone. Each
+new consumer of atom knowledge still needs its own verification.
+
 
 ### Saved scanner requests and registry callbacks
 
@@ -938,3 +961,17 @@ capture. Only the callback configuration path is a receiver. The
 independent native output agreed with pinned Elixir. Negative probes
 still reject a missing configured owner, an unrestricted selector and
 three mismatched captures after an export query.
+
+### Catch layouts
+
+The wider literal comparison found repeated Rust match arms for errors.
+For example, two distinct atom sets in the second field of a tagged tuple
+can reach the same exception handler. The analyzer needs both inputs when
+joining the reason types. The emitter only needs one conversion for each
+error kind and storage layout. Keep the join inputs and index the runtime
+variants by representation.
+
+A focused regression saw three arms for two tuple reasons and one atom
+reason. Both targets now emit a plan with one tuple arm and one atom arm.
+The existing collection and project comparisons still test the actual
+values delivered by the error handlers.

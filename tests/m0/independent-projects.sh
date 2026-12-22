@@ -147,7 +147,27 @@ erlang_error() {
   grep -F 'dependency.erl:' stderr
 }
 erlang_error '-module(other).' 'Erlang module must match its filename'
-erlang_error '-module(dependency). -include("other.hrl").' 'unsupported Erlang attribute'
+erlang_error '-module(dependency). -include("other.hrl").' 'missing Erlang header other.hrl'
+erlang_error '-module(dependency). -include_lib("absent/include/other.hrl").' 'unknown Erlang header application absent'
+erlang_error '-module(dependency). -include("/other.hrl").' 'expected relative Erlang .hrl path'
+printf '%s\n' '-define(OUTSIDE, 99).' >outside.hrl
+erlang_error '-module(dependency). -include("../../outside.hrl").' 'Erlang header outside application'
+mkdir -p project/include project/packages/helper/include
+ln -s ../../outside.hrl project/include/link.hrl
+erlang_error '-module(dependency). -include("link.hrl").' 'unsupported Erlang header link'
+ln -s ../.. project/include/links
+erlang_error '-module(dependency). -include("links/outside.hrl").' 'unsupported Erlang header link'
+printf '%s\n' '-include("recursive.hrl").' >project/include/recursive.hrl
+erlang_error '-module(dependency). -include("recursive.hrl").' 'Erlang include depth exceeded'
+printf '%s\n' '-include("../../outside.hrl").' >project/packages/helper/include/bad.hrl
+erlang_error '-module(dependency). -include_lib("project_helper/include/bad.hrl").' 'Erlang header outside application'
+grep -F 'helper/include/bad.hrl:1:' stderr
+# A selected local application can supply records and nested headers.
+printf '%s\n' '-define(ANSWER, 42).' >project/packages/helper/include/value.hrl
+printf '%s\n' '-include("value.hrl"). -record(result, {value = ?ANSWER}).' >project/packages/helper/include/data.hrl
+printf '%s\n' '-module(dependency). -include_lib("project_helper/include/data.hrl").' \
+  '-export([answer/0]). answer() -> #result{}.' >project/src/dependency.erl
+exn check project --native
 erlang_error '-module(dependency). -export([missing/1]).' 'missing exported function missing/1'
 erlang_error '-module(dependency). f() -> inspect(ok).' 'undefined Erlang function inspect/1'
 erlang_error '-module(dependency). inspect(X) -> X.' 'conflicts with an Elixir import'

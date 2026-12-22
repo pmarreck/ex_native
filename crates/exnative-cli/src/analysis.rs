@@ -8722,7 +8722,7 @@ impl Analyzer<'_> {
     ) -> Result<CatchErrorLayout, Diagnostic> {
         let sources = &effects.errors;
         let mut tagged = vec![(Type::ATOM, None)];
-        let mut variants = Vec::with_capacity(sources.len());
+        let mut variants = BTreeMap::new();
         for &key in sources {
             let source = key.map(TypeKey::ty);
             let (layout, tag) = match source {
@@ -8775,13 +8775,17 @@ impl Analyzer<'_> {
                     (term, None)
                 }
             };
-            variants.push((source, layout));
+            // Inference needs every reason, including distinct atom sets.
+            // The runtime unpacks a reason by error kind and Rust layout.
+            variants
+                .entry(source.map(|ty| self.shapes.repr(ty)))
+                .or_insert((source, layout));
             tagged.push((layout, tag));
         }
         let joined = self.shapes.union_with_tags(tagged);
         Ok(CatchErrorLayout {
             reason: self.catch_input(effects, None, joined),
-            variants,
+            variants: variants.into_values().collect(),
         })
     }
 

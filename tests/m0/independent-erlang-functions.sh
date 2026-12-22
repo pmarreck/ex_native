@@ -8,15 +8,88 @@ cp "$1" project/src/translation_basics.erl
 cp "$3" project/src/translation_effects.erl
 cp "$4" project/src/otp_counter.erl
 cp "$5" project/lib/server_crashes.ex
-cat >project/mix.exs <<'EX'
+cp "$6"/telemetry_{app,sup,pt,ets,handler_table,test}.erl "$6"/telemetry.hrl project/src/
+if [[ $2 == rust ]]; then
+  # Expose only the pinned header as an explicit local source dependency.
+  # The reference build resolves the same include via its installed OTP.
+  mkdir -p project/kernel/include
+  cp "$7" project/kernel/include/logger.hrl
+  cat >project/kernel/mix.exs <<'EX'
+defmodule KernelHeaders.MixProject do
+  use Mix.Project
+  def project, do: [app: :kernel, version: "10.6.3"]
+end
+EX
+  cat >project/mix.exs <<'EX'
+defmodule Folding.MixProject do
+  use Mix.Project
+  def project do
+    [app: :folding, version: "0.1.0", erlc_paths: ["extra", "src"],
+     deps: [{:kernel, path: "kernel", runtime: false}]]
+  end
+end
+EX
+else
+  cat >project/mix.exs <<'EX'
 defmodule Folding.MixProject do
   use Mix.Project
   def project, do: [app: :folding, version: "0.1.0", erlc_paths: ["extra", "src"]]
 end
 EX
+fi
+mkdir project/include
+cat >project/extra/record_fill.erl <<'ERL'
+-module(record_fill).
+-include_lib("kernel/include/logger.hrl").
+-record(refs, {a, b, c}).
+-export([distinct/0, lookup/2, location/2]).
+-dialyzer({nowarn_function, unused/0}).
+unused() -> unused.
+location(_, _) ->
+    #{mfa := MFA, file := File, line := Line} = ?LOCATION,
+    {MFA, File, Line}.
+lookup(Table, Key) ->
+    F = fun telemetry_pt:list_for_event/2,
+    F(Table, Key).
+distinct() ->
+    #refs{a=A, b=B, c=C} = #refs{_=make_ref()},
+    {A =/= B, A =/= C, B =/= C}.
+ERL
+cat >project/include/definitions.hrl <<'ERL'
+-ifndef(DEFINED).
+-define(DEFINED, true).
+-include("value.hrl").
+-record(shared, {id = ?ID :: integer() | '_', value :: provider:item() | '_'}).
+-define(ORIGIN, {?MODULE, ?LINE}).
+-type context() :: #{event := event_name(), callback := fun((event_name()) -> ok)}.
+-type event_name() :: [atom(), ...].
+-export_type([context/0, event_name/0]).
+-endif.
+ERL
+printf '%s\n' '-define(ID, 16#2A).' >project/include/value.hrl
 cat >project/extra/bindings.erl <<'ERL'
 -module(bindings).
+-include("definitions.hrl").
+-include("../include/definitions.hrl").
+-export([header/0,text/0,release/0,lookup/1]).
 -export([joined/1,compare/2,closure/2,reraised/1,filters/1,edge_filters/1]).
+header() -> {?ORIGIN, #shared{}}.
+text() ->
+    {"a\n" """
+      b\n
+      """ "c", ?LINE}.
+-if(?OTP_RELEASE > 28).
+-define(BRANCH, future).
+-elif(?OTP_RELEASE >= 27).
+-define(BRANCH, current).
+-else.
+-define(BRANCH, older).
+-endif.
+release() -> {?OTP_RELEASE, ?BRANCH}.
+lookup(R) ->
+    try {R#shared.id, R#shared.value, #shared.id, #shared.value}
+    catch error:{badrecord, Bad} -> {bad, Bad}
+    end.
 
 joined(N) ->
     Value = case N of
@@ -78,6 +151,25 @@ defmodule AlternateCounter do
 end
 defmodule Folding do
   def main do
+    IO.inspect(:otp_counter.preprocessed(1))
+    IO.inspect(:bindings.header())
+    IO.inspect(:record_fill.location(:a, :b))
+    IO.inspect({:text, :bindings.text() == {[97, 10, 98, 92, 110, 99], 10}})
+    IO.inspect(:bindings.release())
+    IO.inspect(:bindings.lookup({:shared, 9, :field}))
+    IO.inspect(:bindings.lookup({:other, 9, :field}))
+    IO.inspect(:bindings.lookup({:shared, 9}))
+    IO.inspect({:telemetry_shutdown, :telemetry_app.stop(:state)})
+    table = %{[:a] => [{:handler, :id, [:a], :f, :config}]}
+    IO.inspect({:persist, :telemetry_pt.persist(table)})
+    IO.inspect({:found, :telemetry_pt.list_for_event(table, [:a])})
+    IO.inspect({:captured, :record_fill.lookup(table, [:a]) == Map.fetch!(table, [:a])})
+    IO.inspect({:upgrade, :telemetry_handler_table.code_change(:old, :state, [])})
+    IO.inspect({:missing, :telemetry_pt.list_for_event(table, [:b])})
+    IO.inspect({:telemetry_supervisor, :telemetry_sup.init([]) ==
+      {:ok, {%{strategy: :one_for_one, intensity: 1, period: 5},
+             [%{id: :telemetry_handler_table, start: {:telemetry_handler_table, :start_link, []},
+                restart: :permanent, shutdown: 5000, type: :worker, modules: [:telemetry_handler_table]}]}}})
     tree = {4, {2, :b, {1, :a, nil, nil}, {4, :d, {3, :c, nil, nil}, nil}}}
     IO.inspect(:gb_trees.lookup(0, {0, nil}))
     IO.inspect(:gb_trees.lookup(1, tree))
@@ -170,6 +262,32 @@ defmodule Folding do
   end
 
   def messages do
+    ref = make_ref()
+    expected = {[:alpha, :beta], ref, %{value: 42}, %{tag: :event}}
+    sent = :telemetry_test.handle_event([:alpha, :beta], %{value: 42}, %{tag: :event},
+      %{dest_pid: self(), ref: ref})
+    delivered = receive do
+      message -> message === expected
+    after
+      0 -> false
+    end
+    IO.inspect({:event, sent === expected, delivered})
+    IO.inspect({:refs, :record_fill.distinct()})
+    table = :ets.new(:events, [:set])
+    IO.inspect({:empty, :ets.match_object(table, :_)})
+    row = {:handler, :id, [:alpha, :beta], :f, :config}
+    true = :ets.insert(table, row)
+    IO.inspect({:all_events, :telemetry_ets.list_by_prefix(table, []) == [row]})
+    IO.inspect({:prefix, :telemetry_ets.list_by_prefix(table, [:alpha]) == [row]})
+    IO.inspect({:exact, :telemetry_ets.list_by_prefix(table, [:alpha, :beta]) == [row]})
+    IO.inspect({:long, :telemetry_ets.list_by_prefix(table, [:alpha, :beta, :gamma])})
+    IO.inspect({:miss, :telemetry_ets.list_by_prefix(table, [:beta])})
+    IO.inspect({:repeated, :ets.match_object(table, {:handler, :"$1", :_, :"$1", :_})})
+    same = {:handler, :id, [:alpha, :beta], :id, :config}
+    true = :ets.insert(table, same)
+    IO.inspect({:same, :ets.match_object(table, {:handler, :"$1", :_, :"$1", :_}) == [same]})
+    true = :ets.delete(table)
+    IO.inspect({:deleted, :telemetry_ets.list_by_prefix(table, [])})
     IO.inspect(:translation_effects.echo(42))
     IO.inspect(:translation_effects.echo(:accepted))
     IO.inspect(:translation_effects.echo({:inner, 7}))
@@ -189,11 +307,30 @@ for target in native actor; do
     oracle) (cd project && mix run --no-start --no-compile -e 'Folding.main()') >"$out/$target" ;;
     rust)
       exn emit-rust project "--$target" --out-dir "$target"
+      jq -e '.original == {} and .original_macro_expansions == {} and
+        .unmeasured_macro_functions == [] and
+        (.functions | has("record_fill.lookup/2") and has("telemetry_pt.list_for_event/2") and
+          has("telemetry_handler_table.code_change/3"))' "$target/reachability.json" >/dev/null
       build_independent_program "$target"
       env -i PATH=/unavailable "$target/target/debug/exnative-application" >"$out/$target"
       ;;
     *) exit 2 ;;
   esac
+  grep -Fx '{:otp_counter, {5, 42}, 45, :current}' "$out/$target"
+  grep -Fx '{{:bindings, 6}, {:shared, 42, :undefined}}' "$out/$target"
+  grep -Fx '{:text, true}' "$out/$target"
+  grep -Fx '{28, :current}' "$out/$target"
+  grep -Fx '{9, :field, 2, 3}' "$out/$target"
+  grep -Fx '{:bad, {:other, 9, :field}}' "$out/$target"
+  grep -Fx '{:bad, {:shared, 9}}' "$out/$target"
+  grep -Fx '{:telemetry_shutdown, :ok}' "$out/$target"
+  grep -Fx '{:persist, :error}' "$out/$target"
+  grep -Fx '{:found, [{:handler, :id, [:a], :f, :config}]}' "$out/$target"
+  grep -Fx '{:missing, []}' "$out/$target"
+  grep -Fx '{:telemetry_supervisor, true}' "$out/$target"
+  grep -Fx "{:captured, true}" "$out/$target"
+  grep -Fx '{{:record_fill, :location, 2}, ~c"extra/record_fill.erl", 8}' "$out/$target"
+  grep -Fx "{:upgrade, {:ok, :state}}" "$out/$target"
   grep -Fx '{:result, {2, 3}}' "$out/$target"
   grep -Fx '{:result, :none}' "$out/$target"
   grep -Fx '{:second, :other, 7}' "$out/$target"
@@ -224,6 +361,13 @@ if [[ $2 == oracle ]];then
   (cd project && mix run --no-start --no-compile -e 'Folding.messages()') >"$out/messages"
 else
   exn emit-rust project --entry Folding.messages/0 --actor --out-dir messages
+  jq -e '.original == {} and .original_macro_expansions == {} and
+    .unmeasured_macro_functions == [] and
+    (.functions | has("telemetry_ets.list_by_prefix/2") and
+      has("telemetry_test.handle_event/4") and
+      has("telemetry_ets.match_pattern_for_prefix/1")) and
+    (.functions | has("record_fill.distinct/0") and (has("record_fill.unused/0") | not)) and
+    (.adapters | has("ets.match_object/2"))' messages/reachability.json >/dev/null
   build_independent_program messages
   env -i PATH=/unavailable messages/target/debug/exnative-application >"$out/messages"
 fi
@@ -231,6 +375,17 @@ grep -Fx "{:echoed, 42}" "$out/messages"
 grep -Fx "{:echoed, :accepted}" "$out/messages"
 grep -Fx "{:echoed, {:inner, 7}}" "$out/messages"
 grep -Fx '{:left, {:other, 1}}' "$out/messages"
+grep -Fx '{:all_events, true}' "$out/messages"
+grep -Fx '{:prefix, true}' "$out/messages"
+grep -Fx '{:exact, true}' "$out/messages"
+grep -Fx '{:long, []}' "$out/messages"
+grep -Fx '{:miss, []}' "$out/messages"
+grep -Fx '{:repeated, []}' "$out/messages"
+grep -Fx "{:refs, {true, true, true}}" "$out/messages"
+grep -Fx "{:event, true, true}" "$out/messages"
+grep -Fx "{:empty, []}" "$out/messages"
+grep -Fx "{:same, true}" "$out/messages"
+grep -Fx "{:deleted, []}" "$out/messages"
 
 # A server defined and started in Erlang handles requests from both
 # languages. Compare every worker count to the same pinned reference.

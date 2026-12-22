@@ -51,6 +51,19 @@ impl Parser<'_> {
         ))
     }
     pub(super) fn anonymous(&mut self, token: Token<'_>) -> Result<Term> {
+        if self.peek().atom().is_some() {
+            // A literal remote reference is a capture, never a call to
+            // the named function while constructing the fun.
+            let module = self.name()?;
+            let separator = self.peek();
+            self.require(":")?;
+            let (function, arity) = self.signature("/")?;
+            let target = separator.remote(Term::atom(&module), &function, Vec::new());
+            return Ok(token.call(
+                "&",
+                vec![token.call("/", vec![target, Term::int(arity as i64)])],
+            ));
+        }
         if self.peek().variable() {
             return self.recursive_function(token);
         }
@@ -89,6 +102,23 @@ mod tests {
     use crate::{diff::elixir_like, erlang::module};
 
     #[test]
+    fn remote_capture_requires_a_static_signature() {
+        for invalid in [
+            "fun example:name/256",
+            "fun example:name/X",
+            "fun example:F/0",
+            "fun m:name",
+        ] {
+            assert!(
+                module(&format!("-module(m). f()->{invalid}.")).is_err(),
+                "{invalid}"
+            );
+        }
+        let parsed = module("-module(m). f()->fun remote:call/2.").unwrap();
+        assert_eq!(parsed.definitions.len(), 1);
+    }
+
+    #[test]
     fn captures_and_parameters_are_separate() {
         let tree =
             module("-module(m). f(X,Y) -> F = fun(X) when X > Y -> X; (_) -> Y end, X = F(Y).")
@@ -104,7 +134,6 @@ mod tests {
 #[cfg(test)]
 mod recursion {
     use crate::{diff::elixir_like, erlang::module};
-
     #[test]
     fn named_functions_have_private_recursion_and_fixed_arity() {
         let tree = module("-module(m). f(L) -> F = fun Loop([], A) -> A; Loop([H|T], A) -> Loop(T,H+A) end, F(L,0).").unwrap();

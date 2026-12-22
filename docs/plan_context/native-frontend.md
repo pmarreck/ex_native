@@ -642,6 +642,13 @@ The compiler dependency check includes the application derivations so
 that adding a VM to their build inputs fails even if the resulting
 executable is self-contained.
 
+Some tests generate and compile programs inside their own build.
+They have no separate program derivation to audit. The dependency
+check also walks every `exnative-independent-source-*` test build.
+That includes the standalone, project and enumerable runners. A fixture
+puts a recorded expansion below a source test to verify rejection.
+The pinned reference stays on a separate branch of the build graph.
+
 The defaults wrapper comes from the Rust expander. Its reachability
 report has no injected stock definition and no stock attribute macros.
 The M1 check requires these fields to be empty and checks the Elixir
@@ -860,10 +867,26 @@ to `:erl_helper.classify/1`. A separate check of the two independent
 builds on 2026-12-16 found 1,351 input derivations and no Elixir,
 Erlang, reference frontend, recorded expansions or oracle derivations.
 
-This reader covers a subset. It rejects includes and other unsupported
-attributes, unsupported calls and names that would resolve to Elixir
-imports. A full OTP or third-party project may require preprocessing,
-other language features or additional runtime support.
+Erlang macros expand in source order before parsing. Definitions may
+overload a name by arity. A replacement uses the definitions visible
+at the invocation and preserves the caller’s module and line number.
+The tests exercise unparenthesized arguments, nested calls, definitions
+in conditional branches, `-undef` and guarded record headers.
+
+The project reader resolves literal `.hrl` paths from the including
+file, application root or include directory. It resolves `-include_lib`
+from the selected local application graph. It rejects links, paths
+outside the application, unknown applications and excessive nesting.
+The reader supports `-ifdef` and `-ifndef`, plus `-if` and `-elif` with
+literal booleans and comparisons of unsigned decimal integers.
+`?OTP_RELEASE` uses the target OTP major version. Unsupported guard
+expressions stop compilation. A skipped branch never evaluates a test
+or loads a header.
+
+Adjacent string literals form a single character list. Ordinary
+strings decode common escapes. Multiline strings preserve backslashes
+and strip the closing delimiter’s indentation. A comparison checks
+the character values and the physical line following the string.
 
 ### Erlang function and process fixtures
 
@@ -1145,6 +1168,13 @@ group. A missing group or a write with no declared coverage still fails
 the check. The initial comparison included 44 distinct variants from
 20 writes, in addition to 160 heredocs. All three parser modes agreed
 with pinned Elixir on those 204 inputs, including seven syntax errors.
+
+The supervisor variants now come from one derivation shared by the
+actor checks and parser corpus. This keeps parser checks independent
+of project compilation. The directory tests also save each appended
+module, both configuration writes and the final configuration file.
+The parser matched pinned Elixir on 315 files in each mode. Seven
+inputs produced syntax errors at the same line and column.
 
 ### Linux SDK build inputs
 
@@ -1583,7 +1613,8 @@ ordinary user-defined attributes, Elixir version requirements, build-time
 imports selected by if, unless, case and cond, computed configuration
 destinations, scoped configuration aliases and project-selected configuration
 paths, nested compile_env reads and application resources in Rust. The build
-graph check covers 1,626 independent generators and verifies both explicit
+graph check covers 1,626 independent generators and 20 source test builds
+across both profiles. It verifies both explicit
 stock map controls separately. All 246 project entries matched the separate
 pinned reference under the default branch policy with external tools
 unavailable during Rust compilation and execution. All 85 project checks
@@ -1622,4 +1653,144 @@ Extend the Rust Erlang reader to third-party dependencies such as cowboy,
 ranch and telemetry. The local erlangdep fixture now matches pinned Mix on
 both targets for six successful entries and five failures. All five
 translation_basics exports and all 18 translation_effects exports have
-comparison cases. Preprocessing and general OTP source remain open
+comparison cases.
+
+The independent Erlang comparison now includes three unchanged modules
+from Telemetry 1.4.3. The archive version and checksum come from the
+Phoenix acceptance lockfile. Fetching the archive directly keeps Mix and
+the VM out of the source build. Both targets and pinned OTP check
+`telemetry_app:stop/1` and the full return value of `telemetry_sup:init/1`,
+including restart limits and the child specification. They also compare
+`telemetry_pt:persist/1` and successful and missing lookups with
+`telemetry_pt:list_for_event/2`. The Rust test supplies the pinned Logger
+header in a local compile-only dependency. The reference resolves it
+through the matching OTP installation. These calls leave application
+startup and the running handler table untested.
+
+On Linux AMD64 the independent Erlang build reached 1,353 derivations.
+The input audit found no VM, Elixir compiler or recorded frontend data.
+All nine output files matched the pinned reference byte for byte. They
+include the actor server and failure cases at one, two and four workers.
+
+The public API and test helper now pass the multiline string scanner.
+Five modules reach `kernel/include/logger.hrl`. Ordinary builds have
+no implicit OTP library path. In an isolated experiment the project
+reader loaded the header from the pinned kernel source as a local
+dependency. All five modules passed its repeated include guard and
+the OTP release test in `telemetry.hrl`. Further work remains.
+
+- `telemetry_pt` runs on both targets. The reader handles the typed
+  fields in `telemetry.hrl`, record field access and field indices.
+- `telemetry_ets` runs public prefix lookups on the actor target.
+- `telemetry_test` runs its message handler on the actor target.
+- `telemetry_handler_table` passes source checks. Both targets run
+  its `code_change/3` callback and compare the result with OTP.
+- `telemetry` expands the logger location macro and passes its local
+  type declarations. Its next unsupported attribute is `-import_lib`.
+
+The two-profile project comparison covered 248 entries in each profile
+after preserving forwarded function names in configured callbacks.
+Registry dispatch and Logger translator calls need both parts of the
+module and function pair. Only the module contributes a receiver.
+
+### Erlang record fields
+
+The source reader recognizes selected built-in and remote zero-argument
+types and singleton atom alternatives. These annotations do not affect
+the tuple representation. A field without a default starts as
+`undefined`. A field index counts from two because the first tuple
+element holds the tag. Both targets match pinned OTP on the indices,
+field values, and the `badrecord` reason for a wrong tag or tuple size.
+
+### Telemetry prefix lookups
+
+The actor comparison calls `telemetry_ets:list_by_prefix/2` on the
+unchanged pinned source. It checks empty, partial, exact, mismatched
+and overlong prefixes and a deleted table. The reachability report
+requires the private pattern builder and the `ets.match_object/2`
+adapter. A separate probe exported only the pattern builder for
+observation on both targets. The empty prefix yields
+`{:handler, :_, :_, :_, :_}`. A two-element prefix replaces the third
+field with `[:alpha, :beta | :_]`.
+
+A bare underscore supplies an expression for every omitted field.
+Three calls to `make_ref/0` must yield distinct references. A field
+named `'_'` is legal. OTP rejects combining it with a bare wildcard
+in either order. A Dialyzer warning suppression checks its target
+without making an unused function reachable.
+
+The ETS comparison covers duplicate rows, exact numeric equality,
+improper lists, repeated variables and invalid map keys in both
+safety profiles. A missing table takes precedence over a malformed
+pattern. The current implementation scans the table, even for a
+known key. Handler registration and deletion, the remaining
+Telemetry modules, Cowboy and Ranch still need end-to-end checks.
+
+### Erlang function attributes
+
+The reader validates literal inline hints and Dialyzer suppressions
+against local definitions. It accepts individual signatures, tuples
+and lists. Unknown options such as parse transforms stop compilation.
+The supported specification grammar checks arity, record names,
+duplicate declarations and singleton type variables. Remote type
+names do not add calls or code dependencies. These checks cover a
+subset of the syntax. They do not perform Dialyzer's type analysis.
+
+### Telemetry handler callbacks
+
+The production source comparison includes the unmodified handler
+module. A separate Erlang fixture creates a literal remote capture of
+`telemetry_pt:list_for_event/2` and invokes it on a persistent table.
+Both native and actor targets must reach the callback, the fixture
+and the captured function. Neither may use original functions, original
+macro expansions or unmeasured macro functions.
+
+Starting the handler and registering events require further work.
+In particular, its ETS table uses the event name at tuple position
+three for its key. Callback results alone do not establish startup,
+concurrent registration or shutdown behavior.
+
+### Event delivery
+
+Six pinned Telemetry modules pass the Rust project reader with a
+declared kernel header. The actor comparison runs the original
+`telemetry_test:handle_event/4`. It checks both the return value of
+send and the delivered tuple against the event, fresh reference,
+measurements and metadata. It also requires the function in the
+reachability report.
+
+The reader validates literal documentation attributes, nonempty list
+types and strict boolean operators in the registration function.
+Strict `and`, `or` and `xor` retain their Erlang operation. Executing
+the registration guard and calling `telemetry:attach_many/4` still
+need backend and source checks.
+
+### Caller metadata in OTP logger macros
+
+Both targets match the pinned `logger.hrl` expansion for
+`record_fill:location/2`. Mix supplies `extra/record_fill.erl` and
+line 8. The original comparison exposed an absolute build path in
+the filename. The project loader now passes the source path relative
+to its application while resolving includes from the canonical path.
+A header macro uses its invocation site. Direct use inside a header
+takes the resolved identity of that header.
+
+The preprocessor expands ordinary macros in the function head before
+counting parameters. A nested anonymous function retains the enclosing
+named function. The reader still rejects quoted function heads and
+`-file` overrides. The source-only API needs a filename for `?FILE`.
+
+### Telemetry type declarations
+
+The reader checks local zero-parameter types and type exports. It
+resolves forward and recursive references at the end of the module.
+The comparison fixture declares a map containing a callback function,
+a nonempty list type and forward references in the shared header.
+OTP permits type declarations after a function but rejects late type
+exports. Undefined names and duplicate declarations fail the check.
+
+On Telemetry 1.4.3 the main module next stops at `-import_lib` on
+line 53. Pinned OTP preserved this ordinary attribute in
+`module_info(attributes)` even when its string named a nonexistent
+file. Keep this separate from `-include_lib`, which loads a header.
+The public attach and execute paths still need independent builds.

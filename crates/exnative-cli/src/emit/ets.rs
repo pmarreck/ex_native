@@ -16,7 +16,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             };
         };
         let specification = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
-        let selected = projected_table(projection, rep);
+        let selected = projected_table(call.operation, projection, rep);
         let collect = dispatch(
             "_ets_arg0",
             call.args[0].ty,
@@ -72,6 +72,20 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
         }
     });
     let operation = match call.operation {
+        EtsOperation::MatchObject => {
+            let pattern = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
+            let selected = table_result(
+                "_actor.select_table(table, || {
+                    ets_pattern_variables(&pattern.0, &mut std::collections::BTreeSet::new())
+                        .map_err(|()| RuntimeError::BifArgument(\"\"))
+                }, |(), object, row| ets_pattern_matches(&pattern.0, object).then(|| row.clone()))",
+            );
+            if rep.ets_row.is_some() {
+                format!("let pattern = {pattern}; List::from_values({selected}?.into_iter())")
+            } else {
+                format!("let pattern = {pattern}; let _ = {selected}?; ()")
+            }
+        }
         EtsOperation::Lookup | EtsOperation::Take => {
             let runtime = if call.operation == EtsOperation::Lookup {
                 "lookup_table"
@@ -117,10 +131,10 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             );
             format!("let pattern = {pattern}; {delete}?; \"true\"")
         }
-        EtsOperation::Select => {
+        EtsOperation::Match | EtsOperation::Select => {
             let specification = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
             if let Some(projection) = call.projection {
-                let selected = projected_table(projection, rep);
+                let selected = projected_table(call.operation, projection, rep);
                 return format!(
                     "let table = {table};
                      let input = {specification};
@@ -176,17 +190,25 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             ));
             format!("if {insert} {{ \"true\" }} else {{ \"false\" }}")
         }
-        EtsOperation::New | EtsOperation::SelectMany | EtsOperation::Match => {
+        EtsOperation::New | EtsOperation::SelectMany => {
             unreachable!("handled separately")
         }
     };
     format!("let table = {table}; {operation}")
 }
 
-fn projected_table(projection: Type, rep: Representation<'_>) -> String {
+fn projected_table(operation: EtsOperation, projection: Type, rep: Representation<'_>) -> String {
+    // match/2 synthesizes the guards and body. Only the pattern came
+    // from the caller, so OTP reports badarg without select/2 details.
+    // Parse inside select_table to preserve table error precedence.
+    let parse = if operation == EtsOperation::Match {
+        r#"EtsMatchSpec::parse(&input.0).map_err(|_| RuntimeError::BifArgument(""))"#
+    } else {
+        "EtsMatchSpec::parse(&input.0)"
+    };
     let value = super::ets_projection::decode("term.as_ref()", projection, rep);
     table_result(&format!(
-        "_actor.select_table(table, || EtsMatchSpec::parse(&input.0),
+        "_actor.select_table(table, || {parse},
              |specification, object, _row| specification.evaluate(object)
              .map(|term| {value}.ok_or(RuntimeError::UnsupportedEtsMatchExpression)))"
     ))

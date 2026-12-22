@@ -5,7 +5,7 @@ use super::{Mode, Parser, Result, Term, Token};
 pub(super) fn builtin(name: &str, arity: usize) -> bool {
     matches!(
         (name, arity),
-        ("node" | "self", 0)
+        ("node" | "self" | "make_ref", 0)
             | (
                 "is_atom"
                     | "is_binary"
@@ -33,7 +33,10 @@ pub(super) fn builtin(name: &str, arity: usize) -> bool {
                     | "error",
                 1
             )
-            | ("put" | "element" | "map_get" | "is_map_key" | "error", 2)
+            | (
+                "process_flag" | "put" | "element" | "map_get" | "is_map_key" | "error",
+                2
+            )
             | ("apply", 3)
     )
 }
@@ -50,7 +53,8 @@ fn infix(text: &str) -> Option<(u8, u8, &str)> {
         "/=" => (4, 5, "!="),
         "=<" => (4, 5, "<="),
         "++" | "--" => (5, 5, text),
-        "bxor" => (6, 7, "bxor"),
+        "bxor" | "or" | "xor" => (6, 7, text),
+        "and" => (7, 8, text),
         "+" | "-" => (6, 7, text),
         "*" | "/" | "rem" | "div" => (7, 8, text),
         _ => return None,
@@ -91,7 +95,9 @@ impl<'a> Parser<'a> {
             }
             self.take()?;
             let right = self.expression(next, mode)?;
-            if name == "bxor" {
+            // Strict boolean operators evaluate both arguments. Only andalso
+            // and orelse may lower to the short-circuiting Kernel operators.
+            if matches!(op.text, "bxor" | "and" | "or" | "xor") {
                 left = op.remote(Term::atom("erlang"), name, vec![left, right]);
                 continue;
             }
@@ -122,12 +128,7 @@ impl<'a> Parser<'a> {
             "fun" if mode == Mode::Value => self.anonymous(t),
             "case" | "if" | "try" | "receive" if mode == Mode::Value => self.branch(t),
             "not" | "+" | "-" => Ok(t.call(t.text, vec![self.expression(8, mode)?])),
-            s if s.starts_with('"') => Ok(Term::list(
-                s[1..s.len() - 1]
-                    .chars()
-                    .map(|c| Term::int(c as i64))
-                    .collect(),
-            )),
+            s if s.starts_with('"') => self.string(t),
             s if s.as_bytes()[0].is_ascii_digit() => self.number(t),
             _ if t.variable() => {
                 if t.text.starts_with("__") {
@@ -324,4 +325,21 @@ impl<'a> Parser<'a> {
         }
         Ok(fields)
     }
+}
+
+#[test]
+fn strict_booleans_call_the_erlang_operator() {
+    let body = |expr: &str| {
+        super::module(&format!("-module(t). f() -> {expr}."))
+            .unwrap()
+            .forms
+    };
+    for name in ["and", "or", "xor"] {
+        assert_eq!(
+            body(&format!("true {name} false")),
+            body(&format!("     erlang:'{name}'(true,false)"))
+        );
+    }
+    assert_ne!(body("true and false"), body("true andalso false"));
+    assert_ne!(body("true or false"), body("true orelse false"));
 }

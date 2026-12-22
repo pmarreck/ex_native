@@ -495,7 +495,9 @@ pub(super) fn map_key_call(
         lookup.push('}');
         return lookup;
     }
-    if !shapes.overlaps(source, domain) {
+    // A literal outside the inferred atom set can still use the atom
+    // variant of a union key. Only a different storage layout needs a scan.
+    if !shapes.contains_repr(shapes.alternatives(&domain), source) {
         // A composite query can equal a key whose map uses a fixed Rust
         // layout, for example {a | b, 1} looking up {:a, 1}. Recover the
         // stored key in that layout before using the ordinary map operation.

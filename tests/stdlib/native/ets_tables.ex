@@ -138,6 +138,18 @@ defmodule NativeEtsTablesContract do
       {:zero, :equal, :equal},
       {:nested, [1, :tail], [2]}
     ])
+    # match_object returns each complete stored row, including duplicates,
+    # and reuses variable bindings only within a single candidate.
+    row = {:matching, {1, [2]}, {1, [2]}}
+    IO.inspect(:ets.match_object(table, {:matching, :"$1", :"$1"}) === [row, row])
+    IO.inspect(:ets.match_object(table, {:numeric, :"$1", :"$1"}))
+    IO.inspect(:ets.match_object(table, {:nested, [1 | :_], :_}))
+    IO.inspect(:ets.match_object(table, {:zero, :"$0", :"$0"}))
+    IO.inspect(invalid_match_object(table))
+    IO.inspect(invalid_match_object(:missing_ets))
+    IO.inspect(invalid_match(table))
+    IO.inspect(invalid_match(:missing_ets))
+    IO.inspect(:ets.info(table, :size))
 
     IO.inspect(:ets.match_delete(table, {:matching, :"$1", :"$1"}))
     IO.inspect(:ets.lookup(table, :matching) === [])
@@ -293,6 +305,21 @@ defmodule NativeEtsTablesContract do
       :constant -> [{{:last, :_}, [], [{:const, "selected"}]}]
       _ -> []
     end
+  end
+
+  # The table lookup precedes validation of map pattern keys.
+  defp invalid_match(table) do
+    _ = :ets.match(table, {:other, :_, %{:"$1" => :_}})
+    :unexpected_acceptance
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp invalid_match_object(table) do
+    _ = :ets.match_object(table, {:other, :_, %{:"$1" => :_}})
+    :unexpected_acceptance
+  rescue
+    error in ArgumentError -> Exception.message(error)
   end
 
   defp invalid_select(table, spec) do

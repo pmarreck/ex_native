@@ -21,6 +21,8 @@ mod map_paths;
 use expressions::expression;
 mod patterns;
 mod project;
+mod provenance;
+pub(crate) use provenance::verify_independent;
 #[cfg(test)]
 mod protocol_tests;
 pub(crate) use project::runtime::{BootValue, BootWrite};
