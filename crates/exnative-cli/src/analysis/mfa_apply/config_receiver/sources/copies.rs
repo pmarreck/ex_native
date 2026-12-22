@@ -66,8 +66,10 @@ impl Source {
                 // Positional projections already followed a restored
                 // list to its original rows. Replaying it as a keyword
                 // lookup would lose the selected position and getter.
-                if matches!(position, Some(Position::Row(_)))
-                    && paths.row_sources.contains_key(cell)
+                if matches!(
+                    position,
+                    Some(Position::Row(_) | Position::RowCollected(..))
+                ) && paths.row_sources.contains_key(cell)
                     && matches!(value, Self::Cell(from, None, path, _) if from == cell && path.is_empty())
                 {
                     continue;
@@ -80,15 +82,16 @@ impl Source {
                 }
                 let mut incoming = Sources::from([value.clone()]);
                 for (depth, key) in keys.iter().enumerate() {
+                    let step_pos = match position {
+                        Some(pos @ (Position::Collected(_) | Position::RowCollected(..))) => {
+                            pos.is_collected(depth).then_some(Position::Collected(1))
+                        }
+                        Some(Position::Every(at)) => (depth == at).then_some(Position::Every(0)),
+                        other => (depth == 0).then_some(other).flatten(),
+                    };
                     incoming = incoming
                         .into_iter()
-                        .flat_map(|source| {
-                            source.copied_field(
-                                key,
-                                if depth == 0 { position } else { None },
-                                paths,
-                            )
-                        })
+                        .flat_map(|source| source.copied_field(key, step_pos, paths))
                         .collect();
                 }
                 pending.extend(incoming);
@@ -103,34 +106,65 @@ impl Source {
         position: Option<Position>,
         paths: &Paths,
     ) -> Sources {
-        if position == Some(Position::Every) {
+        if let Self::Guarded(tests, inner) = self {
+            return inner
+                .copied_field(field, position, paths)
+                .into_iter()
+                .filter_map(|v| v.try_guarded(tests.iter().cloned()))
+                .collect();
+        }
+        if let Self::Without(inner, removed, _) = self {
+            let mut next = field.clone();
+            next.removed.extend(removed.iter().cloned());
+            return inner.copied_field(&next, position, paths);
+        }
+        if matches!(position, Some(Position::Every(_))) {
             // A copied middle value is invisible to endpoint lookups.
             // A loop must still check the original setting it came from.
             let mut rows = Sources::new();
             self.matching_rows(field, paths, &mut rows);
             return rows;
         }
-        let collected = position == Some(Position::Collected);
+        let collected = position.is_some_and(|p| p.is_collected(0));
+        if collected && let Self::LocalPairs(rows) = self {
+            return Self::local_pairs_omitted(rows, &field.key, &field.removed, true)
+                .then_some(Self::Unknown)
+                .into_iter()
+                .collect();
+        }
         if let Self::Member(name, _, _, side) = self {
-            if field.removed.contains(&name.key)
+            if (name.key != Key::Any && field.removed.contains(&name.key))
                 || *side == Side::Each
                 || (collected && *side == Side::First)
             {
                 return Sources::new();
             }
             if collected {
-                return Sources::from([self
+                return self
                     .clone()
                     .on_side(Side::Both)
-                    .project(field.key.clone(), paths)]);
+                    .project(field.key.clone(), paths)
+                    .into_iter()
+                    .collect();
             }
         }
-        if collected && let Self::Cell(index, None, prefix, site) = self {
+        if collected
+            && let Self::Cell(
+                index,
+                prior @ (None
+                | Some(
+                    Position::Collected(_) | Position::Row(_) | Position::RowCollected(..),
+                )),
+                prefix,
+                site,
+            ) = self
+        {
             // Map.new consumes the last duplicate in each possible order.
-            if let Some(keys) = prefix
-                .iter()
-                .map(Selection::literal)
-                .collect::<Option<Vec<_>>>()
+            if prior.is_none()
+                && let Some(keys) = prefix
+                    .iter()
+                    .map(Selection::literal)
+                    .collect::<Option<Vec<_>>>()
                 && let Some(orders) = paths.orders(*index, &keys)
             {
                 let mut rows = Sources::new();
@@ -143,7 +177,7 @@ impl Source {
                             && seen.insert(name)
                             && !field.removed.contains(&key)
                         {
-                            rows.insert(
+                            rows.extend(
                                 Self::Cell(
                                     *index,
                                     Some(Position::Row(offset + i)),
@@ -158,14 +192,22 @@ impl Source {
                 }
                 return rows;
             }
-            return Sources::from([Self::Cell(
-                *index,
-                Some(Position::Collected),
-                prefix.clone(),
-                *site,
-            )
-            .project_without(field.key.clone(), field.removed.clone(), paths)]);
+            let Some(bit) = Position::collected_bit(prefix.len()) else {
+                return Sources::from([Self::Unknown]);
+            };
+            let next_pos = match prior {
+                Some(Position::Row(row)) => Position::RowCollected(*row, bit),
+                Some(Position::RowCollected(row, bits)) => Position::RowCollected(*row, bits | bit),
+                Some(Position::Collected(bits)) => Position::Collected(bits | bit),
+                _ => Position::Collected(bit),
+            };
+            return Self::Cell(*index, Some(next_pos), prefix.clone(), *site)
+                .project_without(field.key.clone(), field.removed.clone(), paths)
+                .into_iter()
+                .collect();
         }
-        Sources::from([self.project_without(field.key.clone(), field.removed.clone(), paths)])
+        self.project_without(field.key.clone(), field.removed.clone(), paths)
+            .into_iter()
+            .collect()
     }
 }

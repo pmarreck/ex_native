@@ -202,7 +202,7 @@ pub(super) fn implementation(
         {
             let mut body = expression(body, id.into(), span, refs)?;
             refs.argument_sites
-                .locate_definition(meta, &body, &mut refs.report);
+                .locate_definition(meta, &mut body, &mut refs.report);
             if let [param] = params.as_slice()
                 && let Node::Receive {
                     clauses,
@@ -226,9 +226,9 @@ pub(super) fn implementation(
             .map(|(i, g)| expression(g, format!("{id}.guard.{i}"), &origin, refs))
             .collect::<Result<_, _>>()?;
         refs.guarded_list = super::call_types::list_guard(guards.as_slice());
-        let body = expression(body, format!("{id}.body"), &origin, refs)?;
+        let mut body = expression(body, format!("{id}.body"), &origin, refs)?;
         refs.argument_sites
-            .locate_definition(meta, &body, &mut refs.report);
+            .locate_definition(meta, &mut body, &mut refs.report);
         lowered.push(Clause {
             patterns,
             guards,

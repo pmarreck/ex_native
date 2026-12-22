@@ -23,6 +23,8 @@ mod map_fields;
 mod maps;
 mod project;
 #[cfg(feature = "independent")]
+mod rebuild;
+#[cfg(feature = "independent")]
 mod sequence;
 #[cfg(feature = "independent")]
 mod server;

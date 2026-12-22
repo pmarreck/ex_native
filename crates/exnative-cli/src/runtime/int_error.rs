@@ -41,6 +41,7 @@ enum RuntimeError {
         message: String,
     },
     Raised(Vec<u8>),
+    ExplicitRuntime(Vec<u8>),
     RaisedArgument(Vec<u8>),
     ExplicitArgument(Vec<u8>),
     Thrown(TransferReason),
@@ -317,6 +318,15 @@ impl RuntimeError {
         message
     }
 
+    fn has_exception_info(&self) -> bool {
+        match self {
+            Self::Raised(_) => true,
+            Self::KeyStruct(error) => error.error_info,
+            Self::Exception(error) => error.error_info,
+            _ => false,
+        }
+    }
+
     fn class(&self) -> Option<&'static str> {
         Some(match self {
             Self::Arithmetic/*exn:arithmetic pattern*/ => "ArithmeticError",
@@ -359,7 +369,7 @@ impl RuntimeError {
             Self::UnicodeConversion { .. } => "UnicodeConversionError",
             Self::EmptyEnumeration => "Enum.EmptyError",
             Self::EnumerableAtom(_) => "Protocol.UndefinedError",
-            Self::Raised(_) => "RuntimeError",
+            Self::Raised(_) | Self::ExplicitRuntime(_) => "RuntimeError",
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_)
@@ -649,7 +659,10 @@ impl std::fmt::Display for RuntimeError {
             Self::UnicodeConversion { message, .. } => {
                 write!(formatter, "** (UnicodeConversionError) {message}")
             }
-            Self::Raised(bytes) | Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => {
+            Self::Raised(bytes)
+            | Self::ExplicitRuntime(bytes)
+            | Self::RaisedArgument(bytes)
+            | Self::ExplicitArgument(bytes) => {
                 let class = self.class().expect("raised exceptions have a class");
                 match std::str::from_utf8(bytes) {
                     Ok(message) => write!(formatter, "** ({class}) {message}"),

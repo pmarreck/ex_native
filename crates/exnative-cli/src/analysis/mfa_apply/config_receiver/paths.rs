@@ -21,12 +21,21 @@ use crate::analysis::{EnvCell, EnvKey, ExprKind, TypedExpr};
 pub(super) struct Path {
     leaf: usize,
     pub(super) position: Option<usize>,
-    pub(super) collected: bool,
+    pub(super) collected: u32,
     start: usize,
     end: usize,
     // A suffix outside the finite projection vocabulary can only
     // select an unknown value. Remember that fact through local calls.
     pub(super) further: bool,
+}
+
+impl Path {
+    pub(super) fn is_collected(self, depth: usize) -> bool {
+        u32::try_from(depth)
+            .ok()
+            .and_then(|d| 1u32.checked_shl(d))
+            .is_some_and(|bit| self.collected & bit != 0)
+    }
 }
 
 #[cfg_attr(feature = "independent", derive(Clone))]
@@ -378,7 +387,7 @@ impl Paths {
         if keys.is_empty() && path.position.is_some() && self.written_lists.contains_key(&index) {
             return "An application write";
         }
-        if path.collected
+        if path.is_collected(keys.len().saturating_sub(1))
             && !path.further
             && let Some(last) = self
                 .collected
@@ -408,7 +417,7 @@ impl Paths {
         {
             return self.row_atoms(index, row);
         }
-        if path.collected
+        if path.is_collected(self.keys(path).len().saturating_sub(1))
             && !path.further
             && let Some(last) = self
                 .collected
@@ -422,13 +431,13 @@ impl Paths {
             && let [prefix @ .., key] = keys
             && let Some(orders) = self.nested.get(&index).and_then(|group| group.get(prefix))
         {
-            return orders.atoms(key, path.position);
+            return orders.atoms(key, path.position, path.is_collected(prefix.len()));
         }
         if !path.further
             && let [key] = keys
             && let Some(variants) = self.optional.get(&index)
         {
-            return variants.atoms(key, path.position);
+            return variants.atoms(key, path.position, path.is_collected(0));
         }
         let position = self.position(index, path);
         let closest = self

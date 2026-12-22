@@ -10,8 +10,11 @@ bad=(missing rejected unbound select_bad written_bad saved_bad)
 for k in "${cases[@]}" "${bad[@]}";do
  mkdir "$k";cp -r "$base/"{config,lib,mix.exs} "$k/"
  t=$k/lib/main.ex
+ # parser corpus: captured config-entries
  echo 'config :my_app, :handler, MyApp.Second' >> "$k/config/config.exs"
+ # parser corpus: captured config-entries
  echo 'config :my_app, :label, Missing.Label' >> "$k/config/config.exs"
+ capture_parser_source config-entries "$k/config/config.exs"
  sed -i '11,20c\    IO.inspect(for {:handler, v} <- Application.get_all_env(:my_app), do: apply(v, :run, [:atom]))' "$t"
  case "$k" in
    filtered|rejected)sed -i '11s/{:handler, v} <- Application.get_all_env(:my_app),/{key, v} <- Application.get_all_env(:my_app), key == :handler,/' "$t";;

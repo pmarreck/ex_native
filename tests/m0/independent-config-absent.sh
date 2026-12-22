@@ -19,8 +19,18 @@ for k in "${cases[@]}" "${bad[@]}";do
     case "$k" in
       present)echo 'config :my_app, :h, MyApp.First' >>"$cfg" ;;
       always)sed -i '10c\    Application.put_env(:my_app, :h, MyApp.Second)' "$t";;
-      runtime)printf 'import Config\nconfig :my_app, :h, MyApp.First\n' >"$k/config/runtime.exs";;
-      optional)printf 'import Config\nif System.get_env("OTHER"), do: config(:my_app, :h, MyApp.First), else: :ok\n' >"$k/config/runtime.exs";;
+      runtime)
+        cat >"$k/config/runtime.exs" <<'EX'
+import Config
+config :my_app, :h, MyApp.First
+EX
+        ;;
+      optional)
+        cat >"$k/config/runtime.exs" <<'EX'
+import Config
+if System.get_env("OTHER"), do: config(:my_app, :h, MyApp.First), else: :ok
+EX
+        ;;
       unused)sed -i '12i\    IO.inspect(mod)\n    mod = MyApp.First' "$t";;
     esac;;
   volatile)sed -i '11s/MyApp.First/String.to_atom(System.get_env("HANDLER", "Elixir.MyApp.First"))/' "$t";;

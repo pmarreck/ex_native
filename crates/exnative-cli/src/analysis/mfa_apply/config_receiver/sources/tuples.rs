@@ -46,7 +46,7 @@ fn select(index: usize, values: &Sources, paths: Option<&super::Paths>) -> Sourc
             Source::Guarded(tests, inner) => select(index, &Sources::from([*inner.clone()]), paths)
                 .into_iter()
                 .next()
-                .map(|value| value.guarded(tests.iter().cloned())),
+                .and_then(|value| value.try_guarded(tests.iter().cloned())),
             Source::Via(directory) if index == 1 => Some(*directory.clone()),
             Source::Fetched(cell) if index == 1 => {
                 Some(Source::Cell(*cell, None, Vec::new(), None))
@@ -68,9 +68,12 @@ fn select(index: usize, values: &Sources, paths: Option<&super::Paths>) -> Sourc
             Source::Cell(..)
             | Source::FieldParameter(..)
             | Source::Entry(..)
-            | Source::Parameter(..) => Some(paths.map_or(Source::Unknown, |paths| {
-                value.project(super::Key::Literal(super::super::tuple_slot(index)), paths)
-            })),
+            | Source::Parameter(..) => match paths {
+                Some(paths) => {
+                    value.project(super::Key::Literal(super::super::tuple_slot(index)), paths)
+                }
+                None => Some(Source::Unknown),
+            },
             _ => Some(Source::Unknown),
         })
         .collect()
@@ -90,11 +93,13 @@ pub(in super::super) fn tuple_field(
 ) -> Sources {
     values
         .into_iter()
-        .map(|source| {
-            source.transform(|source| match source {
-                Source::TupleField(..) | Source::Via(_) if layout.is_none() => Source::Unknown,
-                other if layout.is_some_and(|ty| other.contains_layout(ty)) => Source::Unknown,
-                other => Source::TupleField(index, layout, Box::new(other)),
+        .filter_map(|source| {
+            source.try_transform(|source| {
+                Some(match source {
+                    Source::TupleField(..) | Source::Via(_) if layout.is_none() => Source::Unknown,
+                    other if layout.is_some_and(|ty| other.contains_layout(ty)) => Source::Unknown,
+                    other => Source::TupleField(index, layout, Box::new(other)),
+                })
             })
         })
         .collect()

@@ -1,5 +1,18 @@
 //! Convert the projections reaching a dispatch into concrete configuration paths.
 use super::{BTreeSet, Key, Path, Paths, Position, Selection, Source};
+
+impl Position {
+    pub(in super::super) fn collected_bit(depth: usize) -> Option<u32> {
+        u32::try_from(depth).ok().and_then(|d| 1u32.checked_shl(d))
+    }
+
+    #[cfg(feature = "independent")]
+    pub(in super::super) fn is_collected(self, depth: usize) -> bool {
+        matches!(self, Self::Collected(mask) | Self::RowCollected(_, mask)
+            if Self::collected_bit(depth).is_some_and(|bit| mask & bit != 0))
+    }
+}
+
 impl Source {
     pub(super) fn direct_receivers(&self, paths: &Paths) -> BTreeSet<(usize, Path)> {
         let (index, keys) = match self {
@@ -28,9 +41,13 @@ impl Source {
         if let Self::Cell(_, position, _, _) = self {
             match position {
                 Some(Position::Row(i)) => start.position = Some(*i),
-                Some(Position::Collected) => start.collected = true,
+                Some(Position::Collected(mask)) => start.collected = *mask,
+                Some(Position::RowCollected(i, mask)) => {
+                    start.position = Some(*i);
+                    start.collected = *mask;
+                }
                 #[cfg(feature = "independent")]
-                Some(Position::Every) => (),
+                Some(Position::Every(_)) => (),
                 None => (),
             }
         }
@@ -62,7 +79,7 @@ impl Source {
             .into_iter()
             .map(|path| {
                 #[cfg(feature = "independent")]
-                if let Self::Cell(_, None | Some(Position::Collected), _, Some(site)) = self
+                if let Self::Cell(_, None | Some(Position::Collected(_)), _, Some(site)) = self
                     && let Some(row) = paths.saved_pair(*index, site.addr(), path)
                 {
                     let mut selected = path;

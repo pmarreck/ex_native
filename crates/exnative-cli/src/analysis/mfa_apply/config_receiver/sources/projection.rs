@@ -67,6 +67,7 @@ impl Source {
     pub(in super::super) fn fixed_list_len(&self, paths: &Paths) -> Option<usize> {
         match self {
             Self::ListLength(len) => Some(*len),
+            Self::LocalPairs(rows) => Some(rows.len()),
             Self::Values(Some(row), _) => Some(row.len),
             Self::Cell(cell, None, keys, _) if keys.is_empty() => paths.fixed_length(*cell),
             Self::Window(view, root) if !view.arbitrary => {
@@ -155,7 +156,7 @@ impl Source {
                             key: super::Key::Any,
                             removed: Default::default(),
                         };
-                        let value = Self::Cell(*index, Some(Position::Every), vec![key], *site);
+                        let value = Self::Cell(*index, Some(Position::Every(0)), vec![key], *site);
                         items.extend(super::pair(1, Sources::from([value])));
                     }
                     if let Some(orders) = paths.orders(*index, &[]) {
@@ -223,6 +224,13 @@ impl Source {
                         pick,
                         paths,
                     ));
+                }
+                Self::LocalPairs(rows) => {
+                    for (i, row) in rows.iter().enumerate() {
+                        if pick.includes(Ordinal::new(i, rows.len()), &view) {
+                            items.extend(row.fields.iter().cloned());
+                        }
+                    }
                 }
                 // A generator over a list of lists consumes one layer.
                 // The batch joins all inner lists, so it cannot identify
@@ -293,12 +301,13 @@ impl Source {
                 Self::ListLength(_)
                 | Self::Parameter(..)
                 | Self::Values(..)
+                | Self::LocalPairs(..)
                 | Self::Cell(..)
                 | Self::Without(..) => Some(Self::Window(view.clone(), Box::new(root))),
                 Self::Guarded(tests, inner) => {
                     Self::view(Sources::from([*inner]), view.clone(), paths)
                         .pop_first()
-                        .map(|value| value.guarded(tests))
+                        .and_then(|value| value.try_guarded(tests))
                 }
                 _ => None,
             })

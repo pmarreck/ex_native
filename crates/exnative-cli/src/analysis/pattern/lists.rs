@@ -150,11 +150,7 @@ impl Analyzer<'_> {
                 };
                 if let Some(fields) = &field_layouts {
                     let layout = fields[index];
-                    field = self
-                        .narrow_subject(&field, plan, span, |candidate, shapes| {
-                            shapes.overlaps(layout, candidate)
-                        })
-                        .expect("list facts agree with their storage type");
+                    field = self.narrow_list_field(&field, layout, plan, span);
                 }
                 if !self.pattern(item, &field, plan, scope)? {
                     return Ok(false);

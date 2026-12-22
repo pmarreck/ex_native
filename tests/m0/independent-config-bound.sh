@@ -28,7 +28,11 @@ for k in edited_put edited_merge edited_literal readsecond alias writes rebound 
  case $k in edited_put) seed=put;;edited_merge) seed=merge;;readsecond|labels) seed=values;;esac
  mkdir "$k";cp -r "$seed/"{config,lib,mix.exs} "$k/";t=$k/lib/main.ex
  case $k in
- edited_*)echo 'config :my_app, :map, %{pick: Missing.Startup}' >>"$k/config/config.exs";;
+ edited_*)
+   # parser corpus: captured config-bound
+   echo 'config :my_app, :map, %{pick: Missing.Startup}' >>"$k/config/config.exs"
+   capture_parser_source config-bound "$k/config/config.exs"
+   ;;
  readsecond)sed -i '15s/, k1)/, k2)/' "$t";;
  alias)sed -i '13i\    copied = k1
  13s/, k1 =>/, copied =>/' "$t";;

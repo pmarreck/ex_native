@@ -2241,7 +2241,9 @@ impl Adapter {
             Self::ErlangErrorArgs => "erlang.error/2",
             Self::ErlangReraise => "erlang.raise/3",
             Self::MessageException(RaiseKind::Argument) => "ArgumentError.exception/1",
-            Self::MessageException(RaiseKind::Runtime) => "RuntimeError.exception/1",
+            Self::MessageException(RaiseKind::Runtime | RaiseKind::ExplicitRuntime) => {
+                "RuntimeError.exception/1"
+            }
             Self::NormalizeRaise => "Kernel.Utils.raise/1",
             Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
             Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
@@ -4453,7 +4455,10 @@ pub enum Projection {
 
 pub enum DotFieldAccess {
     Struct,
-    Map { field: MapFieldAccess },
+    Map {
+        field: MapFieldAccess,
+        present: bool,
+    },
     Missing,
     BadMap,
 }
@@ -4668,6 +4673,7 @@ pub enum SystemEnvOp {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RaiseKind {
     Runtime,
+    ExplicitRuntime,
     Argument,
 }
 
@@ -5307,6 +5313,7 @@ pub enum ExprKind {
     RaiseKeyError {
         exception: Box<TypedExpr>,
         origin: Option<RaiseOrigin>,
+        error_info: bool,
     },
     /// The report reads the saved exception only after the raise.
     RaiseException {
@@ -5314,6 +5321,7 @@ pub enum ExprKind {
         message: RaisedMessage,
         exception: Box<TypedExpr>,
         origin: Option<RaiseOrigin>,
+        error_info: bool,
     },
     BadMap {
         value: Box<TypedExpr>,
@@ -5417,6 +5425,7 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
         known: Option<MapFieldAccess>,
+        present: bool,
     },
     MapGetRequired {
         map: Box<TypedExpr>,
@@ -7794,23 +7803,27 @@ impl Analyzer<'_> {
                 (layout, ExprKind::TryStacktrace { stop_before: None })
             }
             Node::Try { .. } => self.try_expression(expr, caller, params)?,
-            Node::Raise { message } => {
+            Node::Raise {
+                message,
+                error_info,
+            } => {
                 let message = self.expression(message, caller, params)?;
                 if message.ty.is_binary() {
                     self.record_capability("raise", "raise RuntimeError");
+                    let kind = if *error_info {
+                        RaiseKind::Runtime
+                    } else {
+                        RaiseKind::ExplicitRuntime
+                    };
                     (
                         Type::ATOM,
-                        ExprKind::Raise(
-                            RaiseKind::Runtime,
-                            Box::new(message),
-                            self.source_origin(),
-                        ),
+                        ExprKind::Raise(kind, Box::new(message), self.source_origin()),
                     )
                 } else {
                     // raise/1 with an exception struct, such as raise %Overdrawn{},
                     // raises that struct through Kernel.Utils.raise/1.
                     let span = message.span.clone();
-                    match self.exception_struct_raise(message, &span)? {
+                    match self.exception_struct_raise_with_info(message, &span, *error_info)? {
                         Ok(lowered) => lowered,
                         Err(message) => {
                             return Err(self.reject(
@@ -8202,10 +8215,10 @@ impl Analyzer<'_> {
                         .as_ref()
                         .map_or(Some(*storage), |fields| fields.get(name).copied());
                     if let Some(field) = field {
-                        // Per-field types narrow a successful lookup. Removing a
-                        // key leaves that storage layout intact, so the lookup
-                        // still has to handle an absent key.
-                        missing_maps.push(member);
+                        let present = known.is_some() && !self.shapes.has_partial_fields(value.ty);
+                        if !present {
+                            missing_maps.push(member);
+                        }
                         values.push(field);
                         DotFieldAccess::Map {
                             field: MapFieldAccess::Map {
@@ -8213,6 +8226,7 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             },
+                            present,
                         }
                     } else {
                         missing_maps.push(member);
@@ -8924,7 +8938,7 @@ impl Analyzer<'_> {
             let (layout, tag) = match source {
                 RawErrorKind::Raised(kind) => {
                     let class = match kind {
-                        RaiseKind::Runtime => "RuntimeError",
+                        RaiseKind::Runtime | RaiseKind::ExplicitRuntime => "RuntimeError",
                         RaiseKind::Argument => "ArgumentError",
                     };
                     (self.exception_shape(class), None)
@@ -9703,7 +9717,7 @@ impl Analyzer<'_> {
         options: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let (class, default) = match kind {
-            RaiseKind::Runtime => ("RuntimeError", "runtime error"),
+            RaiseKind::Runtime | RaiseKind::ExplicitRuntime => ("RuntimeError", "runtime error"),
             RaiseKind::Argument => ("ArgumentError", "argument error"),
         };
         let unsupported = || {
@@ -13114,15 +13128,19 @@ impl Analyzer<'_> {
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
                 if let [Some((domain, storage))] = entries.as_slice()
-                    && let Some(field) = match &key.kind {
-                        ExprKind::Atom(name) => self.known_map_field(&map, name),
+                    && let Some((field, all_keys_present)) = match &key.kind {
+                        ExprKind::Atom(name) => self.known_map_field(&map, name).map(|f| (f, true)),
                         _ => self.computed_map_field(map.ty, key.ty),
                     }
                 {
                     self.record_capability("known-map-field", adapter.name());
-                    // This field can be absent after maps:take or maps:remove.
-                    let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
-                    let result = self.shapes.union([field, fallback]);
+                    let present = all_keys_present && !self.shapes.has_partial_fields(map.ty);
+                    let result = if present {
+                        field
+                    } else {
+                        let fallback = default.as_ref().map_or(Type::ATOM, |value| value.ty);
+                        self.shapes.union([field, fallback])
+                    };
                     return Ok((
                         result,
                         ExprKind::MapGet {
@@ -13134,6 +13152,7 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             }),
+                            present,
                         },
                     ));
                 }
@@ -13156,6 +13175,7 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         default,
                         known: None,
+                        present: false,
                     },
                 )
             }

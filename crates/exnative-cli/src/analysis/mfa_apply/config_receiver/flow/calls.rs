@@ -271,11 +271,18 @@ impl<'a> Trace<'a, '_> {
         {
             match id.name.as_str() {
                 "get_values" => {
+                    if let Some(values) = super::Source::local_values(roots, keys) {
+                        return values;
+                    }
                     return super::Source::values(super::Source::matching_values(
                         roots, keys, false, self.paths,
                     ));
                 }
-                "delete" => return without(roots.clone(), keys),
+                "delete" => {
+                    let mut result = without(roots.clone(), keys);
+                    super::Source::update_pairs(&mut result, keys, None, self.paths.max_list);
+                    return result;
+                }
                 _ => (),
             }
         }
@@ -295,7 +302,19 @@ impl<'a> Trace<'a, '_> {
         if let [roots, keys, fields] = args
             && self.functions.get(id).is_some_and(|f| f.native_keyword_put)
         {
-            return insert(roots.clone(), keys, fields.clone(), layout);
+            let rows = roots.clone();
+            #[cfg(feature = "independent")]
+            let rows = {
+                let mut rows = rows;
+                super::Source::update_pairs(
+                    &mut rows,
+                    keys,
+                    Some((layout, fields)),
+                    self.paths.max_list,
+                );
+                rows
+            };
+            return insert(rows, keys, fields.clone(), layout);
         }
         // The native fetch! helper returns the selected field or raises.
         // Its recursive list walk obscures the projection in its body.
@@ -354,6 +373,13 @@ impl<'a> Trace<'a, '_> {
             && let Some(values) = self.fixed_forwarder(id)
         {
             return values;
+        }
+        #[cfg(feature = "independent")]
+        if self.writes.is_none()
+            && let [list] = args
+            && self.rebuilds_list(id)
+        {
+            return list.clone();
         }
         #[cfg(feature = "independent")]
         let projection = std::cell::OnceCell::new();

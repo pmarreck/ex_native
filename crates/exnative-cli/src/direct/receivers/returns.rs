@@ -30,7 +30,7 @@ type Nodes = Vec<usize>;
 // expression of each branch, excluding conditions and pattern operands.
 // The expanded clause retains the definition line and head column.
 // Use both so adjacent clauses can return the same atom in distinct roles.
-pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Vec<Position>)> {
+pub(super) fn definition_result(line: usize, args: &[Term]) -> Option<(Position, &Term)> {
     let [head, options] = args else { return None };
     let (op, meta, args) = triple(head)?;
     let head_meta = if atom(op) == Some("when") {
@@ -38,11 +38,7 @@ pub(super) fn literal_return(line: usize, args: &[Term]) -> Option<(Position, Ve
     } else {
         meta
     };
-    let sites = directory_roles::result_aliases(super::get(options, "do")?);
-    if sites.is_empty() {
-        return None;
-    }
-    Some(((line, position(head_meta)?.1), sites))
+    Some(((line, position(head_meta)?.1), super::get(options, "do")?))
 }
 
 enum Origin {

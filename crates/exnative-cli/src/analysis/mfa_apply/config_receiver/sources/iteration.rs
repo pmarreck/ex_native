@@ -56,18 +56,19 @@ impl Source {
             return Some(self.clone());
         }
         match self {
-            Self::Guarded(tests, inner) => Some(
-                inner
-                    .selected(view, end, paths)?
-                    .guarded(tests.iter().cloned()),
-            ),
-            Self::Cell(index, Some(Position::Every), path, site) => {
+            Self::Guarded(tests, inner) => inner
+                .selected(view, end, paths)?
+                .try_guarded(tests.iter().cloned()),
+            Self::Cell(index, Some(Position::Every(depth)), path, site) => {
                 let position = match (end, view.reversed) {
                     (Pick::FromEnd(1), false) | (Pick::First, true) if view.complete() => {
-                        Some(Position::Collected)
+                        let Some(bit) = Position::collected_bit(*depth) else {
+                            return Some(Self::Unknown);
+                        };
+                        Some(Position::Collected(bit))
                     }
                     (Pick::First, false) | (Pick::FromEnd(1), true) if view.complete() => None,
-                    _ => Some(Position::Every),
+                    _ => Some(Position::Every(*depth)),
                 };
                 Some(Self::Cell(*index, position, path.clone(), *site))
             }
@@ -168,7 +169,7 @@ impl Source {
     fn at_row(&self, row: usize) -> bool {
         match self {
             Self::Guarded(_, inner) => inner.at_row(row),
-            Self::Cell(_, Some(Position::Row(i)), _, _) => *i == row,
+            Self::Cell(_, Some(Position::Row(i) | Position::RowCollected(i, _)), _, _) => *i == row,
             _ => false,
         }
     }
@@ -222,7 +223,10 @@ impl Source {
             Self::Guarded(tests, inner) => {
                 let mut rows = Sources::new();
                 inner.matching_rows(field, paths, &mut rows);
-                values.extend(rows.into_iter().map(|v| v.guarded(tests.iter().cloned())));
+                values.extend(
+                    rows.into_iter()
+                        .filter_map(|v| v.try_guarded(tests.iter().cloned())),
+                );
                 return;
             }
             // get_all_env/1 already identifies the cell of each
@@ -230,14 +234,14 @@ impl Source {
             // the comprehension projects the value from its pair.
             Self::Entry(cell, setting, keys, site) if keys.is_empty() => {
                 let key = Key::Literal(setting.clone());
-                values.insert(
-                    Self::Cell(*cell, None, Vec::new(), Some(*site)).guarded(field.tests(&key)),
+                values.extend(
+                    Self::Cell(*cell, None, Vec::new(), Some(*site)).try_guarded(field.tests(&key)),
                 );
                 return;
             }
             Self::Member(key, _, value, _) => {
                 if !key.removed.contains(&field.key) {
-                    values.insert(value.as_ref().clone().guarded(field.tests(&key.key)));
+                    values.extend(value.as_ref().clone().try_guarded(field.tests(&key.key)));
                 }
                 return;
             }
@@ -263,11 +267,19 @@ impl Source {
             for (i, name) in orders.into_iter().flatten().enumerate() {
                 let row = Self::Cell(*index, Some(Position::Row(i)), path.clone(), *site);
                 let key = Key::Literal(name.clone());
-                values.insert(row.project(key.clone(), paths).guarded(field.tests(&key)));
+                values.extend(
+                    row.project(key.clone(), paths)
+                        .and_then(|v| v.try_guarded(field.tests(&key))),
+                );
             }
         } else {
-            let row = Self::Cell(*index, Some(Position::Every), path.clone(), *site);
-            values.insert(row.project_without(field.key.clone(), field.removed.clone(), paths));
+            let row = Self::Cell(
+                *index,
+                Some(Position::Every(path.len())),
+                path.clone(),
+                *site,
+            );
+            values.extend(row.project_without(field.key.clone(), field.removed.clone(), paths));
         }
     }
 }

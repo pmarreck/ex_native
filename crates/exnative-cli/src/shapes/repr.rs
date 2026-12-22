@@ -72,6 +72,7 @@ impl Storage {
             iso_inspection,
             distinct_float_keys,
             no_struct_tag,
+            partial_fields: _,
         } = layout;
         if recursive_map.is_some() || matches!(shape, Shape::Union(items) if items.is_empty()) {
             self.reserve(id);

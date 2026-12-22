@@ -9,9 +9,12 @@ impl Paths {
     pub(in super::super) fn position(&self, index: usize, path: Path) -> Option<usize> {
         path.position.or_else(|| {
             let first = self.keys(path).first()?;
-            self.ordered_keys(index)?
-                .iter()
-                .position(|key| key == first)
+            let keys = self.ordered_keys(index)?;
+            if path.is_collected(0) {
+                keys.iter().rposition(|key| key == first)
+            } else {
+                keys.iter().position(|key| key == first)
+            }
         })
     }
 
@@ -65,7 +68,7 @@ impl Paths {
             && !prefix.is_empty()
         {
             if let Some(orders) = self.nested.get(&cell).and_then(|group| group.get(prefix)) {
-                return orders.selected(key, path.position);
+                return orders.selected(key, path.position, path.is_collected(prefix.len()));
             }
             // A nested map has no keyword order of its own. Its fields
             // retain the ordinal of the enclosing keyword pair.
@@ -79,10 +82,10 @@ impl Paths {
         if path.position.is_none()
             && let Some(rank) = self.startup_ranks.get(&cell).and_then(|r| r.get(key))
         {
-            return vec![(None, if path.collected { 0 } else { *rank })];
+            return vec![(None, if path.is_collected(0) { 0 } else { *rank })];
         }
         if let Some(variants) = self.optional.get(&cell) {
-            return variants.selected(key, path.position);
+            return variants.selected(key, path.position, path.is_collected(0));
         }
         self.duplicate(cell, path)
             .map(|rank| (None, rank))

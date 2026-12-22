@@ -53,13 +53,23 @@ for project in alt clash reply timer wildcard after missing guarded variable; do
 done
 sed -i '2s/MyApp.First/Missing.Live/' missing/config/config.exs
 sed -i '/send(self(), {:saved, opts})/i\    send(self(), {:other, %{callback: MyApp.Second, retries: 3}})' alt/lib/main.ex
+# parser corpus: captured callback-message
 sed 's/{:other, %/{:saved, %/' alt/lib/main.ex >clash/lib/main.ex
+capture_parser_source callback-message clash/lib/main.ex
+# parser corpus: captured callback-message
 sed 's/send(self(), {:other, %\(.*\)})/GenServer.reply({self(), :saved}, %\1)/' alt/lib/main.ex >reply/lib/main.ex
+capture_parser_source callback-message reply/lib/main.ex
+# parser corpus: captured callback-message
 sed 's/send(self(), {:other, %\(.*\)})/Process.send_after(self(), {:saved, %\1}, 0)/' alt/lib/main.ex >timer/lib/main.ex
+capture_parser_source callback-message timer/lib/main.ex
 sed -i 's/{:saved, value}/{_, value}/' wildcard/lib/main.ex
 sed -i '/{:saved, value}/a\    after\n      0 -> :error' after/lib/main.ex
+# parser corpus: captured callback-message
 sed 's/{:saved, value} ->/{:saved, value} when is_map(value) ->/' send/lib/main.ex >guarded/lib/main.ex
+capture_parser_source callback-message guarded/lib/main.ex
+# parser corpus: captured callback-message
 sed 's/send(self(), {:other, \(%.*\)})/msg = {:saved, \1}\n    send(self(), msg)/' alt/lib/main.ex >variable/lib/main.ex
+capture_parser_source callback-message variable/lib/main.ex
 for project in send alt; do
   pkg="$project-out"
   exn emit-rust "$project" --actor --entry MyApp.copied/0 --out-dir "$pkg"

@@ -16,32 +16,56 @@ pub(super) fn exclude(roots: Sources, removed: BTreeSet<Key>, prepended: bool) -
     }
     roots
         .into_iter()
-        .map(|root| {
-            root.transform(|root| match root {
+        // An overwritten field is absent, not an opaque alternative to
+        // the new value. Passing a known contradiction to guarded() here
+        // would turn it into Unknown and invalidate all positional rows.
+        // Unknown writes on reachable branches must still propagate.
+        .filter(|root| {
+            let member = match root {
+                Source::Guarded(_, inner) => inner.as_ref(),
+                other => other,
+            };
+            !matches!(member, Source::Member(field, ..)
+                if field.key != Key::Any && removed.contains(&field.key))
+        })
+        .filter_map(|root| {
+            root.try_transform(|root| match root {
                 Source::Member(mut field, layout, value, side) => {
                     // A computed key may match any field except one that a
                     // later insertion definitely replaced. Retain those
                     // exclusions through list construction and calls.
                     let key = field.key.clone();
-                    if !matches!(key, Key::Literal(_)) {
-                        field.removed.extend(removed.iter().cloned());
-                    }
+                    // A parameter can also shadow a literal field at the
+                    // call site. Keep that test until substitution so
+                    // exclude can discard the field before its guard runs.
+                    field
+                        .removed
+                        .extend(removed.iter().filter_map(|other| match (&key, other) {
+                            (Key::Literal(_), Key::Literal(_)) => None,
+                            _ => Some(other.clone()),
+                        }));
                     let tests = removed.iter().map(|k| Test(key.clone(), k.clone(), false));
-                    Source::Member(field, layout, value, side).guarded(tests)
+                    Source::Member(field, layout, value, side).try_guarded(tests)
                 }
                 Source::Cell(..)
                 | Source::Parameter(..)
                 | Source::Collected(..)
                 | Source::FieldParameter(..)
-                | Source::Entry(..) => Source::Without(Box::new(root), removed.clone(), prepended),
+                | Source::Entry(..) => {
+                    Some(Source::Without(Box::new(root), removed.clone(), prepended))
+                }
                 Source::Without(inner, mut old, before) => {
                     old.extend(removed.iter().cloned());
-                    Source::Without(inner, old, before || prepended)
+                    Some(Source::Without(inner, old, before || prepended))
                 }
-                other => other,
+                other => Some(other),
             })
         })
         .collect()
+}
+
+pub(super) fn omitted_by_insert(value: &Source) -> bool {
+    matches!(value, Source::Literal(_) | Source::Unknown)
 }
 
 // Track origin across a local map write. Only a matching lookup
@@ -58,9 +82,7 @@ pub(in super::super) fn insert(
         for value in &values {
             // A recursive function can rebuild the same container. Each
             // distinct enclosing layout occurs only once on a finite path.
-            if !matches!(value, Source::Literal(_) | Source::Unknown)
-                && !value.contains_layout(layout)
-            {
+            if !omitted_by_insert(value) && !value.contains_layout(layout) {
                 result.insert(Source::Member(
                     super::Selection {
                         key: name.clone(),

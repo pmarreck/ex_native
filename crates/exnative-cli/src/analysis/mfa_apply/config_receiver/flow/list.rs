@@ -139,6 +139,16 @@ impl<'a> Trace<'a, '_> {
             } else {
                 let values = self.visit(item, vars, subjects);
                 #[cfg(feature = "independent")]
+                if self.writes.is_none()
+                    && matches!(self.shapes.get(item.ty),
+                        Some(crate::shapes::Shape::Tuple(fields))
+                        if fields.len()==2 && fields[0].is_atom())
+                {
+                    use super::super::sources::field;
+                    entries.push((field(0, &values), field(1, &values)));
+                    continue;
+                }
+                #[cfg(feature = "independent")]
                 if self.writes.is_some() && item.ty.is_atom() {
                     self.remember_atom(item, &values);
                     // Plain atoms next to a pair still occupy a physical
@@ -188,6 +198,24 @@ impl<'a> Trace<'a, '_> {
                     Some(Ordinal::new(row, items.len())),
                     atoms,
                 ));
+            }
+        }
+        // Keep the named and physical views separate. A prepended
+        // keyword pair shadows the old name but preserves its position.
+        #[cfg(feature = "independent")]
+        if self.writes.is_none() && entries.len() == items.len() && !entries.is_empty() {
+            use super::Source;
+            let rows: Vec<_> = items
+                .iter()
+                .zip(&entries)
+                .map(|(item, (keys, fields))| {
+                    Source::local_pair(item.ty.canonical_key(), keys, fields)
+                })
+                .collect();
+            if tail.is_none() {
+                roots.insert(Source::LocalPairs(rows.into()));
+            } else {
+                Source::prepend_pairs(&mut roots, rows, self.paths.max_list);
             }
         }
         // A keyword lookup chooses the first match. A map

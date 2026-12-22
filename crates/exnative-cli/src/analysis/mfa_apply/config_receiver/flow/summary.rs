@@ -207,6 +207,9 @@ pub(super) fn summaries<'a>(
                 changed |= previous != summary.writes.len();
             }
             let size = summary.returned.len() + summary.receivers.len();
+            #[cfg(feature = "independent")]
+            Source::extend_pairs(&mut summary.returned, returned, paths.max_list);
+            #[cfg(not(feature = "independent"))]
             summary.returned.extend(returned);
             for (origin, span) in receivers {
                 summary.receivers.entry(origin).or_insert(span);

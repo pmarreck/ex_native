@@ -343,6 +343,10 @@ impl<'a> Trace<'a, '_> {
     }
 
     fn cell_entries(&self, incoming: &Sources) -> Option<Vec<Entries<'_>>> {
+        #[cfg(feature = "independent")]
+        if let Some(lists) = Source::local_pairs(incoming) {
+            return Some(lists.into_iter().map(std::borrow::Cow::Owned).collect());
+        }
         let Source::Cell(cell, None, path, site) = incoming.first()? else {
             return None;
         };
@@ -425,12 +429,31 @@ impl<'a> Trace<'a, '_> {
             return Sources::from([Source::Collected(*index, keys.clone(), layout, Vec::new())]);
         }
         seed.extend(incoming.into_iter().map(|source| match source {
-            Source::Cell(cell, None, keys, site) => Source::Cell(
+            Source::Cell(
                 cell,
-                Some(super::super::sources::Position::Collected),
+                pos @ (None
+                | Some(
+                    super::super::sources::Position::Collected(_)
+                    | super::super::sources::Position::Row(_)
+                    | super::super::sources::Position::RowCollected(..),
+                )),
                 keys,
                 site,
-            ),
+            ) => {
+                use super::super::sources::Position;
+                let Some(bit) = Position::collected_bit(keys.len()) else {
+                    return Source::Unknown;
+                };
+                let next = match pos {
+                    Some(Position::Row(row)) => Position::RowCollected(row, bit),
+                    Some(Position::RowCollected(row, bits)) => {
+                        Position::RowCollected(row, bits | bit)
+                    }
+                    Some(Position::Collected(bits)) => Position::Collected(bits | bit),
+                    _ => Position::Collected(bit),
+                };
+                Source::Cell(cell, Some(next), keys, site)
+            }
             other => other,
         }));
         seed

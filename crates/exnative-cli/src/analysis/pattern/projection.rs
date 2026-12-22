@@ -5,6 +5,27 @@ use super::{
 };
 
 impl Analyzer<'_> {
+    // Prefix facts describe individual values before the list joins
+    // their storage. Two tuple shapes with different singleton atoms
+    // can share the same representation. Test the stored alternative
+    // here and leave literal checks to the nested pattern.
+    pub(super) fn narrow_list_field(
+        &mut self,
+        field: &Subject,
+        layout: Type,
+        plan: &mut PatternPlan,
+        span: &Span,
+    ) -> Subject {
+        self.narrow_subject(field, plan, span, |candidate, shapes| {
+            if candidate.is_atom() {
+                shapes.overlaps(layout, candidate)
+            } else {
+                shapes.contains_repr(shapes.alternatives(&layout), candidate)
+            }
+        })
+        .expect("list facts agree with their storage type")
+    }
+
     pub(super) fn pattern(
         &mut self,
         pattern: &Pattern,
@@ -335,11 +356,7 @@ impl Analyzer<'_> {
             next_slot: *next_slot,
             ..PatternPlan::default()
         };
-        let narrowed = self
-            .narrow_subject(&field, &mut plan, &item.span, |candidate, shapes| {
-                shapes.overlaps(layout, candidate)
-            })
-            .expect("list facts agree with their storage type");
+        let narrowed = self.narrow_list_field(&field, layout, &mut plan, &item.span);
         *next_slot = plan.next_slot;
         checks.extend(plan.checks);
         narrowed.expression(&item.id, &item.span)

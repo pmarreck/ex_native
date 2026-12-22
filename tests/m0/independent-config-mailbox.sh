@@ -64,7 +64,9 @@ for project in "${variants[@]}"; do
     delayed) sed -i '/^    send(self(), {:saved, opts})$/a\    send(self(), {:label, %{callback: Missing.Unrelated}})' "$t";;
     shifted) sed -i 's/^    send(self(), {:saved, opts})$/    :erlang.start_timer(0, self(), opts)/;s/{:saved, value}/{:timeout, _, value}/' "$t";;
     noise|sibling|local)
+      # parser corpus: captured config-mailbox
       echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$project/config/config.exs"
+      capture_parser_source config-mailbox "$project/config/config.exs"
       sed -i '/^    send(self(), {:saved, opts})/i\    noise = Application.fetch_env!(:my_app, :noise)' "$t"
       case "$project" in
         noise) sed -i '/^    send(self(), {:saved, opts})/i\    send(self(), {:label, noise})' "$t" ;;
@@ -119,7 +121,9 @@ for project in "${extra[@]}"; do
         sed -i '0,/^  def copied do$/b;s/^  def copied do$/  def handle_info(:go, pid) do/;s/:finished -> :ok/:finished -> send(pid, :done)\n        {:noreply, pid}/' "$t";;
     local_helper)
     cp "local/lib/main.ex" "$t"
+    # parser corpus: captured config-mailbox
     echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"${project}/config/config.exs"
+    capture_parser_source config-mailbox "${project}/config/config.exs"
     sed -i '/^  def copied/i\  def deliver(pid, value), do: send(pid, {:saved, value})' "$t"
     sed -i 's/spawn(fn -> send(self(), {:saved, noise}) end)/spawn(fn -> deliver(self(), noise) end)/' "$t" ;;
   esac
@@ -155,11 +159,11 @@ extra+=("${routes[@]}")
 # replacing the setting. A worker using the saved map cannot see the
 # later assignment. A new read or a competing writer changes the proof.
 starts=(saved_init linked_init otp_init returned_init direct_init reentrant_init infinite_init named_init named_otp)
-sed -n '/^    Application.put_env/p' down/lib/main.ex >writes.ex
+sed -n '/^    Application.put_env/p' down/lib/main.ex >writes.txt
 for project in "${starts[@]}"; do
   cp -R init_clean "$project"
   t="$project/lib/main.ex"
-  sed -i '/^    opts = Application.fetch_env!/r writes.ex' "$t"
+  sed -i '/^    opts = Application.fetch_env!/r writes.txt' "$t"
   if [[ $project != reentrant_init ]]; then
     sed -i 's/def init(label), do:/def init(value), do: {:ok, value}\n  def run(label), do:/g;s/:init, \[:copied\]/:run, [:copied]/' "$t"
   fi
@@ -283,7 +287,9 @@ for project in "${responses[@]}"; do
  t="$project/lib/main.ex"
  case "$project" in
    second_server|service|unrelated)
+     # parser corpus: captured config-mailbox
      echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$project/config/config.exs"
+     capture_parser_source config-mailbox "$project/config/config.exs"
      sed -i '/^    opts =/a\    noise = Application.fetch_env!(:my_app, :noise)' "$t";;
  esac
  case "$project" in
@@ -343,7 +349,9 @@ for k in "${actions[@]}";do
  case "$k" in
  raw_call) sed -i 's/GenServer.call(pid, {:run, opts})/send(pid, {:"$gen_call", {self(), make_ref()}, {:run, opts}})/' "$t";;
  raw_distinct)
+   # parser corpus: captured config-mailbox
    echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+   capture_parser_source config-mailbox "$k/config/config.exs"
    sed -i 's/GenServer.cast(pid, {:run, opts})/noise = Application.fetch_env!(:my_app, :noise)\n    send(pid, {:"$gen_cast", {:ignore, noise}})\n    send(pid, {:"$gen_cast", {:run, opts}})/;/^  def handle_cast/i\  def handle_cast({:ignore, _}, owner), do: {:noreply, owner}' "$t";;
  init_cont) sed -i 's/__MODULE__, self())/__MODULE__, {self(), opts})/;/^    GenServer.cast/d;s/def init(owner), do: {:ok, owner}/def init({owner, value}), do: {:ok, owner, {:continue, {:run, value}}}/;s/handle_cast/handle_continue/' "$t";;
  reply_cont) sed -i '/^    IO.inspect(apply/i\    {:reply, :ok, owner, {:continue, value}}\n  end\n  @impl true\n  def handle_continue(value, owner) do
@@ -375,7 +383,9 @@ for k in "${returns[@]}";do
  case "$k" in
  named_bound) sed -i 's/__MODULE__, self())/__MODULE__, self(), name: :worker)/;s/value = relay({:ok, pid}, opts)/server = {:ok, :worker}\n    value = relay(server, opts)/' "$t";;
  raw_info)
+   # parser corpus: captured config-mailbox
    echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+   capture_parser_source config-mailbox "$k/config/config.exs"
    sed -i 's/value = GenServer.call(pid, {:run, opts})/noise = Application.fetch_env!(:my_app, :noise)\n    ref = make_ref()\n    send(pid, {:"$gen_call", {self(), ref}, {:run, noise}})\n    receive do {^ref, _} -> :ok end\n    send(self(), {:real, opts})\n    value = receive do {:real, v} -> v end/' "$t";;
  raw_return|raw_deferred) sed -i 's/value = GenServer.call(pid, {:run, opts})/ref = make_ref()\n    send(pid, {:"$gen_call", {self(), ref}, {:run, opts}})\n    value = receive do {^ref, v} -> v end/' "$t";;
  pid_name) sed -i 's/__MODULE__, self())/__MODULE__, self(), name: :worker)/;s/relay({:ok, pid}, opts)/relay({:ok, :worker}, opts)/' "$t";;

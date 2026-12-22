@@ -1682,6 +1682,7 @@
           ./tests/m0/independent-config-map-rows.sh
           ./tests/m0/independent-config-pair-rows.sh
           ./tests/m0/independent-config-written-pairs.sh
+          ./tests/m0/independent-config-local-pairs.sh
           ./tests/m0/independent-config-mixed.sh
           ./tests/m0/independent-config-refill.sh
           ./tests/m0/independent-config-forwarded.sh
@@ -6717,7 +6718,7 @@
         map_set = native "map_set" "NativeMapSetContract.main/0" bigintVendor;
         enum_module_order = withOptions "native" "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         mapset_enumerable = native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
-        collection_into = native "collection_into" "NativeIntoContract.main/0" bigintVendor;
+        collection_into = withOptions "native" "collection_into" "NativeIntoContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         process = native "process" "NativeStdlibProcess.main/0" bigintVendor;
         term_order = withOptions "native" "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         access_paths = native "access_paths" "NativeAccessPaths.main/0" bigintVendor;

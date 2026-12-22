@@ -8,6 +8,8 @@ mod copies;
 #[cfg(feature = "independent")]
 mod iteration;
 #[cfg(feature = "independent")]
+mod pairs;
+#[cfg(feature = "independent")]
 pub(super) mod projection;
 mod receivers;
 mod updates;
@@ -27,9 +29,11 @@ pub(super) enum Key {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Copy)]
 pub(super) enum Position {
     Row(usize),
-    Collected,
+    // Bitmask of projection depths collected by Map.new / Enum.into.
+    Collected(u32),
+    RowCollected(usize, u32),
     #[cfg(feature = "independent")]
-    Every,
+    Every(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,6 +65,10 @@ pub(super) enum Source {
     // when control flow joins it with a configured list.
     #[cfg(feature = "independent")]
     ListLength(usize),
+    // Keep alternatives intact. Joining two equal-length lists by index
+    // alone can pair one branch's key with the other branch's value.
+    #[cfg(feature = "independent")]
+    LocalPairs(std::sync::Arc<[pairs::LocalRow]>),
     // A list of already selected values, not raw keyword pairs.
     #[cfg(feature = "independent")]
     Values(Option<projection::Ordinal>, Box<Source>),
@@ -171,37 +179,47 @@ impl Source {
         }
     }
 
-    fn project(&self, key: Key, paths: &Paths) -> Self {
+    fn project(&self, key: Key, paths: &Paths) -> Option<Self> {
         self.project_without(key, BTreeSet::new(), paths)
     }
 
-    fn project_without(&self, key: Key, removed: BTreeSet<Key>, paths: &Paths) -> Self {
-        if removed.contains(&key) {
-            return Self::Unknown;
+    fn project_without(&self, key: Key, removed: BTreeSet<Key>, paths: &Paths) -> Option<Self> {
+        if key != Key::Any && removed.contains(&key) {
+            return None;
         }
         let mut result = self.clone();
         match &mut result {
             #[cfg(feature = "independent")]
-            Self::Member(_, _, _, Side::Last | Side::Each) => Self::Unknown,
+            Self::LocalPairs(rows) => {
+                Self::local_pairs_omitted(rows, &key, &removed, false).then_some(Self::Unknown)
+            }
+            #[cfg(feature = "independent")]
+            Self::ListLength(0) => None,
+            #[cfg(feature = "independent")]
+            Self::Member(_, _, _, Side::Last | Side::Each) => None,
             Self::Member(field, _, value, _) => {
-                if field.removed.contains(&key) {
-                    return Self::Unknown;
+                if key != Key::Any && field.removed.contains(&key) {
+                    return None;
                 }
                 value
                     .as_ref()
                     .clone()
-                    .guarded([Test(field.key.clone(), key, true)])
+                    .try_guarded([Test(field.key.clone(), key, true)])
             }
             Self::Guarded(tests, value) => value
-                .project_without(key, removed, paths)
-                .guarded(tests.iter().cloned()),
-            Self::Without(root, removed, _) => root.project_without(key, removed.clone(), paths),
+                .project_without(key, removed, paths)?
+                .try_guarded(tests.iter().cloned()),
+            Self::Without(root, inner, _) => {
+                let mut all = removed;
+                all.extend(inner.iter().cloned());
+                root.project_without(key, all, paths)
+            }
             #[cfg(feature = "independent")]
             Self::Pending(_, keys) => {
                 if keys.len() <= paths.depth() {
                     keys.push(Selection { key, removed });
                 }
-                result
+                Some(result)
             }
             Self::Parameter(_, keys)
             | Self::Collected(_, _, _, keys)
@@ -218,9 +236,9 @@ impl Source {
                 if keys.len() <= paths.depth() + usize::from(envelope) {
                     keys.push(Selection { key, removed });
                 }
-                result
+                Some(result)
             }
-            _ => Self::Unknown,
+            _ => Some(Self::Unknown),
         }
     }
 
@@ -243,6 +261,14 @@ impl Source {
                 keys,
             ),
             Self::Parameter(index, keys) => (args[*index].clone(), keys),
+            #[cfg(feature = "independent")]
+            Self::LocalPairs(rows) => {
+                let items = rows
+                    .iter()
+                    .filter_map(|row| row.resolve(args, paths, resolve))
+                    .collect::<Vec<_>>();
+                return Sources::from([Self::LocalPairs(items.into())]);
+            }
             #[cfg(feature = "independent")]
             Self::Pending(reply, keys) => (resolve(Operation::Reply(reply.clone())), keys),
             #[cfg(feature = "independent")]
@@ -312,8 +338,8 @@ impl Source {
                 return value
                     .resolve_with(args, paths, resolve)
                     .into_iter()
-                    .map(|item| {
-                        item.guarded(
+                    .filter_map(|item| {
+                        item.try_guarded(
                             tests.iter().map(|Test(a, b, eq)| {
                                 Test(a.in_caller(args), b.in_caller(args), *eq)
                             }),
@@ -360,7 +386,7 @@ impl Source {
                 Key::Parameter(index) => lookup(&roots, &args[*index], paths),
                 key => roots
                     .iter()
-                    .map(|root| root.project(key.clone(), paths))
+                    .filter_map(|root| root.project(key.clone(), paths))
                     .collect(),
             };
         }
@@ -371,9 +397,9 @@ impl Source {
 impl Source {
     // Keep pending tests outside tuple and directory wrappers so a
     // recursive call cannot use a test to hide an existing wrapper.
-    fn transform(self, apply: impl FnOnce(Self) -> Self) -> Self {
+    fn try_transform(self, apply: impl FnOnce(Self) -> Option<Self>) -> Option<Self> {
         match self {
-            Self::Guarded(tests, inner) => apply(*inner).guarded(tests),
+            Self::Guarded(tests, inner) => apply(*inner)?.try_guarded(tests),
             value => apply(value),
         }
     }
@@ -389,7 +415,10 @@ pub(super) use tuples::{pair, projected_field, tuple_field};
 pub(super) fn lookup(roots: &Sources, keys: &Sources, paths: &Paths) -> Sources {
     roots
         .iter()
-        .flat_map(|root| keys.iter().map(move |key| root.project(key.key(), paths)))
+        .flat_map(|root| {
+            keys.iter()
+                .filter_map(move |key| root.project(key.key(), paths))
+        })
         .collect()
 }
 
@@ -398,10 +427,12 @@ pub(super) fn lookup(roots: &Sources, keys: &Sources, paths: &Paths) -> Sources 
 pub(super) fn via(values: Sources) -> Sources {
     values
         .into_iter()
-        .map(|value| {
-            value.transform(|value| match value {
-                Source::Via(_) | Source::Unknown => Source::Unknown,
-                other => Source::Via(Box::new(other)),
+        .filter_map(|value| {
+            value.try_transform(|value| {
+                Some(match value {
+                    Source::Via(_) | Source::Unknown => Source::Unknown,
+                    other => Source::Via(Box::new(other)),
+                })
             })
         })
         .collect()
@@ -431,6 +462,11 @@ impl Source {
             #[cfg(feature = "independent")]
             Self::Values(_, item) | Self::Window(_, item) => item.contains_layout(layout),
             #[cfg(feature = "independent")]
+            Self::LocalPairs(rows) => rows
+                .iter()
+                .flat_map(|row| &row.fields)
+                .any(|v| v.contains_layout(layout)),
+            #[cfg(feature = "independent")]
             Self::Batch(shape, item) => layout == *shape || item.contains_layout(layout),
             Self::Member(_, shape, item, _) => layout == *shape || item.contains_layout(layout),
             Self::TupleField(_, Some(shape), item) => {
@@ -446,7 +482,7 @@ impl Source {
 
     // Keep a finite set of unresolved comparisons. A parameter means a
     // caller can decide the comparison. Any means either result is possible.
-    fn guarded(self, tests: impl IntoIterator<Item = Test>) -> Self {
+    fn try_guarded(self, tests: impl IntoIterator<Item = Test>) -> Option<Self> {
         let (mut pending, value) = match self {
             Self::Guarded(tests, value) => (tests, *value),
             other => (BTreeSet::new(), other),
@@ -457,16 +493,21 @@ impl Source {
             }
             if a == b || matches!((&a, &b), (Key::Literal(_), Key::Literal(_))) {
                 if (a == b) != equal {
-                    return Self::Unknown;
+                    return None;
                 }
             } else {
+                if pending.contains(&Test(a.clone(), b.clone(), !equal))
+                    || pending.contains(&Test(b.clone(), a.clone(), !equal))
+                {
+                    return None;
+                }
                 pending.insert(Test(a, b, equal));
             }
         }
         if pending.is_empty() || matches!(value, Self::Unknown) {
-            value
+            Some(value)
         } else {
-            Self::Guarded(pending, Box::new(value))
+            Some(Self::Guarded(pending, Box::new(value)))
         }
     }
 }
@@ -506,13 +547,13 @@ pub(super) fn compare_keys(
             equal
                 .difference(different)
                 .cloned()
-                .map(|v| v.guarded([test(true)])),
+                .filter_map(|v| v.try_guarded([test(true)])),
         )
         .chain(
             different
                 .difference(equal)
                 .cloned()
-                .map(|v| v.guarded([test(false)])),
+                .filter_map(|v| v.try_guarded([test(false)])),
         )
         .collect()
 }

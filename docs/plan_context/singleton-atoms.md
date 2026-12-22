@@ -4244,3 +4244,146 @@ The position checks include both associations of an append, nested
 remove the endpoint. Eight entries matched pinned Elixir in 144 native
 and actor executions with one, two and four workers. Separate probes
 also checked literal runs of up to 32 fragments on both targets.
+
+### Duplicate keys in replacement lists
+
+A definite overwrite removes the previous member from the named lookup. Converting a failed equality test for that member into an unknown write prevented positional analysis from using the stored rows. Preserve per-row positions and separate first and last selectors, while still propagating unknown choices from reachable writes.
+
+The original compiler rejected four cases per target in the written-pair fixtures. The corrected compiler accepted all 62 positive examples on both native and actor targets. The four affected examples identified the correct callback occurrence at column 58 or 144. The eight corresponding missing-module controls and six unrestricted-write controls were still rejected. The complete project checks remain part of the broader configuration validation task.
+
+### Positional reads across duplicate keys and helper returns
+
+A first-match lookup can skip a shadowed keyword member. A list pattern
+or endpoint still sees the original tuple. Track its key and value at
+the same physical position and shift the tail when a local expression
+prepends pairs. A helper can also supply the key that shadows a literal.
+Retain the exclusion through caller substitution so that an impossible
+named field cannot invalidate a reachable positional write.
+
+When a named helper returns a literal list directly, match the expanded
+result against that clause's source before attaching alias positions.
+The repeated token used as a label stays an ordinary atom. A call that
+selects a different callback gets its own source location.
+
+The earlier compiler accepted an unavailable last module in a literal
+list, in a prepended list and through a helper. Pinned Elixir 1.20.5
+selected that module in all three. Both targets now diagnose that exact
+module and accept the available first one. The comparison also covered
+32 list variants, changing key order, the selected end and where the
+write occurs. All 64 native and actor reports identified the selected
+token. Fourteen independent negative checks retained the missing-module
+and unbounded-write diagnostics.
+
+### Matching and collecting local pairs
+
+A tuple in a list prefix can have a more precise atom set than the
+tuple used for storage. A match against a two-element list built by
+prepending a pair used to abort the compiler. Match the stored
+alternative by representation for containers, preserve intersections
+for individual atoms and let the nested pattern check its literals.
+Use the same rule for a list pattern and a projected list item.
+
+Recover complete local pair sequences by length and physical position
+after substituting helper arguments. A map collector sees the last
+matching pair. Keyword.get_values/2 preserves the order of the matches,
+and Keyword.fetch!/2 still sees the first. When a position lacks a
+unique key or a field, keep the existing general analysis.
+
+Pinned Elixir 1.20.5 supplied the independent outcomes for 45 programs,
+including both placements of an unavailable module. Both compiler
+targets passed all 90 decisions and occurrence checks. The isolated
+local-pairs fixture compiled 32 native and actor programs and ran them
+with one, two and four workers. It compared the complete diagnostics
+for bad configurations, including the named setting.
+
+### Keeping local pair alternatives in order
+
+Lists of the same length can put different keys at the same index.
+Keep the tuple fields of each alternative together so that a name
+and a value from two different branches cannot become a new pair.
+The physical view includes tuples introduced through a local binding.
+A put removes every prior occurrence of the key and prepends one entry.
+A delete keeps only the other entries. When a helper supplies the key,
+resolve the exclusions at the call site.
+
+The previous compiler accepted six missing-handler programs and
+rejected four programs after a deletion or replacement removed the
+missing handler. The controls exercise both map construction and
+enumeration. Pinned Elixir 1.20.5 provided 56 independent outcomes
+for the 28 new inputs with and without the branch flag. The isolated
+local pair check built and ran 68 native and actor programs with one,
+two and four workers. Each negative test compared the full diagnostic.
+A separate sweep checked 66 target decisions and repeated 90 earlier
+receiver and source-position checks.
+
+### Conditional keys and duplicate callbacks
+
+A conditional entry can change the length of the matching list without
+changing which callback comes first or last. Track the number of possible
+matches on both sides of each value. When a key expression has several
+known results, apply each put or delete to the original sequence. A put
+must remove the same key that it prepends.
+
+The previous compiler accepted four possible calls to a missing handler
+and rejected six uses of a configuration atom as data. Pinned Elixir
+1.20.5 ran all 21 selectors under both branch choices separately, then
+ran the combined fixture. The compiler checked each selector individually
+in both targets and identified only the handler in the combined source.
+The independent fixture runs the combined native and actor binaries with
+both choices and one, two and four workers. Combining the runtime checks
+adds two Cargo builds while retaining the separate diagnostic checks.
+
+### Keyword edits with a runtime atom
+
+An atom made from an environment variable can be a name already in
+the list or an unrelated name. In the second case deleting it leaves
+the original order intact. A put also adds its own pair at the front.
+Retaining only the first named field lost the last duplicate in four
+missing-handler examples and rejected two uses of an atom as data.
+
+The reference ran each of the same 21 selectors with the key set to
+callback and with the default label, and repeated both choices in a
+combined program. Both targets check each diagnostic separately and
+run the finite and unrestricted key programs with one, two and four
+workers. The scoped Nix check builds 72 independent programs in all.
+
+### Bounding recursive keyword merges
+
+A bound on list length does not bound the work of enumerating every
+combination of branches. Merging a build setting with a nested runtime
+override produced 1,686 ordered sequences in one recursive helper at
+a maximum length of eight. The original compiler passed 12 GiB of
+resident memory on the project check. A separate run with a 1 GiB
+address-space limit reproduced the failure on three consecutive
+revisions. The three preceding compilers all completed under that limit.
+
+Bound distinct ordered alternatives as well as list length. Keep facts
+from earlier passes and fold an overflowing batch into unranked tuple
+fields and possible named values. This avoids choosing a subset based
+on traversal order. An overlong keyword update must retain the same
+information instead of discarding its remaining fields.
+
+Rust tests count the retained alternatives and require convergence for
+two and six branches. They also check a short length bound and repeated
+edits with an unknown key. The isolated check runs the original runtime
+configuration fixture under the 1 GiB compiler limit, then builds and
+executes the emitted program. Pinned Elixir 1.20.5 independently
+confirmed both settings, including the nested HTTP port and the limits
+merged across configuration files. The focused run includes all 72
+earlier native and actor programs plus this configuration program and
+244 independent receiver decisions.
+
+### Recursive list reconstruction
+
+The compiler can keep a caller's list origins when every successful
+return reproduces the input. Check both the exact empty case and the
+recursive step. Require a single original head or every tuple field
+in its original position, followed by a call to the same instance
+on the unchanged tail. Other bodies use ordinary call analysis.
+The original call and its effects still run.
+
+In an independent 48-case sweep, the prior compiler missed twelve
+possible missing-module calls and twelve source roles across both
+targets. Pinned Elixir 1.20.5 supplied the reference outcomes. Separate
+fixtures also replace a field and check that the old origin disappears.
+Both targets run the generated programs with one, two and four workers.

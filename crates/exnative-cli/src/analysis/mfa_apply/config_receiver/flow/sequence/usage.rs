@@ -79,7 +79,12 @@ pub(in super::super) fn usage(
             }
             let mut record = |cell, value: &super::TypedExpr| {
                 let actual = match value.kind {
-                    ExprKind::EnvironmentArgument { index, .. } => &args[index],
+                    ExprKind::EnvironmentArgument { index, .. } => {
+                        if args.is_empty() {
+                            return;
+                        }
+                        &args[index]
+                    }
                     _ => value,
                 };
                 if let Some(types) = summaries[id].atom_choices(actual, value.ty) {
@@ -359,9 +364,11 @@ pub(in super::super) fn usage(
                 }
                 let use_at = reads.entry(*site).or_default();
                 let direction = match position {
-                    Some(Position::Collected) => Side::Last,
-                    None => Side::First,
-                    Some(Position::Row(_) | Position::Every) => Side::Each,
+                    Some(pos @ Position::Collected(_)) if pos.is_collected(0) => Side::Last,
+                    None | Some(Position::Collected(_)) => Side::First,
+                    Some(Position::Row(_) | Position::RowCollected(..) | Position::Every(_)) => {
+                        Side::Each
+                    }
                 };
                 // Writing a whole list back to its own setting preserves
                 // the snapshot at this getter, including its default.
@@ -431,9 +438,9 @@ pub(in super::super) fn usage(
                     }
                 }
                 match position {
-                    Some(Position::Collected) => use_at.last = true,
-                    None => use_at.first = true,
-                    Some(Position::Row(_) | Position::Every) => {
+                    Some(pos @ Position::Collected(_)) if pos.is_collected(0) => use_at.last = true,
+                    None | Some(Position::Collected(_)) => use_at.first = true,
+                    Some(Position::Row(_) | Position::RowCollected(..) | Position::Every(_)) => {
                         use_at.snapshots.insert(site.addr());
                         use_at.first = true;
                         use_at.last = true;

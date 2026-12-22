@@ -73,7 +73,7 @@ impl Bound<'_> {
             }
             ExprKind::List { items, tail } => {
                 self.largest = self.largest.max(items.len());
-                if tail.is_some() && items.iter().all(|item| item.ty.is_atom()) {
+                if tail.is_some() {
                     self.appends = true;
                     self.widest = self.widest.max(items.len());
                     *added = added.saturating_add(1);

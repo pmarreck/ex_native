@@ -383,13 +383,25 @@ done
 # Project the containing field before converting its keyword list.
 # A list passed as an argument and a nested runtime setting both
 # retain the selected duplicate's source position.
-for wrapper in map keyword nested; do
+for wrapper in map map-sibling keyword keyword-sibling nested; do
   project="writers-$wrapper"
   cp -r required "$project"
   file=$project/lib/main.ex
   case $wrapper in
     map) sed -i 's/Map.new(opts)/Map.new(opts.x)/;s/pick(settings)/pick(%{x: settings})/g' "$file" ;;
+    map-sibling)
+      # parser corpus: captured branches-sibling
+      echo 'config :my_app, :other, handler: Missing.Sibling' >>"$project/config/config.exs"
+      capture_parser_source branches-sibling "$project/config/config.exs"
+      sed -i 's/Map.new(opts)/Map.new(opts.x)/;s/pick(settings)/pick(%{y: Application.fetch_env!(:my_app, :other), x: settings})/g' "$file"
+      ;;
     keyword) sed -i 's/Map.new(opts)/Map.new(opts[:x])/;s/pick(settings)/pick([x: settings])/g' "$file" ;;
+    keyword-sibling)
+      # parser corpus: captured branches-sibling
+      echo 'config :my_app, :other, handler: Missing.Sibling' >>"$project/config/config.exs"
+      capture_parser_source branches-sibling "$project/config/config.exs"
+      sed -i 's/Map.new(opts)/Map.new(opts[:x])/;s/pick(settings)/pick([y: Application.fetch_env!(:my_app, :other), x: settings])/g' "$file"
+      ;;
     nested)
       sed -i 's/Map.new(opts)/Map.new(opts[:x])/' "$file"
       sed -i -E 's/:router, (.*)/:router, x: [\1]/' "$project/config/"{config,runtime}.exs

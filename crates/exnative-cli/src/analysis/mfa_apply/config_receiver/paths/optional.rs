@@ -9,6 +9,7 @@ pub(super) struct Orders {
     pub keys: Vec<Vec<String>>,
     rows: Vec<Row>,
     first: BTreeMap<String, Vec<String>>,
+    last: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -19,15 +20,21 @@ struct Row {
 }
 
 impl Orders {
-    pub fn atoms(&self, key: &str, row: Option<usize>) -> Option<&[String]> {
+    pub fn atoms(&self, key: &str, row: Option<usize>, collected: bool) -> Option<&[String]> {
         let values = match row {
             Some(index) => &self.rows.get(index)?.atoms,
+            None if collected => self.last.get(key)?,
             None => self.first.get(key)?,
         };
         (!values.is_empty()).then_some(values.as_slice())
     }
 
-    pub fn selected(&self, key: &str, position: Option<usize>) -> Vec<(Option<bool>, usize)> {
+    pub fn selected(
+        &self,
+        key: &str,
+        position: Option<usize>,
+        collected: bool,
+    ) -> Vec<(Option<bool>, usize)> {
         // A unique field already has precise source locations in active().
         if self
             .keys
@@ -39,7 +46,12 @@ impl Orders {
         let mut offset = 0;
         let mut selected = Vec::new();
         for keys in &self.keys {
-            if let Some(index) = keys.iter().position(|name| name == key) {
+            let found = if collected {
+                keys.iter().rposition(|name| name == key)
+            } else {
+                keys.iter().position(|name| name == key)
+            };
+            if let Some(index) = found {
                 let pos = position.unwrap_or(offset + index);
                 if (offset..offset + keys.len()).contains(&pos) {
                     let row = &self.rows[pos];
@@ -188,9 +200,11 @@ impl Orders {
             keys: Vec::new(),
             rows: Vec::new(),
             first: BTreeMap::new(),
+            last: BTreeMap::new(),
         };
         let mut add = |entries: Vec<(usize, &String, Row)>| {
             let mut seen = BTreeSet::new();
+            let mut last = BTreeMap::new();
             let mut keys = Vec::new();
             for (_, key, row) in entries {
                 if seen.insert(key) {
@@ -200,8 +214,16 @@ impl Orders {
                         .or_default()
                         .extend_from_slice(&row.atoms);
                 }
+                last.insert(key, orders.rows.len());
                 keys.push(String::clone(key));
                 orders.rows.push(row);
+            }
+            for (key, index) in last {
+                orders
+                    .last
+                    .entry(String::clone(key))
+                    .or_default()
+                    .extend_from_slice(&orders.rows[index].atoms);
             }
             orders.keys.push(keys);
         };

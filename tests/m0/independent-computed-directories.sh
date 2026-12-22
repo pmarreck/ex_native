@@ -105,8 +105,41 @@ reject_dynamic
 
 # Replacing the entire list supersedes even an unbounded loader field.
 # The first duplicate supplies the module. Later duplicates remain data.
-sed -i '$d' merged-address/lib/main.ex
-cat >>merged-address/lib/main.ex <<'EX'
+cat >merged-address/lib/main.ex <<'EX'
+defmodule MyApp.Directory do
+  def whereis_name(key) do
+    IO.inspect({:original, key})
+    self()
+  end
+end
+defmodule MyApp.Second do
+  def whereis_name(key) do
+    IO.inspect({:second, key})
+    self()
+  end
+end
+defmodule MyApp do
+  def lookup(address), do: GenServer.whereis(address)
+  def dynamic do
+    key = String.to_atom(System.get_env("KEY", "directory"))
+    mod = Keyword.fetch!(Application.fetch_env!(:my_app, :options), key)
+    IO.inspect(lookup({:via, mod, :dynamic}) == self())
+  end
+  def finite do
+    key = if System.get_env("KEY") == "label", do: :label, else: :directory
+    mod = Keyword.get(Application.fetch_env!(:my_app, :options), key, Missing.Unused)
+    IO.inspect(lookup({:via, mod, :finite}) == self())
+  end
+  def added do
+    key = if System.get_env("KEY") == "label", do: :label, else: :extra
+    mod = Keyword.get(Application.fetch_env!(:my_app, :options), key, MyApp.Directory)
+    IO.inspect(lookup({:via, mod, :added}) == self())
+  end
+  def main do
+    dynamic()
+    finite()
+    added()
+  end
   def change do
     Application.put_env(:my_app, :options, directory: Missing.Stale, label: MyApp.Directory)
     Application.put_all_env(my_app: [options: [directory: MyApp.Directory, label: MyApp.Second, label: Missing.Shadowed]])
@@ -159,8 +192,21 @@ cat >"$boot" <<'EX'
 import Config
 config :my_app, :options, []
 EX
-sed -i '/^  def dynamic do/,$d' merged-address/lib/main.ex
-cat >>merged-address/lib/main.ex <<'EX'
+cat >merged-address/lib/main.ex <<'EX'
+defmodule MyApp.Directory do
+  def whereis_name(key) do
+    IO.inspect({:original, key})
+    self()
+  end
+end
+defmodule MyApp.Second do
+  def whereis_name(key) do
+    IO.inspect({:second, key})
+    self()
+  end
+end
+defmodule MyApp do
+  def lookup(address), do: GenServer.whereis(address)
   def main, do: cycle(1)
   def cycle(n) do
     key = if System.get_env("KEY") == "label", do: :label, else: :directory

@@ -21,7 +21,9 @@ EX
  cast_query) sed -i 's/__MODULE__, opts)/__MODULE__, %{callback: MyApp.First, next: MyApp.Second, retries: 3, label: MyApp.First})\n    GenServer.cast(pid, opts)/;/^  def copied do$/,$ { /^  def init(value), do: {:ok, value}$/a\  @impl true\n  def handle_cast(value, _), do: {:noreply, value}
 }' "$t";;
  unrelated_query)
+   # parser corpus: captured server-control
    echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+   capture_parser_source server-control "$k/config/config.exs"
    sed -i '/^    value = :sys/i\    {:ok, other} = GenServer.start(__MODULE__, Application.fetch_env!(:my_app, :noise))\n    GenServer.stop(other)' "$t";;
  esac
  cp -R "$k" "$k-missing";sed -i '2s/MyApp.First/Missing.Live/' "$k-missing/config/config.exs"
@@ -34,7 +36,9 @@ for k in "${replacements[@]}";do
  t="$k/lib/main.ex"
  case "$k" in
  ignored_capture|chosen_replace|failed_replace|via_helper)
+ # parser corpus: captured server-control
  echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+ capture_parser_source server-control "$k/config/config.exs"
  sed -i '/^    opts =/a\    noise = Application.fetch_env!(:my_app, :noise)' "$t"
    ;;
  esac
@@ -110,7 +114,9 @@ EX
 s/code_change(:old, state, value)/code_change(:old, _state, value)/;s/{:ok, state}/{:ok, value}/' "$t";;
  forwarded_change) sed -i 's/:sys.change_code(pid, __MODULE__, :old, opts)/upgrade(pid, opts)/;/^  def copied/i\  def upgrade(p, v), do: :sys.change_code(p, __MODULE__, :old, v, :infinity)' "$t";;
  ignored_change)
+   # parser corpus: captured server-control
    echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+   capture_parser_source server-control "$k/config/config.exs"
    sed -i 's/:old, opts/Application.fetch_env!(:my_app, :noise), opts/;s/code_change(:old, state, value)/code_change(_old, state, value)/' "$t";;
  esac
  cp -R "$k" "$k-missing";sed -i '2s/MyApp.First/Missing.Live/' "$k-missing/config/config.exs"
@@ -157,7 +163,9 @@ defmodule MyApp do
 end
 EX
  if [[ $k = protected_else ]];then
+   # parser corpus: captured server-control
    echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+   capture_parser_source server-control "$k/config/config.exs"
    sed -i 's/else: opts$/else: {Application.fetch_env!(:my_app, :noise), opts}/;
 /^    end$/i\    else\n      {_, selected} -> selected' "$t"
  fi
@@ -189,7 +197,9 @@ for k in "${transfers[@]}";do
        rebound) sed -i 's/throw(opts)/throw({:ok, opts})/;s/:throw, received/:throw, {:ok, received}/' "$t";;
        nested_throw) sed -i '/^      throw(opts)/c\      try do\n        exit(opts)\n      catch\n        :exit, first -> throw(first)\n      end' "$t";;
        separated|handled)
+         # parser corpus: captured server-control
          echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+         capture_parser_source server-control "$k/config/config.exs"
          if [[ $k = separated ]];then
            sed -i '/^      throw(opts)/c\      if System.get_env("IGNORE"), do: exit(Application.fetch_env!(:my_app, :noise)), else: throw(opts)
  /^      :throw/a\      :exit, _ -> %{callback: MyApp.First}' "$t"
@@ -228,7 +238,9 @@ for k in "${thrown_results[@]}";do
  $i\  defp option(opts), do: if(System.get_env("PASS"), do: :config_actor, else: throw(opts))' "$t"
  if [[ $k = throw_timeout ]];then sed -i 's/name: option/timeout: option/;s/:config_actor/5000/' "$t";fi
  if [[ $k = throw_isolated ]];then
+   # parser corpus: captured server-control
    echo 'config :my_app, :noise, %{callback: Missing.Noise, next: MyApp.Second, retries: 3, label: MyApp.First}' >>"$k/config/config.exs"
+   capture_parser_source server-control "$k/config/config.exs"
    sed -i 's/__MODULE__, :ready, name:/__MODULE__, Application.fetch_env!(:my_app, :noise), name:/;s/:throw, packet -> packet/:throw, {:ok, packet} -> packet/;s/else: throw(opts)/else: throw({:ok, opts})/;/^defmodule MyApp do/,$s/^  def init(value), do: {:ok, value}$/  def init(value), do: throw({:ok, value})/' "$t"
  fi;;
 

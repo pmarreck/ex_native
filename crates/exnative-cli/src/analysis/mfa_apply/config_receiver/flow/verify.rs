@@ -120,6 +120,13 @@ impl Program {
             let EnvKey::Application(app, key) = &cell.name else {
                 continue;
             };
+            // Standalone files have no Mix configuration; their default
+            // :elixir/:time_zone_database setting still tests runtime
+            // UndefinedFunctionError on uncompiled providers.
+            #[cfg(feature = "independent")]
+            if project.standalone && app == "elixir" && key == "time_zone_database" {
+                continue;
+            }
             if atoms.is_empty() {
                 return Err(Diagnostic::error(
                     "EXN-CONFIG-MODULE",

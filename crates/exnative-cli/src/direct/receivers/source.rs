@@ -14,6 +14,7 @@ use remote::RemoteAliases;
 pub(super) struct Arguments {
     literals: BTreeMap<Argument, Position>,
     lists: BTreeMap<Argument, ListSites>,
+    returned_lists: BTreeMap<Position, ListSites>,
     pub(super) fields: BTreeMap<(Position, String), Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
 }
@@ -56,6 +57,7 @@ impl Flow {
         self.file = file;
         self.source.literals.clear();
         self.source.lists.clear();
+        self.source.returned_lists.clear();
         self.source.fields.clear();
         self.source.branches.clear();
         self.literal_returns.clear();
@@ -72,9 +74,17 @@ impl Flow {
                 self.source.index_fields(site, args);
             }
             if matches!(name, "def" | "defp")
-                && let Some((clause, alias)) = returns::literal_return(site.0, args)
+                && let Some((clause, body)) = returns::definition_result(site.0, args)
             {
-                self.literal_returns.insert(clause, alias);
+                let aliases = directory_roles::result_aliases(body);
+                if !aliases.is_empty() {
+                    self.literal_returns.insert(clause, aliases);
+                }
+                if list(body).is_some()
+                    && let Some(sites) = ListSites::read(body)
+                {
+                    self.source.returned_lists.insert(clause, sites);
+                }
             }
             match (name, args) {
                 ("child_spec", [child, _]) | ("=", [_, child]) => self.child_alias(meta, child),
@@ -148,6 +158,7 @@ impl Flow {
             atoms: self.source.literals.clone(),
             branches: self.source.branches.clone(),
             lists: self.source.lists.clone(),
+            returned_lists: self.source.returned_lists.clone(),
         }
     }
 }
@@ -161,6 +172,7 @@ pub(in crate::direct) struct ArgumentSites {
     atoms: BTreeMap<Argument, Position>,
     branches: BTreeMap<Argument, Vec<Position>>,
     lists: BTreeMap<Argument, ListSites>,
+    returned_lists: BTreeMap<Position, ListSites>,
 }
 
 impl ArgumentSites {
@@ -197,13 +209,20 @@ impl ArgumentSites {
     pub(in crate::direct) fn locate_definition(
         &self,
         meta: &Term,
-        body: &crate::wire::Expr,
+        body: &mut crate::wire::Expr,
         refs: &mut References,
     ) {
-        if !is_true(meta, "generated")
-            && let Some(aliases) = position(meta).and_then(|p| self.returns.get(&p))
-        {
+        let Some(site) = position(meta).filter(|_| !is_true(meta, "generated")) else {
+            return;
+        };
+        if let Some(aliases) = self.returns.get(&site) {
             Self::locate_result(aliases, body, refs);
+        }
+        // A helper can return a list of pairs directly to an environment
+        // write. Match the entire expanded value before assigning any
+        // token, just as for a list passed directly to the writer.
+        if let Some(sites) = self.returned_lists.get(&site) {
+            sites.locate(body, refs, &self.remote);
         }
     }
 

@@ -278,7 +278,7 @@ impl Paths {
         };
         let name = self.keys(path).first()?;
         let mut rows = order.iter().enumerate().filter(|(_, k)| *k == name);
-        if path.collected {
+        if path.is_collected(0) {
             rows.next_back()
         } else {
             rows.next()

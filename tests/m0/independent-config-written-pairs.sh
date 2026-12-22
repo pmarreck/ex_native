@@ -241,7 +241,9 @@ for k in no_initial always_written;do
  cases+=("$k")
  cp -R delete_first "$k"
  t="$k/lib/main.ex"
+ # parser corpus: captured config-written-pairs
  printf 'import Config\n' >"$k/config/config.exs"
+ capture_parser_source config-written-pairs "$k/config/config.exs"
  sed -i '/Application.delete_env/d' "$t"
  if [[ $k = always_written ]];then
    sed -i 's/if System.get_env("FIRST"), do: :ok, else: //;s/callback: MyApp.Fallback/callback: Missing.Dead/' "$t"

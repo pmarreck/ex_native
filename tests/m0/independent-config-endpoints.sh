@@ -188,6 +188,7 @@ bad+=(index_default_bad index_independent index_cross)
 for k in loop_ok loop_plain loop_list loop_single loop_other loop; do
   cp -R saved_list "$k"
   sed -i '/^    list =/,$d' "$k/lib/main.ex"
+  # parser corpus: captured config-endpoints
   cat >>"$k/lib/main.ex" <<'EX'
     list = [MyApp.First, MyApp.Second]
     for x <- list do
@@ -198,6 +199,7 @@ for k in loop_ok loop_plain loop_list loop_single loop_other loop; do
   end
 end
 EX
+  capture_parser_source config-endpoints "$k/lib/main.ex"
 done
 sed -i '/^    list =/s/MyApp.Second/Missing.Real/' loop/lib/main.ex
 sed -i 's/Enum.at(\[x, MyApp.Second\], 0)/x/' loop_plain/lib/main.ex
@@ -207,6 +209,7 @@ sed -i 's/MyApp.Second\], 0)/MyApp.Second], 1)/' loop_other/lib/main.ex
 for k in carry carry_bad initial_bad skip skip_bad filtered;do
  cp -R saved_list "$k"
  sed -i '/^    list =/,$d' "$k/lib/main.ex"
+ # parser corpus: captured config-endpoints
  cat >>"$k/lib/main.ex" <<'EX'
     Application.put_env(:my_app, :callback, MyApp.First)
     list = if System.get_env("X") == "m", do: [MyApp.Second, MyApp.First], else: []
@@ -219,6 +222,7 @@ for k in carry carry_bad initial_bad skip skip_bad filtered;do
   end
 end
 EX
+ capture_parser_source config-endpoints "$k/lib/main.ex"
 done
 for k in skip skip_bad filtered;do
  sed -i '/^      prev =/d;/^      IO.inspect/d;/^    :ok/c\    mod = Application.fetch_env!(:my_app, :callback)\n    IO.inspect(apply(mod, :run, [:atom]))' "$k/lib/main.ex"
