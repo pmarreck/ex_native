@@ -87,16 +87,71 @@ defmodule PairDefaults do
     IO.inspect(:sys.get_state(pid))
     GenServer.stop(pid)
   end
+  def inside_pair do
+    opts = Application.fetch_env!(:my_app, :map)
+    cb = fn ->
+      pair = Map.fetch(opts, :callback)
+      case pair do
+        {:ok, mod} when is_atom(mod) -> mod
+        _ -> MyApp.Second
+      end
+    end
+    {:ok, pid} = GenServer.start(cb.(), :inside_pair)
+    IO.inspect(:sys.get_state(pid))
+    GenServer.stop(pid)
+  end
+  def inside_number do
+    opts = Application.fetch_env!(:my_app, :map)
+    cb = fn ->
+      pair = Map.fetch(opts, :retries)
+      case pair do
+        {:ok, mod} when is_atom(mod) -> mod
+        _ -> MyApp.Second
+      end
+    end
+    {:ok, pid} = GenServer.start(cb.(), :inside_number)
+    IO.inspect(:sys.get_state(pid))
+    GenServer.stop(pid)
+  end
+  def inside_absent do
+    opts = Application.fetch_env!(:my_app, :map)
+    cb = fn ->
+      pair = Map.fetch(opts, :absent)
+      case pair do
+        {:ok, mod} when is_atom(mod) -> mod
+        _ -> MyApp.Second
+      end
+    end
+    {:ok, pid} = GenServer.start(cb.(), :inside_absent)
+    IO.inspect(:sys.get_state(pid))
+    GenServer.stop(pid)
+  end
+  def inside_find do
+    opts = Application.fetch_env!(:my_app, :map)
+    cb = fn ->
+      pair = :maps.find(:callback, opts)
+      case pair do
+        {:ok, mod} when is_atom(mod) -> mod
+        _ -> MyApp.Second
+      end
+    end
+    {:ok, pid} = GenServer.start(cb.(), :inside_find)
+    IO.inspect(:sys.get_state(pid))
+    GenServer.stop(pid)
+  end
 end
 EX
-for entry in drop_pair num_pair drop_find drop_plain before_drop before_num; do
+for entry in drop_pair num_pair drop_find drop_plain before_drop before_num \
+    inside_pair inside_number inside_absent inside_find; do
   label=second
   case "$entry" in
     drop_pair) roles='[[9,14,"Elixir.MyApp.Second"]]' ;;
     num_pair) roles='[[23,14,"Elixir.MyApp.Second"]]' ;;
     drop_find) roles='[[37,14,"Elixir.MyApp.Second"]]' ;;
     drop_plain) roles='[[51,14,"Elixir.MyApp.Second"]]' ;;
-    before_drop|before_num)
+    inside_number) roles='[[105,14,"Elixir.MyApp.Second"]]' ;;
+    inside_absent) roles='[[118,14,"Elixir.MyApp.Second"]]' ;;
+    before_drop|before_num|inside_pair|inside_find)
       label=first
       roles='[[2,35,"Elixir.MyApp.First"]]' ;;
     *) echo "no expected source roles for $entry" >&2; exit 1 ;;

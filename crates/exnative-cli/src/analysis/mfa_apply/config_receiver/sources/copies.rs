@@ -62,7 +62,13 @@ impl Source {
             if keys.iter().any(|k| matches!(k.key, Key::Parameter(_))) {
                 continue;
             }
-            for value in paths.copies.get(cell).into_iter().flatten() {
+            for (value, fields) in paths.copies.get(cell).into_iter().flatten() {
+                if let Some(fields) = fields
+                    && let Some(key) = keys.first().and_then(Selection::literal)
+                    && !fields.iter().any(|field| field.may_read(&key))
+                {
+                    continue;
+                }
                 let mut incoming = Sources::from([value.clone()]);
                 for (depth, key) in keys.iter().enumerate() {
                     incoming = incoming

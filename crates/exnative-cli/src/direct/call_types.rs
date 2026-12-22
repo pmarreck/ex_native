@@ -38,7 +38,31 @@ fn incompatible(callee: &str, expected: &str, span: &Span) -> Diagnostic {
     warning
 }
 
-pub(super) fn argument(owner: &str, call: &Node, span: &Span) -> Option<Diagnostic> {
+// A single positive guard must succeed on every entry to this body.
+// Disjunctions, negative tests and alternative guards do not prove it.
+pub(super) fn list_guard(guards: &[crate::wire::Expr]) -> Option<u32> {
+    let [guard] = guards else { return None };
+    let Node::Call {
+        module: Some(owner),
+        name,
+        args,
+    } = &guard.node
+    else {
+        return None;
+    };
+    let [arg] = args.as_slice() else { return None };
+    let Node::Variable { version } = arg.node else {
+        return None;
+    };
+    (owner == "erlang" && name == "is_list").then_some(version)
+}
+
+pub(super) fn argument(
+    owner: &str,
+    call: &Node,
+    span: &Span,
+    refs: &super::Lowering,
+) -> Option<Diagnostic> {
     let Node::Call { name, args, .. } = call else {
         return None;
     };
@@ -70,8 +94,17 @@ pub(super) fn argument(owner: &str, call: &Node, span: &Span) -> Option<Diagnost
         ("maps", "get", [_, map]) => (map, ":maps.get/2"),
         _ => return None,
     };
-    // A variable or call may still produce a map. Only diagnose
-    // constructors whose result cannot be a map on any path.
+    // Versions distinguish each rebinding. Keep the runtime call and
+    // its BadMapError even when the surrounding function rescues it.
+    if let Node::Variable { version } = map.node
+        && (refs.guarded_list == Some(version)
+            || matches!(
+                refs.literals.get(&version),
+                Some(exnative_eval::Value::List { .. })
+            ))
+    {
+        return Some(incompatible(callee, "a map", span));
+    }
     if !matches!(
         map.node,
         Node::List { .. }
@@ -266,4 +299,33 @@ end"#;
             (11, 14, hd)
         ]
     );
+}
+
+#[test]
+fn list_arguments_follow_a_binding_or_required_guard_only() {
+    let source = r#"defmodule TypedInputs do
+  def assigned do
+    value = [a: 1]
+    Map.fetch!(value, :a)
+  end
+  def guarded(value) when is_list(value), do: Map.fetch!(value, :a)
+  def unknown(value), do: Map.fetch!(value, :a)
+  def mixed(value) when is_list(value) or is_map(value), do: Map.fetch!(value, :a)
+  def rebound(value) when is_list(value) do
+    value = %{a: value}
+    Map.fetch!(value, :a)
+  end
+end"#;
+    let p = super::lower("types.ex", source, Some(Default::default())).unwrap();
+    let lines: Vec<_> = p
+        .warnings
+        .iter()
+        .filter(|w| w.message == "incompatible types given to Map.fetch!/2: expected a map")
+        .map(|w| {
+            let span = w.span.as_ref().unwrap();
+            (span.line, span.column)
+        })
+        .collect();
+    // The expander emits definitions in reverse source order.
+    assert_eq!(lines, [(6, 51), (4, 9)]);
 }

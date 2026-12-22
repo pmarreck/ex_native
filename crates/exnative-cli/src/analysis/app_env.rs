@@ -43,6 +43,9 @@ pub(super) use cell::{ReceiverOrigins, ReceiverSource};
 pub struct LocalDispatch {
     pub(super) uses: BTreeMap<(super::FunctionId, String), BTreeSet<String>>,
     pub origins: BTreeSet<WrittenAtom>,
+    // An unguarded fetch cannot dispatch a numeric update. Prove
+    // the original field is still the only reaching value.
+    pub(super) startup_only: BTreeMap<(usize, String), Diagnostic>,
 }
 
 #[derive(Default)]
@@ -59,6 +62,8 @@ pub struct EnvState {
     pub cells: Vec<EnvCell>,
     pub index: BTreeMap<EnvKey, usize>,
     pub writes: BTreeMap<EnvKey, CanonicalTypes>,
+    #[cfg(feature = "independent")]
+    pub(super) map_sources: BTreeMap<usize, BTreeSet<usize>>,
     /// Atom cells whose boot writes already include inherited defaults.
     pub(super) overridden: BTreeSet<EnvKey>,
     pub deletions: BTreeSet<EnvKey>,
@@ -516,32 +521,5 @@ impl Analyzer<'_> {
             ty,
             ExprKind::Tuple(vec![atom(&mut self.shapes, "error", "status"), inner]),
         )
-    }
-
-    /// Storage layouts of written cells after this pass: the configured
-    /// value and every value stored into the cell. Cells that are only read
-    /// keep their configured layout without another pass.
-    pub(super) fn refined_environment(&mut self) -> BTreeMap<EnvKey, Type> {
-        let mut layouts = BTreeMap::new();
-        for cell in &self.env.cells {
-            let writes = self.env.writes.get(&cell.name);
-            if writes.is_none() && cell.defaults.is_none() && cell.persisted.is_none() {
-                continue;
-            }
-            let members = cell
-                .initial
-                .iter()
-                .filter(|_| !self.env.overridden.contains(&cell.name))
-                .chain(&cell.defaults)
-                .chain(&cell.persisted)
-                .map(|initial| initial.ty)
-                .chain(writes.into_iter().flat_map(CanonicalTypes::iter))
-                .collect::<Vec<_>>();
-            layouts.insert(cell.name.clone(), members);
-        }
-        layouts
-            .into_iter()
-            .map(|(key, members)| (key, self.shapes.union(members)))
-            .collect()
     }
 }

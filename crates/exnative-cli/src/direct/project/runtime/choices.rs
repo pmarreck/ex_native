@@ -6,6 +6,7 @@ use exnative_syntax::aliases::table::Table;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+mod map;
 mod pattern;
 pub(super) use pattern::bind;
 
@@ -139,6 +140,20 @@ fn append(out: &mut Vec<BootWrite>, prefix: &[String], writes: &[BootWrite]) {
     }
 }
 
+fn literal_non_atom(term: &Term) -> bool {
+    if matches!(
+        term,
+        Term::Integer(_) | Term::Float(_) | Term::Binary(_) | Term::BitBinary { .. }
+    ) {
+        return true;
+    }
+    // A signed literal has a unary operator in the quoted source.
+    triple(term).is_some_and(|(op, _, args)| {
+        matches!(atom(op), Some("-" | "+"))
+            && matches!(list(args), Some([Term::Integer(_) | Term::Float(_)]))
+    })
+}
+
 pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String>, term: &Term) {
     // Only the last expression supplies the result. Earlier assignments
     // can supply its value, but their bindings stay within this block.
@@ -234,26 +249,47 @@ pub(super) fn record(locals: &Locals, out: &mut Vec<BootWrite>, path: Vec<String
         out.extend(writes.reduce(join).expect("at least one key"));
         return;
     }
-    // A build-time map replaces the entire previous setting. Mark
-    // that boundary first, then record its atom fields so a reverse
-    // search finds the supplying alias before the replacement. This
-    // is only provenance. It does not narrow dynamic startup writes.
-    if locals.build_settings
-        && let Some((op, _, args)) = triple(term)
+    // A computed key may overwrite any earlier field. A literal
+    // appearing after the last computed key still wins unconditionally.
+    if let Some((op, _, args)) = triple(term)
         && atom(op) == Some("%{}")
         && let Some(fields) = list(args)
+        && (locals.build_settings || fields.iter().all(|pair| tuple(pair).len() == 2))
     {
+        let start = if locals.build_settings {
+            0
+        } else {
+            fields
+                .iter()
+                .rposition(|pair| !matches!(tuple(pair), [Term::Atom(_), _]))
+                .map_or(0, |i| i + 1)
+        };
         out.push(BootWrite {
             path: path.clone(),
-            value: BootValue::Dynamic,
+            value: if locals.build_settings {
+                BootValue::Dynamic
+            } else if start > 0 {
+                BootValue::OpenMap
+            } else {
+                BootValue::Map
+            },
             element_sites: BTreeMap::new(),
             optional: false,
         });
-        for pair in fields {
+        for pair in &fields[start..] {
             if let [Term::Atom(key), value] = tuple(pair) {
                 let mut child = path.clone();
                 child.push(key.clone());
-                record(locals, out, child, value);
+                if !locals.build_settings && literal_non_atom(value) {
+                    out.push(BootWrite {
+                        path: child,
+                        value: BootValue::NonAtom,
+                        element_sites: BTreeMap::new(),
+                        optional: false,
+                    });
+                } else {
+                    record(locals, out, child, value);
+                }
             }
         }
         return;
@@ -320,6 +356,7 @@ pub(super) fn join(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite
     }
     // The ordered traversal visits each parent before its children.
     let mut containers = BTreeSet::<Vec<String>>::new();
+    let mut maps = BTreeSet::<Vec<String>>::new();
     paths
         .into_iter()
         .map(|(path, pair)| {
@@ -330,6 +367,18 @@ pub(super) fn join(left: Vec<BootWrite>, right: Vec<BootWrite>) -> Vec<BootWrite
                     Choices(a)
                 }
                 [Some(Keyword), Some(Keyword)] => Keyword,
+                [Some(BootValue::Map), Some(BootValue::Map)] => {
+                    maps.insert(path.clone());
+                    BootValue::Map
+                }
+                [Some(BootValue::NonAtom), Some(BootValue::NonAtom)] => BootValue::NonAtom,
+                alternatives
+                    if path
+                        .split_last()
+                        .is_some_and(|(_, parent)| maps.contains(parent)) =>
+                {
+                    map::join_field(alternatives)
+                }
                 [Some(value), None] | [None, Some(value)]
                     if path
                         .split_last()

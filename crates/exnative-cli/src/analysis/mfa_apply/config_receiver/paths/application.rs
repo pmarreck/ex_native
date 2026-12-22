@@ -100,17 +100,19 @@ impl Paths {
                 .find(|leaf| leaf.cell == cell && leaf.keys == keys)
             {
                 if let Some(names) = names {
-                    if !leaf.atoms.is_empty() {
+                    if leaf.non_atom || !leaf.atoms.is_empty() {
                         leaf.atoms.extend(names.iter().cloned());
                     }
                 } else {
                     leaf.atoms.clear();
                     leaf.application_unknown = true;
                 }
+                leaf.non_atom = false;
             } else {
                 self.leaves.push(Leaf {
                     position: None,
                     application_unknown: names.is_none(),
+                    non_atom: false,
                     cell,
                     keys: keys.clone(),
                     atoms: names.into_iter().flatten().cloned().collect(),
@@ -137,7 +139,7 @@ impl Paths {
             .entry(cell)
             .or_default()
             .entry(names.to_vec());
-        let mut unknown = initial.is_some_and(|l| l.atoms.is_empty())
+        let mut unknown = initial.is_some_and(|l| !l.non_atom && l.atoms.is_empty())
             || matches!(&entry,std::collections::btree_map::Entry::Occupied(v) if v.get().is_empty());
         let atoms = entry.or_insert_with(|| initial.map_or_else(Vec::new, |l| l.atoms.clone()));
         for &member in shapes.alternatives(&value) {

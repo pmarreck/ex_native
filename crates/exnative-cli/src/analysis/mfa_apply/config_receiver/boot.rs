@@ -205,8 +205,38 @@ impl Analyzer<'_> {
             fields,
             literals,
             defaults,
+            startup_only,
         }) = projected
         {
+            for field in startup_only {
+                let error = self.reject("EXN-GENSERVER", failure, &expr.span);
+                self.env
+                    .local_dispatch
+                    .startup_only
+                    .entry(field)
+                    .or_insert(error);
+            }
+            // The configuration and the fallback can both reach this
+            // call without any application write. Trace the fallback
+            // at its caller and validate only the configured names here.
+            if !defaults.is_empty()
+                && fields.keys().any(|(cell, keys)| {
+                    let [key] = keys.as_slice() else {
+                        return false;
+                    };
+                    self.runtime_map(*cell).is_some_and(|map| {
+                        matches!(map.get(key), Some(crate::direct::BootValue::Partial { .. }))
+                    })
+                })
+            {
+                let owner = self.stack.last().expect("dispatch inside a function");
+                self.env
+                    .local_dispatch
+                    .uses
+                    .entry((owner.instance.clone(), expr.id.clone()))
+                    .or_default()
+                    .extend(defaults.iter().cloned());
+            }
             branches.extend(defaults);
             // A literal result is independent of the configured fields.
             // Keep its branch even if a write removed an equal module.
@@ -278,12 +308,12 @@ impl Analyzer<'_> {
             }
             if require_proof
                 && let [key] = keys.as_slice()
-                && (self.initial_map(cell).is_some_and(|m| !m.contains_key(key))
-                    || self.numeric_startup(cell, key))
+                && (self.callback_has_field(cell, key) == Some(false)
+                    || self.non_atom_startup(cell, key))
             {
                 // The default is a caller value. Trace its actual returned
                 // atom, including through helper calls, without attributing
-                // it to an absent key or an incompatible numeric value.
+                // it to an absent key or a non-atom value.
                 let owner = self
                     .stack
                     .last()
@@ -301,6 +331,17 @@ impl Analyzer<'_> {
                     branches.extend(candidates);
                     continue;
                 }
+            }
+            if require_proof
+                && candidates.is_empty()
+                && let [key] = keys.as_slice()
+                && self.runtime_map(cell).is_some_and(|map| {
+                    matches!(map.get(key), Some(crate::direct::BootValue::Dynamic))
+                })
+                && let EnvKey::Application(app, setting) = &self.env.cells[cell].name
+            {
+                let message = unbounded(app, setting, &keys, "config/runtime.exs");
+                return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
             }
             if require_proof
                 && candidates.is_empty()

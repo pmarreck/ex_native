@@ -440,6 +440,7 @@ fn translate(
 #[derive(Default)]
 struct Lowering {
     call_warnings: Vec<Diagnostic>,
+    guarded_list: Option<u32>,
     argument_sites: receivers::ArgumentSites,
     exports: exports::Exports,
     literal_atoms: BTreeSet<String>,

@@ -11,12 +11,14 @@ use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod fetch;
+mod startup;
 pub(super) use fetch::{result, selection};
 
 pub(super) type CallbackFields = BTreeMap<(usize, Vec<String>), BTreeSet<String>>;
 
 pub(in crate::analysis) struct CallbackProjection {
     pub(super) fields: CallbackFields,
+    pub(super) startup_only: BTreeSet<(usize, String)>,
     pub(super) literals: BTreeSet<WrittenAtom>,
     // A default is code at the lookup site. It may legitimately call
     // an unavailable initializer and receive the normal :undef result.
@@ -25,9 +27,17 @@ pub(in crate::analysis) struct CallbackProjection {
 }
 
 impl Analyzer<'_> {
-    // A numeric startup value cannot pass an atom guard. Later
+    // A non-atom startup value cannot pass an atom guard. Later
     // insertions still contribute candidates at the actual read.
-    pub(super) fn numeric_startup(&self, cell: usize, key: &str) -> bool {
+    pub(super) fn non_atom_startup(&self, cell: usize, key: &str) -> bool {
+        if let Some(map) = self.runtime_map(cell) {
+            use crate::direct::BootValue;
+            return match map.get(key) {
+                Some(BootValue::NonAtom) => true,
+                Some(BootValue::Partial { atoms, .. }) => atoms.is_empty(),
+                _ => false,
+            };
+        }
         self.initial_map(cell)
             .and_then(|map| map.get(key))
             .is_some_and(|ty| ty.is_integer() || ty.is_float())
@@ -40,12 +50,39 @@ impl Analyzer<'_> {
         default: CallbackFallback,
         defaults: &mut BTreeSet<String>,
     ) -> Option<BTreeSet<String>> {
+        if let Some(map) = self.runtime_map(cell)
+            && let Some(crate::direct::BootValue::Partial {
+                atoms, non_atom, ..
+            }) = map.get(key)
+        {
+            // A present non-atom reaches Map.get unchanged. Only an
+            // explicit guard can route it to the caller's fallback.
+            let guarded = matches!(default, CallbackFallback::AtomGuard(_));
+            if *non_atom && !guarded {
+                return None;
+            }
+            match default {
+                CallbackFallback::AtomGuard(ty) | CallbackFallback::Value(ty) => {
+                    defaults.extend(self.shapes.exact_atoms(ty.ty())?.iter().cloned())
+                }
+                CallbackFallback::Raise => (),
+                CallbackFallback::Nil => return None,
+            }
+            let (_, mut writes) = self.field_insertions(cell, key, guarded)?;
+            writes
+                .atoms
+                .extend(atoms.iter().map(|(name, _)| name.clone()));
+            return Some(writes.atoms);
+        }
         if let Some(choices) = self.field_choices(cell, key) {
             // With several missing candidates, choosing an error by
             // name can blame a store made after the snapshot. A source
             // fallback lets the final read analysis diagnose the actual
             // value, even if no configured module can be lowered.
-            if choices.atoms.len() > 1
+            // A runtime choice may also be unbounded before an
+            // assignment. Let the final read proof decide whether that
+            // startup value or the written module reaches the call.
+            if (choices.atoms.len() > 1 || (choices.unknown && self.runtime_map(cell).is_some()))
                 && let CallbackFallback::AtomGuard(ty) | CallbackFallback::Value(ty) = default
                 && !choices.atoms.iter().any(|atom| {
                     atom == "erlang"
@@ -60,6 +97,14 @@ impl Analyzer<'_> {
             }
             return Some(choices.atoms);
         }
+        // Keep the path of a computed key even when no field was
+        // proven at startup. Dispatch reports the unresolved setting.
+        if self
+            .runtime_map(cell)
+            .is_some_and(|map| matches!(map.get(key), Some(crate::direct::BootValue::Dynamic)))
+        {
+            return Some(BTreeSet::new());
+        }
         // A replacement can drop a startup field, or introduce a new
         // one. Only returning paths contribute a dispatch candidate.
         let mut names = match default {
@@ -72,10 +117,15 @@ impl Analyzer<'_> {
             }
         };
         let guarded = matches!(default, CallbackFallback::AtomGuard(_));
-        if self.initial_map(cell)?.contains_key(key)
-            && !(guarded && self.numeric_startup(cell, key))
-        {
-            names.extend(self.map_choices(cell, key)?);
+        if self.callback_has_field(cell, key)? && !(guarded && self.non_atom_startup(cell, key)) {
+            if let Some(map) = self.runtime_map(cell) {
+                let crate::direct::BootValue::Choices(atoms) = map.get(key)? else {
+                    return None;
+                };
+                names.extend(atoms.iter().map(|(name, _)| name.clone()));
+            } else {
+                names.extend(self.map_choices(cell, key)?);
+            }
         }
         let (_, writes) = self.field_insertions(cell, key, guarded)?;
         names.extend(writes.atoms);
@@ -174,6 +224,7 @@ impl Analyzer<'_> {
             // table for each return would make a wide choice quadratic.
             let input = self.callback_input(callee);
             let mut fields = CallbackFields::new();
+            let mut startup_only = BTreeSet::new();
             let mut literals = BTreeSet::new();
             let mut defaults = BTreeSet::new();
             for clause in clauses {
@@ -186,11 +237,13 @@ impl Analyzer<'_> {
                 for (path, choices) in projected.fields {
                     fields.entry(path).or_default().extend(choices);
                 }
+                startup_only.extend(projected.startup_only);
                 literals.extend(projected.literals);
                 defaults.extend(projected.defaults);
             }
             return (!fields.is_empty() || !literals.is_empty()).then_some(CallbackProjection {
                 fields,
+                startup_only,
                 literals,
                 defaults,
             });
@@ -292,6 +345,21 @@ impl Analyzer<'_> {
                     } else {
                         actual.unwrap_or(key).ty
                     };
+                    // Resolve a widened default at the same call site
+                    // as its key. A distinct binding can have the same
+                    // layout but name an entirely different module.
+                    let default = match default {
+                        CallbackFallback::Value(formal)
+                            if self.shapes.exact_atoms(formal.ty()).is_none() =>
+                        {
+                            let actual = super::written_map::lookup_default(body)
+                                .and_then(|value| argument(value, shadowed));
+                            actual.map_or(default, |value| {
+                                CallbackFallback::Value(value.ty.canonical_key())
+                            })
+                        }
+                        _ => default,
+                    };
                     (map, Some((ty.canonical_key(), default)))
                 }
                 None => (saved.map_or(body, |(pair, _)| pair), None),
@@ -333,12 +401,15 @@ impl Analyzer<'_> {
                 (CallbackValue::Field(cell, key, default), None) => (cell, key, default),
                 _ => return None,
             };
-            self.initial_map(cell)?;
+            if self.runtime_map(cell).is_none() {
+                self.initial_map(cell)?;
+            }
             Some((cell, key, default))
         };
         // A conditional can return fields from distinct settings. Do
         // not narrow a mixed result when even one branch is unknown.
         let mut fields = CallbackFields::new();
+        let mut startup_only = BTreeSet::new();
         let mut literals = BTreeSet::new();
         let mut defaults = BTreeSet::new();
         let mut pending = vec![(&clause.body, BTreeSet::new())];
@@ -378,7 +449,22 @@ impl Analyzer<'_> {
                         .exact_atoms(keys.ty())
                         .filter(|s| !s.is_empty())?;
                     for key in keys {
-                        let choices = self.callback_choices(cell, key, default, &mut defaults)?;
+                        let choices = self
+                            .callback_choices(cell, key, default, &mut defaults)
+                            .or_else(|| {
+                                // An update to a computed key can widen the map
+                                // after a callback has already read it. Require
+                                // the final ordering proof for this field.
+                                if !matches!(default, CallbackFallback::Raise)
+                                    || self.field_insertions(cell, key, true).is_none()
+                                    || self.field_insertions(cell, key, false).is_some()
+                                {
+                                    return None;
+                                }
+                                let atoms = self.map_choices(cell, key)?;
+                                startup_only.insert((cell, key.clone()));
+                                Some(atoms)
+                            })?;
                         fields
                             .entry((cell, vec![key.clone()]))
                             .or_default()
@@ -389,6 +475,7 @@ impl Analyzer<'_> {
         }
         Some(CallbackProjection {
             fields,
+            startup_only,
             literals,
             defaults,
         })

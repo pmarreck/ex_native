@@ -20,6 +20,19 @@ impl Usage {
                     .iter()
                     .any(|(target, value, site)| match value.copied_root() {
                         Some(Source::Cell(i, _, keys, _)) if cell == *i => {
+                            // A whole-map copy already contributes a demand
+                            // at its own read. It cannot observe an earlier
+                            // field killed before that particular snapshot.
+                            if *target != cell
+                                && keys.is_empty()
+                                && matches!(value, Source::Cell(_, None, _, Some(_)))
+                                && self
+                                    .lists
+                                    .get(&(*target, site.store))
+                                    .is_some_and(|list| list.map_source == Some(cell))
+                            {
+                                return false;
+                            }
                             let fields = value.copied_fields();
                             // The read of this particular snapshot already
                             // participates in the backward demand analysis.
@@ -151,10 +164,11 @@ impl Usage {
                         // still validates its value for every candidate key.
                         if forwarded.contains(&(cell, *site))
                             || computed.contains(&(cell, *site))
-                            || self
-                                .lists
-                                .get(&(cell, *site))
-                                .is_some_and(|list| list.complete() || list.forwards(key))
+                            || self.lists.get(&(cell, *site)).is_some_and(|list| {
+                                list.map_source.is_some_and(|source| source != cell)
+                                    || list.complete()
+                                    || list.forwards(key)
+                            })
                             || self
                                 .lists
                                 .get(&(cell, *site))

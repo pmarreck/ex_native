@@ -61,16 +61,21 @@ impl<'a> Trace<'a, '_> {
                 _ => self.visit(value, vars, subjects),
             };
             if let Some(input) = self.literal(actual)
-                && super::calls::direct_getter(input) == Some(cell)
+                && let Some(source_cell) = super::calls::direct_getter(input)
                 && matches!(&input.kind,ExprKind::EnvRead { absent, .. }
                     if absent.as_deref().is_none_or(|fallback|matches!(fallback.kind,ExprKind::Raise(..))))
-                && matches!(
-                    self.shapes.get(input.ty),
-                    Some(crate::shapes::Shape::Map(..))
-                )
+                && self
+                    .shapes
+                    .alternatives(&input.ty)
+                    .iter()
+                    .all(|ty| matches!(self.shapes.get(*ty), Some(crate::shapes::Shape::Map(..))))
             {
                 self.lists
-                    .insert((cell, site), super::sequence::List::saved_map());
+                    .insert((cell, site), super::sequence::List::saved_map(source_cell));
+            } else if let Some(fields) =
+                super::sequence::List::projection(cell, &sources, actual.ty, self.shapes)
+            {
+                self.lists.insert((cell, site), fields);
             } else if let Some(list) = self.literal(actual)
                 && let ExprKind::List { items, tail: None } = &list.kind
             {
@@ -143,7 +148,11 @@ impl<'a> Trace<'a, '_> {
         true
     }
 }
-pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) -> Paths {
+pub(super) fn include(
+    program: &mut Program,
+    project: &Project,
+    paths: Paths,
+) -> Result<Paths, crate::diagnostic::Diagnostic> {
     let cells = &program.application_env;
     let shapes = &program.shapes;
     let mut startup = BTreeMap::new();
@@ -158,8 +167,11 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
             }
         });
     }
-    if !written && program.local_dispatch.uses.is_empty() {
-        return paths;
+    if !written
+        && program.local_dispatch.uses.is_empty()
+        && program.local_dispatch.startup_only.is_empty()
+    {
+        return Ok(paths);
     }
     let summaries = super::summary::summaries(shapes, &program.functions, &paths, Some(project));
     let writes: Writes = summaries
@@ -171,6 +183,11 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
     } else {
         Default::default()
     };
+    for ((cell, key), diagnostic) in std::mem::take(&mut program.local_dispatch.startup_only) {
+        if !usage.only_startup(cell, &key) {
+            return Err(diagnostic);
+        }
+    }
     let mut guarded_fallbacks = BTreeSet::new();
     let dispatch = &mut program.local_dispatch;
     if written || !dispatch.uses.is_empty() {
@@ -191,6 +208,7 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
                                             && usage.numeric_hit(cell, key, lookup.read))
                                             || usage.can_remove(cell, key, lookup.read)
                                             || startup_field(
+                                                project,
                                                 &cells[cell],
                                                 key,
                                                 shapes,
@@ -223,20 +241,27 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
         }
     }
     if !written {
-        return paths;
+        return Ok(paths);
     }
 
     let mut dynamic = Vec::new();
     let mut duplicates = Vec::new();
     let mut copied = BTreeSet::new();
-    for (cell, source, _) in &writes {
+    for (cell, source, site) in &writes {
         if let Some(input) = source.copied_cell() {
+            let fields = match source {
+                Source::Cell(_, None, _, Some(_)) => usage.copy_fields(*cell, site.store, input),
+                _ => None,
+            };
+            if fields.is_some_and(BTreeSet::is_empty) {
+                continue;
+            }
             copied.insert(input);
             paths
                 .copies
                 .entry(*cell)
                 .or_default()
-                .insert(source.clone());
+                .insert((source.clone(), fields.cloned()));
         }
     }
 
@@ -265,8 +290,14 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
                         return false;
                     }
                     (!usage.can_remove(cell, key, lookup.read)
-                        && startup_field(&cells[cell], key, shapes, false, lookup.atom_guard)
-                            == Some(true))
+                        && startup_field(
+                            project,
+                            &cells[cell],
+                            key,
+                            shapes,
+                            false,
+                            lookup.atom_guard,
+                        ) == Some(true))
                         || usage.always_inserts(cell, key, lookup.read)
                 })
             })
@@ -481,57 +512,8 @@ pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) ->
             }
         }
     }
-    paths
+    Ok(paths)
 }
 
-// Fold in both directions only for lists containing repeated literal
-// atom keys. Retain the endpoints through parameter substitution.
-pub(super) fn duplicates(
-    entries: &[(Sources, Sources)],
-    layout: crate::shapes::TypeKey,
-    roots: &mut Sources,
-) {
-    let mut seen = BTreeSet::new();
-    let mut repeated = BTreeSet::new();
-    for (keys, _) in entries {
-        let Some(Source::Stored(_, origin)) = keys.first().filter(|_| keys.len() == 1) else {
-            continue;
-        };
-        let Some(site) = origin else { continue };
-        let name = &site.name;
-        if !seen.insert(name) {
-            repeated.insert(name);
-        }
-    }
-    if repeated.is_empty() {
-        return;
-    }
-    let duplicate = |value: &Source| matches!(value, Source::Member(Key::Literal(name), ..) if repeated.contains(name));
-    let mut last = Sources::new();
-    for (keys, fields) in entries {
-        // The list can arrive through an argument or contain one. Carry
-        // every row through the same substitution as the endpoints.
-        roots.extend(
-            super::insert(Sources::new(), keys, fields.clone(), layout)
-                .into_iter()
-                .filter(duplicate)
-                .map(|v| v.on_side(Side::Each)),
-        );
-        last = super::insert(last, keys, fields.clone(), layout);
-    }
-    *roots = std::mem::take(roots)
-        .into_iter()
-        .map(|v| {
-            if matches!(v, Source::Member(_, _, _, Side::Both)) && duplicate(&v) {
-                v.on_side(Side::First)
-            } else {
-                v
-            }
-        })
-        .collect();
-    roots.extend(
-        last.into_iter()
-            .filter(duplicate)
-            .map(|v| v.on_side(Side::Last)),
-    );
-}
+mod duplicates;
+pub(super) use duplicates::duplicates;

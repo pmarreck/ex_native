@@ -19,9 +19,11 @@ check_case() {
     cp "$stdout" "$beam_output" || exit
     if [[ $mode == crash ]]; then
         run 0 elixir -r "$source" -e "$module.main(); Logger.flush()"
-        sed -nE 's/^.*\[error\] (GenServer .* terminating)$/\1/p; /^\*\* \(stop\) /p; /^Last message: /p; /^State: /p' \
+        sed -nE 's/^.*\[error\] (GenServer .* terminating)$/\1/p; /^\*\* \(stop\) /p; /^    /p; /^Last message: /p; /^State: /p' \
             "$stdout" > "$work/$name.report" || exit
-        expect_bytes "$work/$name.report" $'GenServer :native_service terminating\n** (stop) :test_job_failure\nLast message: {:"$gen_cast", :fail}\nState: 12\n'
+        sed -E "s|$source|crash-report.ex|; s|\(stdlib [0-9.]+\)|(stdlib VERSION)|" \
+            "$work/$name.report" > "$work/$name.report.normalized" || exit
+        expect_bytes "$work/$name.report.normalized" $'GenServer :native_service terminating\n** (stop) :test_job_failure\n    crash-report.ex:7: NativeGenServerService.Worker.handle_cast/2\n    (stdlib VERSION) gen_server.erl:2460: :gen_server.try_handle_cast/3\n    (stdlib VERSION) gen_server.erl:2418: :gen_server.handle_msg/3\n    (stdlib VERSION) proc_lib.erl:333: :proc_lib.init_p_do_apply/3\nLast message: {:"$gen_cast", :fail}\nState: 12\n'
     fi
 
     build_generated "gen-server-$name" CARGO_HOME="$work/cargo-actor" \

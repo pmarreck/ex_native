@@ -2781,3 +2781,138 @@ can precede the saved read.
 Check guarded and plain matching with Map.fetch/2 and a guarded
 :maps.find/2. Compare 42 results with pinned Elixir on three worker
 counts, exact source roles and seven complete configuration errors.
+
+### Fetching and matching inside the same closure
+
+A closure can capture the configuration map, then bind and match
+the tagged result when called. Resolve a local fetch assignment only
+when its simple binding supplies the exact matched variable. Keep
+the guard and fallback on that lookup.
+
+Compare both fetch operations, a numeric payload and an absent key.
+The suite checks 46 pinned values on one, two and four workers, all
+receiver locations and seven configuration errors.
+
+### Callback fields in startup maps
+
+An unconditional map literal in runtime.exs replaces the earlier
+configuration map. Keep its possible module names and source locations
+per field. An absent key or a number rejected by an atom guard can
+select the fallback. Resolve a captured fetch at the original read,
+including when a later write changes that callback.
+
+Compare twenty pinned results across both environment selections on
+one, two and four workers. Check the exact source roles and diagnostics
+for unknown names and missing modules at the selected field.
+
+### Choosing between startup maps
+
+When every branch replaces the map, preserve that fact at the join.
+Retain the choices of a field supplied in every branch. Two numeric
+alternatives still cannot pass the atom guard. A missing field in one
+arm cannot justify inheriting the build configuration.
+
+Check both the choice of a map and the choice of a single field inside
+a map against forty pinned results, with exact alias locations for each.
+
+### Computed keys and overwrites in startup maps
+
+A computed key can replace an earlier callback. Preserve later literal
+fields and use a guarded fallback for numeric and binary literals.
+Keep the startup choices available to a captured lookup when a later
+application write drops its field. A fresh read uses the fallback.
+
+Compare fourteen additional pinned outcomes on three worker counts,
+including a computed key that can select either callback or retries.
+Check the configuration error at the exact unresolved key.
+
+### Defaults for conditional map fields
+
+A branch replacing a map can omit a key or supply a value that
+fails an atom guard. Keep both facts separate from the possible
+module names. Map.get/3 uses its default only for absence. A guarded
+fetch can take its fallback in both cases.
+
+Compare nineteen pinned results on three worker counts, including a
+three-way case, a capture before a later write, and an always-rejected
+payload. Check source roles and reject both missing and unrestricted
+configured names even when the other branch has a valid default.
+
+### Captured defaults from configuration
+
+A closure can capture its map and its default from different settings.
+Resolve the fallback at the invocation. An immutable literal map with a
+known key excludes the default from dispatch. Evaluation of the argument
+still occurs, including output produced before the lookup.
+
+Check five pinned results on three worker counts, exact source roles and
+the diagnostic for a missing module in a selected configuration default.
+
+### Required reads before a numeric update
+
+An unguarded callback lookup can use the original field when the
+final ordering analysis proves no store can reach that field at any
+read. Require positive evidence for the startup read and reject the
+projection when the proof is incomplete.
+
+Compare a write after the call with one between capture and invocation,
+with two keys and three worker counts. Check the complete message and
+call site for fresh reads after numeric updates at fixed and computed
+keys. Keep the lookup and duplicate-key analyses in separate modules.
+
+### Callback maps copied between settings
+
+A whole-map copy can supply a guaranteed field from another setting.
+Build the branches at the dispatching read and check each selected
+atom at the original setting. Preserve the original read position when
+a saved map is copied after its source changes.
+
+Compare five cases with Elixir, including stale names on both sides,
+an earlier snapshot, a fresh read, and a change to a sibling field.
+Check exactly which source occurrence supplies the callback and compare
+the state of the running server with one, two and four workers.
+Both negative cases must identify the missing module at the original
+setting and field.
+
+### Multiple writes to copied callback maps
+
+Check what each read of the destination can observe before tracing its
+source. A store may be invisible after a second copy or a replacement.
+A branch can still expose the startup value. Preserve a snapshot when
+a separate use can pass its contents to another process.
+
+Compare fifteen outcomes with pinned Elixir across three worker counts.
+Check the exact source roles for a chain, successive copies, stored
+snapshots, an independent message, partial updates and conditional
+writes. Require the original setting and field for each of three missing
+module errors.
+
+### Cycles between settings with different map layouts
+
+After a callback update, copying the map to another setting and back
+could make the two settings exchange their inferred atom sets on every
+compiler pass. Preserve the union of successive atom facts when the
+storage representation is stable and the setting is in a copy cycle.
+Use the ordered write analysis for the final module names.
+
+Check two- and three-setting cycles with different layouts, equal
+layouts, extra fields and stale startup names. Compare the resulting
+server states against pinned Elixir for three worker counts. Verify
+that only the inserted callback is marked and a missing callback
+reports the original setting and field.
+
+### Nested maps copied into callback settings
+
+When an application copies a nested map into another setting, check
+the destination callback against the original field. Preserve its
+complete path for missing-module diagnostics. Carry the finite keys
+of a saved fetch together only when they refer to the same read.
+
+Track possible and required keys separately. An absent key and a
+numeric field can both take the fallback of an atom guard. Keep
+rejecting an unguarded dispatch that could select a number.
+
+Compare 28 outcomes with pinned Elixir across three worker counts.
+Check the exact source locations, including key choices, sibling data,
+dead defaults, and later replacements. Check both unsafe unguarded
+calls and the complete diagnostics for two missing nested modules.

@@ -89,7 +89,7 @@ pub(super) fn summaries<'a>(
     }
     known
 }
-type Selected<'a> = BTreeMap<((usize, Path), super::Site<'a>), &'a Span>;
+type Selected<'a> = BTreeMap<((usize, Path), super::Site<'a>, usize, usize), &'a Span>;
 pub(super) fn receivers<'a>(
     shapes: &crate::shapes::Shapes,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
@@ -108,7 +108,26 @@ pub(super) fn receivers<'a>(
         origin
             .receivers(paths)
             .into_iter()
-            .map(move |key| ((key, site), span))
+            .map(move |key @ (index, path)| {
+                // A copied field keeps its source location, but the dispatch
+                // branches were built for the setting the caller read.
+                let (proof_cell, depth) = match &origin {
+                    Source::Cell(target, None, keys, _)
+                        if *target != index
+                            && !keys.is_empty()
+                            && keys.len() <= paths.keys(path).len()
+                            && keys
+                                .iter()
+                                .rev()
+                                .zip(paths.keys(path).iter().rev())
+                                .all(|(key, name)| key.literal().as_ref() == Some(name)) =>
+                    {
+                        (*target, keys.len())
+                    }
+                    _ => (index, paths.keys(path).len()),
+                };
+                ((key, site, proof_cell, depth), span)
+            })
     })
     .collect()
 }

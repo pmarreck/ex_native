@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 type Site = *const TypedExpr;
 // The same batch expression can write several distinct settings. Preserve
 // each complete list even if it has no members to trace through a call.
+mod copies;
 mod handlers;
+mod insertions;
 mod list;
 mod observations;
 pub(in crate::analysis::mfa_apply::config_receiver) use observations::printed;
@@ -68,6 +70,20 @@ pub(super) struct Usage {
     restored_maps: BTreeSet<usize>,
 }
 impl Usage {
+    pub(super) fn only_startup(&self, cell: usize, key: &str) -> bool {
+        self.startup.get(&cell).is_some_and(|d| {
+            d.fields
+                .iter()
+                .any(|field| field.literal().as_deref() == Some(key))
+        }) && self.reaching.get(&cell).is_some_and(|sites| {
+            sites.iter().all(|site| {
+                self.demand
+                    .get(&(cell, *site))
+                    .is_some_and(|d| !d.reads(key))
+            })
+        })
+    }
+
     // Whole-row reads have no field selector and set unknown. Retain
     // startup rows if even one such read can precede the first write.
     pub(super) fn list_sites(&self, cell: usize) -> Option<(&BTreeSet<Site>, bool)> {

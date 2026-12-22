@@ -172,6 +172,7 @@ pub(super) fn implementation(
     let mut lowered = Vec::new();
     for (index, clause) in clauses.iter().enumerate() {
         refs.literals.clear();
+        refs.guarded_list = None;
         refs.directories.clear();
         refs.child_modules.clear();
         let [meta, args, guards, body] = tuple(clause) else {
@@ -210,11 +211,12 @@ pub(super) fn implementation(
         let origin = location(meta, span);
         let head = clause_head(args, guards);
         let patterns = patterns(args, &format!("{id}.pattern"), &origin, refs)?;
-        let guards = guards
+        let guards: Vec<_> = guards
             .iter()
             .enumerate()
             .map(|(i, g)| expression(g, format!("{id}.guard.{i}"), &origin, refs))
             .collect::<Result<_, _>>()?;
+        refs.guarded_list = super::call_types::list_guard(guards.as_slice());
         let body = expression(body, format!("{id}.body"), &origin, refs)?;
         refs.argument_sites
             .locate_definition(meta, &body, &mut refs.report);

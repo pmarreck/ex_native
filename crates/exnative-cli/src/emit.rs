@@ -2772,12 +2772,16 @@ fn dot_field_read(
             result,
             representation,
         ),
-        DotFieldAccess::Map { field } => {
+        DotFieldAccess::Map { field, present } => {
             let read = case::field_lookup(field, "_product", Type::ATOM, result, representation);
-            format!(
-                "match ({read}) {{ Some(value) => value, None => {} }}",
-                missing_key()
-            )
+            if *present {
+                format!("({read}).expect(\"proven map field is present\")")
+            } else {
+                format!(
+                    "match ({read}) {{ Some(value) => value, None => {} }}",
+                    missing_key()
+                )
+            }
         }
         DotFieldAccess::Missing => missing_key(),
         DotFieldAccess::BadMap => {
@@ -5131,7 +5135,7 @@ fn expression<'a>(
             let boundary = module.as_deref().unwrap_or("None");
             write!(
                 rust,
-                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; source_stack(failure, matches!(failure.cause, RuntimeError::Raised(_)), {boundary}) }}"
+                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; source_stack(failure, failure.cause.has_exception_info(), {boundary}) }}"
             )
             .unwrap();
         }
@@ -5166,6 +5170,7 @@ fn expression<'a>(
             };
             let variant = match kind {
                 RaiseKind::Runtime => "Raised",
+                RaiseKind::ExplicitRuntime => "ExplicitRuntime",
                 RaiseKind::Argument => "ExplicitArgument",
             };
             let error = sourced_error(
@@ -7065,10 +7070,14 @@ fn expression<'a>(
                 rust.push_str("; }");
             }
         }
-        ExprKind::RaiseKeyError { exception, origin } => {
+        ExprKind::RaiseKeyError {
+            exception,
+            origin,
+            error_info,
+        } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
-            let error = exception::key_struct(exception.ty, representation);
+            let error = exception::key_struct(exception.ty, *error_info, representation);
             let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -7077,10 +7086,18 @@ fn expression<'a>(
             message,
             exception,
             origin,
+            error_info,
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
-            let error = exception::raised(module, message, exception.ty, indices, representation);
+            let error = exception::raised(
+                module,
+                message,
+                exception.ty,
+                *error_info,
+                indices,
+                representation,
+            );
             let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -7757,6 +7774,7 @@ fn expression<'a>(
             key,
             default,
             known,
+            present,
         } => {
             let shapes = representation.shapes;
             let union = match shapes.layout(map.ty) {
@@ -7804,8 +7822,16 @@ fn expression<'a>(
             }
             if let Some(access) = known {
                 let read = case::field_lookup(access, "_map", key.ty, expr.ty, representation);
-                let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
-                write!(rust, "; ({read}).unwrap_or({fallback}) }}").unwrap();
+                if *present {
+                    write!(
+                        rust,
+                        "; ({read}).expect(\"proven map field is present\") }}"
+                    )
+                    .unwrap();
+                } else {
+                    let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
+                    write!(rust, "; ({read}).unwrap_or({fallback}) }}").unwrap();
+                }
                 return;
             }
             let fallback = shapes.convert("_fallback", fallback_type, expr.ty);
@@ -8750,7 +8776,7 @@ fn expression<'a>(
                     let message = match binding.message {
                         RescueMessage::ExceptionStruct => "",
                         RescueMessage::Raised => {
-                            rust.push_str("{ let RuntimeError::Raised(bytes) = _try_error.source_error() else { unreachable!(\"RuntimeError has a message\") }; ");
+                            rust.push_str("{ let (RuntimeError::Raised(bytes) | RuntimeError::ExplicitRuntime(bytes)) = _try_error.source_error() else { unreachable!(\"RuntimeError has a message\") }; ");
                             "Binary::from_buffer(bytes.clone())"
                         }
                         RescueMessage::Arithmetic => {
@@ -10969,6 +10995,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
             RawErrorKind::Raised(kind) => {
                 let runtime = match kind {
                     RaiseKind::Runtime => "Raised",
+                    RaiseKind::ExplicitRuntime => "ExplicitRuntime",
                     RaiseKind::Argument => "ExplicitArgument",
                 };
                 let payload = coerce_reason(
@@ -11190,6 +11217,7 @@ fn emit_actor_failures(
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
             RaiseKind::Runtime => ("Raised", true),
+            RaiseKind::ExplicitRuntime => ("ExplicitRuntime", false),
             RaiseKind::Argument => ("ExplicitArgument", false),
         };
         let payload = representation.rust_type(layout.payload);
@@ -11312,7 +11340,7 @@ fn emit_actor_failures(
             let name = representation.rust_type(ty);
             let reason = shapes.convert("reason", layout.reason, target);
             format!(
-                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), raised_stack(failure, false, None))); {reason} }} else "
+                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), raised_stack(failure, error.error_info, None))); {reason} }} else "
             )
         };
         let arms: String = failures

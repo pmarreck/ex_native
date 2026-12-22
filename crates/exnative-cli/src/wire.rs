@@ -89,6 +89,8 @@ pub struct Project {
     pub mutable_settings: Option<MutableSettings>,
     #[cfg(feature = "independent")]
     pub runtime_settings: Option<std::collections::BTreeSet<(String, String)>>,
+    #[cfg(feature = "independent")]
+    pub standalone: bool,
     pub applications: Vec<String>,
     pub application_specs: Vec<ApplicationSpec>,
     pub application_env: Vec<ApplicationEnv>,

@@ -333,7 +333,17 @@ type Choice = (String, Option<(usize, usize)>);
 #[derive(Clone)]
 pub(crate) enum BootValue {
     Choices(Vec<Choice>),
+    // Unlike an optional keyword update, a field of a replacement
+    // map cannot inherit the prior value when a branch omits it.
+    Partial {
+        atoms: Vec<Choice>,
+        absent: bool,
+        non_atom: bool,
+    },
     Keyword,
+    Map,
+    OpenMap,
+    NonAtom,
     Dynamic,
 }
 
@@ -343,6 +353,15 @@ pub(crate) struct BootWrite {
     pub(crate) path: Vec<String>,
     pub(crate) value: BootValue,
     pub(crate) optional: bool,
+}
+
+impl BootValue {
+    pub(crate) fn source_atoms(&self) -> Option<&[Choice]> {
+        match self {
+            Self::Choices(atoms) | Self::Partial { atoms, .. } => Some(atoms),
+            Self::Dynamic | Self::Keyword | Self::Map | Self::OpenMap | Self::NonAtom => None,
+        }
+    }
 }
 
 impl BootWrite {
@@ -385,7 +404,10 @@ pub(in crate::direct) fn active(
         for write in source.boot.iter().rev() {
             if write.replaces(path, &write.path) {
                 if std::ptr::eq(file, source)
-                    && matches!(&write.value, BootValue::Choices(names) if names.iter().any(|(_, pos)| *pos == Some(site)))
+                    && write
+                        .value
+                        .source_atoms()
+                        .is_some_and(|names| names.iter().any(|(_, pos)| *pos == Some(site)))
                 {
                     return true;
                 }

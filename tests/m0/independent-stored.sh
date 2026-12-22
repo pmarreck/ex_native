@@ -315,8 +315,12 @@ for target in native actor; do
       [["value", 9, 19, "Elixir.MyApp.Handler"], ["value", 11, 16, "Elixir.MyApp.Handler"]]'
 done
 
-sed -i 's/handler: MyApp.Handler, label: Missing.Before/handler: Missing.Default, label: Missing.Before/' stored-settings/config/config.exs
-echo "config :my_app, :other, handler: Missing.Second, label: Missing.Label" >>stored-settings/config/config.exs
+cat >stored-settings/config/config.exs <<'EX'
+import Config
+config :my_app, :router, handler: Missing.Default, label: Missing.Before
+config :my_app, :nested, outer: [handler: MyApp.Handler]
+config :my_app, :other, handler: Missing.Second, label: Missing.Label
+EX
 for target in native actor; do
   exn explain-reachability stored-settings --"$target" --entry MyApp.literals/0 |
     jq -e '[.source_aliases[] | select(.config_receiver or .receiver_argument) |

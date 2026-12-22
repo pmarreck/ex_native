@@ -29,13 +29,53 @@ impl Program {
         #[cfg(feature = "independent")]
         let paths = paths.hydrate(&self.application_env, project.runtime_writes.iter());
         #[cfg(feature = "independent")]
-        let paths = writes::include(self, project, paths);
-        for (((index, path), _site), span) in receivers(&self.shapes, &self.functions, &paths) {
-            let cell = &mut self.application_env[index];
+        let paths = writes::include(self, project, paths)?;
+        'receiver: for (((index, path), _site, _proof_cell, _depth), span) in
+            receivers(&self.shapes, &self.functions, &paths)
+        {
             let Some(atoms) = paths.atoms(index, path) else {
-                continue;
+                continue 'receiver;
             };
             let keys = paths.keys(path);
+            #[cfg(feature = "independent")]
+            if !self.application_env[_proof_cell]
+                .deferred_server_modules
+                .is_empty()
+            {
+                let site = (
+                    _site.0.clone(),
+                    _site.1.to_owned(),
+                    keys[keys.len() - _depth..].to_vec(),
+                );
+                if let Some(proof) = self.application_env[_proof_cell]
+                    .deferred_server_modules
+                    .get_mut(&site)
+                {
+                    proof.verified = true;
+                    for atom in atoms {
+                        if let Some(error) = proof.invalid_exports.remove(atom) {
+                            return Err(error);
+                        }
+                        if !proof.branches.contains(atom) {
+                            if compiled_module(project, atom, definitions.iter()) {
+                                return Err(Diagnostic::error("EXN-GENSERVER", proof.failure)
+                                    .at(&proof.span));
+                            }
+                            let location = proof.span.clone();
+                            let EnvKey::Application(app, key) = &self.application_env[index].name
+                            else {
+                                continue 'receiver;
+                            };
+                            return Err(Diagnostic::error(
+                                "EXN-CONFIG-MODULE",
+                                missing_module(app, key, keys, atom),
+                            )
+                            .at(&location));
+                        }
+                    }
+                }
+            }
+            let cell = &mut self.application_env[index];
             #[cfg(feature = "independent")]
             if let Some(sites) = paths.origins.get(&(index, keys.to_vec())) {
                 cell.written_receivers.extend(
@@ -59,35 +99,19 @@ impl Program {
             let EnvKey::Application(app, key) = &cell.name else {
                 continue;
             };
+            // Standalone files have no Mix configuration; their default
+            // :elixir/:time_zone_database setting still tests runtime
+            // UndefinedFunctionError on uncompiled providers.
+            #[cfg(feature = "independent")]
+            if project.standalone && app == "elixir" && key == "time_zone_database" {
+                continue;
+            }
             if atoms.is_empty() {
                 return Err(Diagnostic::error(
                     "EXN-CONFIG-MODULE",
                     unbounded(app, key, keys, paths.unbounded_source(index, path)),
                 )
                 .at(span));
-            }
-            #[cfg(feature = "independent")]
-            if !cell.deferred_server_modules.is_empty() {
-                let site = (_site.0.clone(), _site.1.to_owned(), keys.to_vec());
-                if let Some(proof) = cell.deferred_server_modules.get_mut(&site) {
-                    proof.verified = true;
-                    for atom in atoms {
-                        if let Some(error) = proof.invalid_exports.remove(atom) {
-                            return Err(error);
-                        }
-                        if !proof.branches.contains(atom) {
-                            return Err(if compiled_module(project, atom, definitions.iter()) {
-                                Diagnostic::error("EXN-GENSERVER", proof.failure)
-                            } else {
-                                Diagnostic::error(
-                                    "EXN-CONFIG-MODULE",
-                                    missing_module(app, key, keys, atom),
-                                )
-                            }
-                            .at(&proof.span));
-                        }
-                    }
-                }
             }
             if let Some(key) = keys.last() {
                 for row in paths.selected_rows(index, path, key) {

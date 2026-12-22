@@ -26,10 +26,19 @@ struct Leaf {
     position: Option<usize>,
     cell: usize,
     keys: Vec<String>,
-    // Empty means a runtime expression without a known finite set.
+    // A non-atom field masks an earlier computed key. An empty
+    // atom set otherwise means a runtime choice without a finite set.
+    non_atom: bool,
     atoms: Vec<String>,
     application_unknown: bool,
 }
+
+// None means that any projection can observe this copy.
+#[cfg(feature = "independent")]
+type CopySource = (
+    super::sources::Source,
+    Option<std::collections::BTreeSet<super::sources::Selection>>,
+);
 
 #[derive(Default)]
 pub(super) struct Paths {
@@ -43,10 +52,14 @@ pub(super) struct Paths {
         std::collections::BTreeSet<crate::analysis::app_env::WrittenAtom>,
     >,
     #[cfg(feature = "independent")]
-    pub(super) copies: std::collections::BTreeMap<usize, super::sources::Sources>,
+    pub(super) copies: std::collections::BTreeMap<usize, std::collections::BTreeSet<CopySource>>,
     collected:
         std::collections::BTreeMap<usize, std::collections::BTreeMap<Vec<String>, Vec<String>>>,
     leaves: Vec<Leaf>,
+    // Only literal keys in an unmodified setting establish presence.
+    // A map layout can survive deletion and is insufficient here.
+    #[cfg(feature = "independent")]
+    pub(super) required: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>>,
     #[cfg(feature = "independent")]
     atom_lists: std::collections::BTreeMap<usize, Vec<String>>,
     #[cfg(feature = "independent")]
@@ -69,6 +82,20 @@ impl Paths {
                 && let Some(value) = &cell.initial
             {
                 paths.collect(index, &mut Vec::new(), value, None);
+                #[cfg(feature = "independent")]
+                if !cell.written_by_application
+                    && let ExprKind::Map(entries) = &value.kind
+                {
+                    for (key, _) in entries {
+                        if let ExprKind::Atom(name) = &key.kind {
+                            paths
+                                .required
+                                .entry(index)
+                                .or_default()
+                                .insert(name.clone());
+                        }
+                    }
+                }
             }
         }
         paths
@@ -94,6 +121,7 @@ impl Paths {
             ) else {
                 continue;
             };
+            self.required.remove(&cell);
             // Each keyword assignment is recorded parent first. Remove
             // the old field only on its first occurrence in this call.
             // Later duplicates belong to the same incoming list.
@@ -146,13 +174,14 @@ impl Paths {
             if write.optional {
                 match &write.value {
                     BootValue::Keyword => continue,
-                    BootValue::Choices(names) => {
+                    BootValue::Choices(names) | BootValue::Partial { atoms: names, .. } => {
                         if let Some(leaf) = self
                             .leaves
                             .iter_mut()
                             .find(|leaf| leaf.cell == cell && leaf.keys == keys)
                         {
-                            if !leaf.atoms.is_empty() {
+                            if leaf.non_atom || !leaf.atoms.is_empty() {
+                                leaf.non_atom = false;
                                 leaf.atoms
                                     .extend(names.iter().map(|(name, _)| name.clone()));
                             }
@@ -166,7 +195,10 @@ impl Paths {
                             continue;
                         }
                     }
-                    BootValue::Dynamic => (),
+                    BootValue::Dynamic
+                    | BootValue::OpenMap
+                    | BootValue::Map
+                    | BootValue::NonAtom => (),
                 }
             }
             self.leaves.retain_mut(|leaf| {
@@ -177,21 +209,36 @@ impl Paths {
                 {
                     return true;
                 }
-                if matches!(write.value, BootValue::Dynamic) && leaf.keys.len() > keys.len() {
+                if matches!(write.value, BootValue::Dynamic | BootValue::OpenMap)
+                    && leaf.keys.len() > keys.len()
+                {
                     // Retain the path for diagnostics but never the old names.
                     leaf.atoms.clear();
+                    leaf.non_atom = false;
                     return true;
                 }
                 matches!(write.value, BootValue::Keyword) && leaf.atoms.is_empty()
             });
             let atoms = match &write.value {
-                BootValue::Choices(values) => values.iter().map(|(atom, _)| atom.clone()).collect(),
-                BootValue::Dynamic => Vec::new(),
-                BootValue::Keyword => continue,
+                BootValue::Partial { atoms, .. } if atoms.is_empty() => continue,
+                BootValue::Choices(values) | BootValue::Partial { atoms: values, .. } => {
+                    values.iter().map(|(atom, _)| atom.clone()).collect()
+                }
+                BootValue::Dynamic | BootValue::OpenMap => Vec::new(),
+                BootValue::Map | BootValue::NonAtom if write.optional => Vec::new(),
+                BootValue::NonAtom
+                    if self.leaves.iter().any(|leaf| {
+                        leaf.cell == cell && leaf.atoms.is_empty() && keys.starts_with(&leaf.keys)
+                    }) =>
+                {
+                    Vec::new()
+                }
+                BootValue::Keyword | BootValue::Map | BootValue::NonAtom => continue,
             };
             self.leaves.push(Leaf {
                 position,
                 application_unknown: false,
+                non_atom: !write.optional && matches!(write.value, BootValue::NonAtom),
                 cell,
                 keys: keys.to_vec(),
                 atoms,
@@ -211,6 +258,7 @@ impl Paths {
             ExprKind::Atom(atom) => self.leaves.push(Leaf {
                 position,
                 application_unknown: false,
+                non_atom: false,
                 cell,
                 keys: keys.clone(),
                 atoms: vec![atom.clone()],
@@ -408,6 +456,9 @@ impl Paths {
                     && (position.is_none() || position == leaf.position)
             })
             .max_by_key(|leaf| (leaf.keys.len(), std::cmp::Reverse(leaf.position)))?;
+        if closest.non_atom {
+            return None;
+        }
         if closest.atoms.is_empty() || (!path.further && closest.keys == keys) {
             Some(&closest.atoms)
         } else {

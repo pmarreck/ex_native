@@ -7,6 +7,8 @@ struct BoundMap {
     input: Site,
     uses: usize,
     updates: usize,
+    copy_stores: usize,
+    update_stores: usize,
     projections: Vec<super::Selection>,
 }
 
@@ -29,7 +31,7 @@ pub(in super::super) fn usage(
         .chain(lists.keys().map(|(cell, _)| *cell))
         .collect();
     let mut result = Usage::default();
-    // A map may feed one update and several direct field reads.
+    // Account for every use before narrowing a bound snapshot.
     // Any other use could expose the entire snapshot.
     let mut projected = BTreeMap::new();
     let mut inputs = BTreeSet::new();
@@ -40,7 +42,7 @@ pub(in super::super) fn usage(
         // Record the single-use map bindings in this same traversal.
         // Walking the whole remaining body once per assignment would
         // make a chain of assignments quadratic.
-        let mut bound = BTreeMap::new();
+        let mut bound = BTreeMap::<u32, Option<BoundMap>>::new();
         let mut local = BTreeSet::new();
         f.body.walk(&mut |expr| {
             // walk visits parents before children. A binding or direct
@@ -57,13 +59,42 @@ pub(in super::super) fn usage(
             }
             // Store the type of the whole value, including branches
             // for which no individual source occurrence was recovered.
-            let action = match &expr.kind {
-                ExprKind::EnvironmentCall(call) => &call.action.kind,
-                kind => kind,
+            let (action, args) = match &expr.kind {
+                ExprKind::EnvironmentCall(call) => (&call.action.kind, call.arguments.as_slice()),
+                kind => (kind, &[][..]),
             };
             let mut record = |cell, value: &super::TypedExpr| {
                 if value.ty.is_atom() {
                     atoms.insert((cell, std::ptr::from_ref(expr)), value.ty);
+                }
+                let Some(list) = lists.get(&(cell, std::ptr::from_ref(expr))) else {
+                    return;
+                };
+                let actual = match value.kind {
+                    ExprKind::EnvironmentArgument { index, .. } => &args[index],
+                    _ => value,
+                };
+                if let Some(source) = list.map_source
+                    && source != cell
+                {
+                    match actual.kind {
+                        ExprKind::Variable(v) => {
+                            if let Some(Some(binding)) = bound.get_mut(&v) {
+                                binding.copy_stores += 1;
+                            }
+                        }
+                        ExprKind::EnvRead { .. } => {
+                            inputs.insert(std::ptr::from_ref(actual));
+                        }
+                        _ => (),
+                    }
+                }
+                if list.map_put.is_some()
+                    && let ExprKind::MapPut { map, .. } = &actual.kind
+                    && let ExprKind::Variable(v) = map.kind
+                    && let Some(Some(binding)) = bound.get_mut(&v)
+                {
+                    binding.update_stores += 1;
                 }
             };
             match action {
@@ -88,6 +119,8 @@ pub(in super::super) fn usage(
                             input: std::ptr::from_ref(input),
                             uses: 0,
                             updates: 0,
+                            copy_stores: 0,
+                            update_stores: 0,
                             projections: Vec::new(),
                         })
                     });
@@ -201,7 +234,12 @@ pub(in super::super) fn usage(
             }
         });
         for binding in bound.into_values().flatten() {
-            if binding.updates == 1 && binding.uses == 1 + binding.projections.len() {
+            let stores = binding.copy_stores + binding.updates;
+            if stores != 0
+                && binding.uses == stores + binding.projections.len()
+                && (binding.updates == binding.update_stores
+                    || (binding.updates == 1 && binding.copy_stores == 0))
+            {
                 inputs.insert(binding.input);
                 if !binding.projections.is_empty() {
                     projected.insert(binding.input, binding.projections);
@@ -211,7 +249,7 @@ pub(in super::super) fn usage(
     }
     let mut candidates = candidates;
     candidates.extend(atoms.keys().map(|(cell, _)| *cell));
-    for cell in candidates {
+    for cell in super::copies::destination_first(candidates, &lists) {
         let keywords =
             program.application_env[cell]
                 .application_writes
@@ -250,6 +288,25 @@ pub(in super::super) fn usage(
                     continue;
                 }
                 let use_at = reads.entry(*site).or_default();
+                if let Some((target, store, None)) = copied
+                    && keys.is_empty()
+                    && position.is_none()
+                    && inputs.contains(site)
+                    && let Some(fields) = result.copy_fields(target, store, cell)
+                {
+                    // Preserve an explicit empty read for a discarded
+                    // snapshot. A missing read means it might escape.
+                    if let Some(independent) = projected.get(site) {
+                        use_at.first = true;
+                        use_at.fields.extend(independent.iter().cloned());
+                    }
+                    if !fields.is_empty() {
+                        use_at.first = true;
+                        use_at.fields.extend(fields.iter().cloned());
+                        use_at.snapshots.insert(site.addr());
+                    }
+                    continue;
+                }
                 if let Some(key) = keys.first() {
                     if copied.is_none()
                         && let Some(name) = key.literal()
@@ -313,9 +370,11 @@ pub(in super::super) fn usage(
                 // fetch. An earlier store supplying any such snapshot
                 // would therefore be in the reaching set as well.
                 if !sites.is_empty()
-                    && sites
-                        .iter()
-                        .all(|site| lists.get(&(cell, *site)).is_some_and(|list| list.saved_map))
+                    && sites.iter().all(|site| {
+                        lists
+                            .get(&(cell, *site))
+                            .is_some_and(|list| list.map_source == Some(cell))
+                    })
                     && proof.startup.get(&cell).is_some_and(|seen| seen.unknown)
                 {
                     result.restored_maps.insert(cell);
@@ -343,9 +402,11 @@ pub(in super::super) fn usage(
             // inserted member qualifies, never the other keys.
             let closed = proof.reaching.get(&cell).is_some_and(|sites| {
                 sites.iter().all(|site| {
-                    lists
-                        .get(&(cell, *site))
-                        .is_some_and(|fields| fields.names.is_some() || fields.map_put.is_some())
+                    lists.get(&(cell, *site)).is_some_and(|fields| {
+                        fields.map_source.is_some_and(|source| source != cell)
+                            || fields.names.is_some()
+                            || fields.map_put.is_some()
+                    })
                 })
             });
             if keywords || closed {
@@ -453,75 +514,4 @@ fn bound_map_input(expr: &super::TypedExpr) -> Option<(u32, &super::TypedExpr)> 
         return None;
     }
     matches!(input.kind, ExprKind::EnvRead { .. } | ExprKind::Call(..)).then_some((*version, input))
-}
-
-impl Usage {
-    // No startup choice exists for a newly inserted key. A computed
-    // update may preserve or insert it. Rebuild the field from reaching
-    // writes only if each store puts an atom into this same setting and
-    // each reaching site supplied its own concrete value to the trace.
-    fn capture_insertions(
-        &mut self,
-        program: &Program,
-        cell: usize,
-        sites: &BTreeSet<Site>,
-        writes: &Writes,
-        selected: &BTreeSet<String>,
-    ) {
-        use super::super::super::sources::{Key, Side};
-        let entry = &program.application_env[cell];
-        let Some(inserted) = entry
-            .keyword_assignments
-            .as_ref()
-            .and_then(|m| m.map_insertions.as_ref())
-        else {
-            return;
-        };
-        let Some(crate::shapes::Shape::Map(_, Some(initial))) = entry
-            .initial
-            .as_ref()
-            .and_then(|v| program.shapes.get(v.ty))
-        else {
-            return;
-        };
-        // An unrestricted key has no literal name at the store. The
-        // receiver can still name the exact field read from a snapshot.
-        let computed = inserted.contains_key(&None);
-        let candidates = inserted
-            .keys()
-            .flatten()
-            .chain(selected.iter().filter(|_| computed))
-            // A numeric field has no startup module to preserve either.
-            .filter(|name| {
-                initial
-                    .get(*name)
-                    .is_none_or(|ty| ty.is_integer() || ty.is_float())
-            })
-            .collect::<Vec<_>>();
-        if candidates.is_empty() {
-            return;
-        }
-        let mut seen = BTreeSet::new();
-        for (id, source, site) in writes {
-            if cell != *id || !sites.contains(&site.store) {
-                continue;
-            }
-            if let Source::Member(key, _, value, Side::Both) = source {
-                if site.caller.is_some()
-                    || matches!(key, Key::Parameter(_))
-                    || !matches!(value.as_ref(), Source::Stored(_, Some(_)))
-                {
-                    return;
-                }
-                seen.insert(site.store);
-            }
-        }
-        if sites.is_subset(&seen) {
-            self.inserted.extend(
-                candidates
-                    .into_iter()
-                    .map(|name| (cell, vec![name.clone()])),
-            );
-        }
-    }
 }

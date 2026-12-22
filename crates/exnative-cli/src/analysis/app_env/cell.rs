@@ -136,3 +136,66 @@ pub(in crate::analysis) enum ReceiverSource {
 }
 
 pub(in crate::analysis) type ReceiverOrigins = BTreeSet<(usize, ReceiverSource)>;
+
+impl super::Analyzer<'_> {
+    /// Storage layouts of written cells after this pass include the configured
+    /// value and every value stored into the cell. Cells that are only read
+    /// keep their configured layout without another pass.
+    pub(in crate::analysis) fn refined_environment(&mut self) -> BTreeMap<EnvKey, Type> {
+        let mut layouts = BTreeMap::new();
+        for cell in &self.env.cells {
+            let writes = self.env.writes.get(&cell.name);
+            if writes.is_none() && cell.defaults.is_none() && cell.persisted.is_none() {
+                continue;
+            }
+            let members = cell
+                .initial
+                .iter()
+                .filter(|_| !self.env.overridden.contains(&cell.name))
+                .chain(&cell.defaults)
+                .chain(&cell.persisted)
+                .map(|initial| initial.ty)
+                .chain(writes.into_iter().flat_map(super::CanonicalTypes::iter))
+                .collect::<Vec<_>>();
+            layouts.insert(cell.name.clone(), members);
+        }
+        layouts
+            .into_iter()
+            .map(|(key, members)| {
+                let next = self.shapes.union(members);
+                // The physical layout can stabilize before the atom facts
+                // inside it. Copies around a cycle can exchange those facts
+                // forever. Keep their union until no new fact arrives.
+                #[cfg(feature = "independent")]
+                if let Some(&previous) = self.env_layouts.get(&key)
+                    && next.canonical_key() != previous.canonical_key()
+                    && self.shapes.same_repr(previous, next)
+                    && let Some(&cell) = self.env.index.get(&key)
+                    && self.env.copies_back_to(cell)
+                {
+                    return (key, self.shapes.union([previous, next]));
+                }
+                (key, next)
+            })
+            .collect()
+    }
+}
+
+#[cfg(feature = "independent")]
+impl super::EnvState {
+    fn copies_back_to(&self, start: usize) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![start];
+        while let Some(cell) = pending.pop() {
+            if seen.insert(cell)
+                && let Some(sources) = self.map_sources.get(&cell)
+            {
+                if sources.contains(&start) {
+                    return true;
+                }
+                pending.extend(sources);
+            }
+        }
+        false
+    }
+}

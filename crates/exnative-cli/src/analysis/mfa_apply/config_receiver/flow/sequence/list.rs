@@ -8,7 +8,12 @@ use std::collections::BTreeSet;
 #[derive(Clone)]
 pub(in super::super) struct List {
     pub(super) single: bool,
-    pub(super) saved_map: bool,
+    // A direct snapshot can restore this setting or replace another.
+    pub(super) map_source: Option<usize>,
+    // None in projected_non_atoms means that an entire alternative
+    // is numeric. Its key set is unknown, but no value can pass is_atom.
+    projected_non_atoms: Option<BTreeSet<String>>,
+    projected_required: Option<BTreeSet<String>>,
     // A map update proves only the key it inserts. The rest of the
     // map can have an open layout.
     pub(super) map_put: Option<MapPut>,
@@ -86,7 +91,9 @@ impl List {
             });
         Self {
             single: items.len() == 1,
-            saved_map: false,
+            map_source: None,
+            projected_non_atoms: Some(BTreeSet::new()),
+            projected_required: None,
             map_put: None,
             names,
             rows,
@@ -108,7 +115,9 @@ impl List {
             .collect::<Option<_>>()?;
         Some(Self {
             single: false,
-            saved_map: false,
+            map_source: None,
+            projected_non_atoms: Some(BTreeSet::new()),
+            projected_required: None,
             map_put: None,
             names: Some(names),
             rows: None,
@@ -127,7 +136,9 @@ impl List {
     ) -> Self {
         Self {
             single: false,
-            saved_map: false,
+            map_source: None,
+            projected_non_atoms: Some(BTreeSet::new()),
+            projected_required: None,
             map_put: Some(MapPut {
                 keys,
                 inherited,
@@ -138,14 +149,66 @@ impl List {
         }
     }
 
-    pub(in super::super) fn saved_map() -> Self {
+    pub(in super::super) fn saved_map(source: usize) -> Self {
         Self {
             single: false,
-            saved_map: true,
+            map_source: Some(source),
+            projected_non_atoms: Some(BTreeSet::new()),
+            projected_required: None,
             map_put: None,
             names: None,
             rows: None,
         }
+    }
+
+    // A map selected from another setting can omit a callback or
+    // supply a value that fails an atom guard. Keep possible keys for
+    // proving absence, and required keys for proving presence.
+    pub(in super::super) fn projection(
+        target: usize,
+        sources: &Sources,
+        ty: crate::analysis::Type,
+        shapes: &crate::shapes::Shapes,
+    ) -> Option<Self> {
+        let Source::Cell(input, None, _, Some(_)) = sources.first()? else {
+            return None;
+        };
+        if *input == target || !sources.iter().all(|source| {
+            matches!(source, Source::Cell(i, None, keys, Some(_)) if i == input && !keys.is_empty())
+        }) {
+            return None;
+        }
+        let mut result = Self::saved_map(*input);
+        let mut keys = BTreeSet::new();
+        for &member in shapes.alternatives(&ty) {
+            use super::super::super::written_map::Projection;
+            let Projection::Fields(layout) = Projection::layout(shapes, member)? else {
+                result.projected_non_atoms = None;
+                result.projected_required = Some(BTreeSet::new());
+                continue;
+            };
+            keys.extend(layout.keys().cloned());
+            if let Some(required) = &mut result.projected_required {
+                required.retain(|key| layout.contains_key(key));
+            } else {
+                result.projected_required = Some(layout.keys().cloned().collect());
+            }
+            for (name, ty) in layout {
+                if let Some(names) = &mut result.projected_non_atoms
+                    && shapes.alternatives(ty).iter().any(|t| !t.is_atom())
+                {
+                    names.insert(name.clone());
+                }
+            }
+        }
+        if result.projected_non_atoms.is_some() {
+            result.names = Some(keys);
+        }
+        Some(result)
+    }
+
+    fn required(&self) -> Option<&BTreeSet<String>> {
+        self.projected_required.as_ref().or(self.names.as_ref())
     }
 
     pub(super) fn complete(&self) -> bool {
@@ -170,11 +233,15 @@ impl super::Usage {
                 self.demand
                     .get(&(cell, *site))
                     .is_some_and(|d| d.snapshots.contains(&read))
-                    && self
-                        .lists
-                        .get(&(cell, *site))
-                        .and_then(|list| list.map_put.as_ref())
-                        .is_some_and(|put| put.numeric && put.can_write(key))
+                    && self.lists.get(&(cell, *site)).is_some_and(|list| {
+                        list.projected_non_atoms
+                            .as_ref()
+                            .is_none_or(|names| names.contains(key))
+                            || list
+                                .map_put
+                                .as_ref()
+                                .is_some_and(|put| put.numeric && put.can_write(key))
+                    })
             })
         })
     }
@@ -190,7 +257,7 @@ impl super::Usage {
                     && self
                         .lists
                         .get(&(cell, *site))
-                        .and_then(|list| list.names.as_ref())
+                        .and_then(List::required)
                         .is_some_and(|names| !names.contains(key))
             })
         })
@@ -232,7 +299,7 @@ impl super::Usage {
                     list.map_put
                         .as_ref()
                         .is_some_and(|put| put.always_writes(key))
-                        || list.names.as_ref().is_some_and(|names| names.contains(key))
+                        || list.required().is_some_and(|names| names.contains(key))
                 }) {
                     return false;
                 }

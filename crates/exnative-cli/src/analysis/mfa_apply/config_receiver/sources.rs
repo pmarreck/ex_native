@@ -77,6 +77,14 @@ pub(super) enum Source {
     // original read site are available only at the call.
     #[cfg(feature = "independent")]
     FetchDefault(usize, bool, Box<Source>),
+    // Both inputs are parameters until a closure is invoked. Keep a
+    // fixed-size relation so a recursive call cannot grow the summary.
+    #[cfg(feature = "independent")]
+    MapFallback {
+        map: usize,
+        key: String,
+        fallback: Box<Source>,
+    },
     Pair(usize, Box<Source>),
     Member(Key, TypeKey, Box<Source>, Side),
     Guarded(BTreeSet<Test>, Box<Source>),
@@ -233,6 +241,15 @@ impl Source {
                     collect(prefix.is_empty().then_some(*index), *layout, values),
                     keys,
                 )
+            }
+            #[cfg(feature = "independent")]
+            Self::MapFallback { map, key, fallback } => {
+                return Self::map_fallback(
+                    &args[*map],
+                    key,
+                    fallback.resolve_with(args, paths, collect),
+                    paths,
+                );
             }
             #[cfg(feature = "independent")]
             Self::FetchDefault(index, guarded, source) => {

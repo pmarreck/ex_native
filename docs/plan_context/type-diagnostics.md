@@ -94,3 +94,24 @@ warnings. The following wildcards keep the existing warning about the
 previous catch-all. Both programs ran on both targets with one, two and
 four workers. All twelve outputs matched pinned Elixir. The eleven
 earlier predicate messages and line numbers still agree.
+
+## Lists passed to map operations through variables
+
+Elixir 1.20.5 warned at Map.fetch!/2 when the argument was a
+variable assigned a literal keyword list and when a required
+is_list/1 guard constrained a parameter. Both independent targets
+previously accepted these calls with warnings treated as errors.
+
+The Rust frontend checks the variable version against the known
+literal or the single positive guard for the current function clause.
+Rebinding the variable to a map changes its version. An alternative
+guard allowing maps leaves the type open. Keep the operation and
+the original runtime exception so a rescue can still observe it.
+
+Both targets matched both reference locations. With ordinary warnings
+a rescued Map.fetch!/2 still returned the original list in BadMapError
+on both targets at one, two and four workers. Controls include
+rebinding, a disjunctive guard, an unknown parameter and a later
+clause with no list guard. A second comparison matched 11 map
+operation locations and names and 11 condition and clause messages
+with their line numbers. Elixir participates only in verification.

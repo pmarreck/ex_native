@@ -77,7 +77,8 @@ impl Analyzer<'_> {
                 }
                 [a, k, field] if a == app && k == setting && field == key => {
                     written = true;
-                    assigned |= !write.optional;
+                    assigned |= !write.optional
+                        && !matches!(write.value, crate::direct::BootValue::Partial { .. });
                 }
                 _ => {}
             }

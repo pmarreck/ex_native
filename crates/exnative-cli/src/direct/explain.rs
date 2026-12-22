@@ -1,5 +1,5 @@
 //! Connect source occurrences to calls and configuration fields used by the program.
-use super::{BootValue, References, project};
+use super::{References, project};
 use crate::analysis::{EnvKey, Program};
 use exnative_syntax::aliases::Role;
 use serde_json::json;
@@ -145,9 +145,7 @@ pub(crate) fn source_aliases(program: &Program, files: &[References]) -> Vec<ser
                                     && cell.element_receivers.get(field) == Some(module)
                             })
                         { return Some(write.path.as_slice()); }
-                        let BootValue::Choices(names) = &write.value else {
-                            return None;
-                        };
+                        let names = write.value.source_atoms()?;
                         let from_here = names
                             .iter()
                             .any(|(name, at)| name == module && *at == Some(site));

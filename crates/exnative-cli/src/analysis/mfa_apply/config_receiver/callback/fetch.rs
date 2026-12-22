@@ -56,6 +56,25 @@ pub(super) fn saved(expr: &TypedExpr) -> Option<(&TypedExpr, CallbackFallback)> 
 }
 
 fn extraction(expr: &TypedExpr) -> Option<(&TypedExpr, CallbackFallback)> {
+    // A binding inside the closure captures the map, not the
+    // result. Resolve only the case that consumes this exact binding.
+    if let ExprKind::Case {
+        subjects,
+        clauses,
+        failure: MatchFailure::Assignment(_),
+        ..
+    } = &expr.kind
+        && let ([fetch], [clause]) = (subjects.as_slice(), clauses.as_slice())
+        && clause.guards.is_empty()
+        && clause.checks.is_empty()
+        && let [(bound, input)] = clause.bindings.as_slice()
+        && matches!(&input.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
+        && matches!(fetch.kind, ExprKind::MapFetch { .. })
+        && let Some((pair, default)) = saved(&clause.body)
+        && matches!(pair.kind, ExprKind::Variable(v) if v == *bound)
+    {
+        return Some((fetch, default));
+    }
     if let Some((pair, default, guarded)) = result(expr) {
         let fallback = if guarded {
             CallbackFallback::AtomGuard(default.ty.canonical_key())

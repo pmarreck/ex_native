@@ -51,7 +51,32 @@ impl<'a> Trace<'a, '_> {
             && self.writes.is_some()
             && key.ty.is_atom()
         {
-            values = map_defaults(values, &roots, self.shapes.exact_atoms(key.ty), false);
+            // The default was evaluated above. A known field of an
+            // immutable configuration map cannot yield that value.
+            if let Some(Source::Cell(cell, None, path, _)) =
+                roots.first().filter(|_| roots.len() == 1)
+                && path.is_empty()
+                && let Some(names) = self.shapes.exact_atoms(key.ty)
+                && !names.is_empty()
+                && self
+                    .paths
+                    .required
+                    .get(cell)
+                    .is_some_and(|fields| names.is_subset(fields))
+            {
+                values.clear();
+            } else {
+                values = map_defaults(values, &roots, self.shapes.exact_atoms(key.ty), false);
+            }
+        }
+        #[cfg(feature = "independent")]
+        if self.writes.is_none()
+            && !values.is_empty()
+            && matches!(expr.kind, ExprKind::MapGet { .. })
+            && default.as_ref().is_some_and(|value| value.ty.is_atom())
+            && let Some(name) = self.shapes.singleton_atom(key.ty)
+        {
+            values = Source::map_fallback(&roots, name, values, self.paths);
         }
         values.extend(lookup(&roots, &keys, self.paths));
         values
@@ -91,6 +116,7 @@ pub(super) fn map_defaults(
 // from which values would be safe to specialize as callback modules.
 #[cfg(feature = "independent")]
 pub(super) fn startup_field(
+    project: &crate::wire::Project,
     entry: &crate::analysis::EnvCell,
     key: &str,
     shapes: &crate::shapes::Shapes,
@@ -104,6 +130,17 @@ pub(super) fn startup_field(
             .is_some_and(|w| w.updates_same_map)
     {
         return None;
+    }
+    if let Some(map) = project.startup_map(&entry.name) {
+        return Some(map.get(key).is_some_and(|value| {
+            if let crate::direct::BootValue::Partial {
+                absent, non_atom, ..
+            } = value
+            {
+                return !absent && !(atom_guard && *non_atom);
+            }
+            !atom_guard || !matches!(value, crate::direct::BootValue::NonAtom)
+        }));
     }
     let crate::shapes::Shape::Map(_, Some(fields)) = shapes.get(entry.initial.as_ref()?.ty)? else {
         return None;
@@ -122,11 +159,11 @@ impl Source {
         values: Sources,
         guarded: bool,
     ) -> Sources {
-        let Some(source) = payload.first().filter(|_| payload.len() == 1) else {
+        let Some(source) = payload.first() else {
             return values;
         };
         match source {
-            Self::FieldParameter(index, 1, path) if path.is_empty() => values
+            Self::FieldParameter(index, 1, path) if path.is_empty() && payload.len() == 1 => values
                 .into_iter()
                 .map(|value| match value {
                     Self::Stored(_, Some(_)) => {
@@ -136,10 +173,71 @@ impl Source {
                 })
                 .collect(),
             Self::Cell(cell, None, path, Some(read)) if path.len() == 1 => {
-                let keys = path[0].literal().map(|name| BTreeSet::from([name]));
+                // A captured fetch can have multiple finite keys at one
+                // read. Keep all of them when deciding if its default
+                // can run. Independent snapshots need their own proof.
+                let mut keys = Some(BTreeSet::new());
+                for input in payload {
+                    let Self::Cell(index, None, fields, Some(site)) = input else {
+                        return values;
+                    };
+                    if cell != index || read != site || fields.len() != 1 {
+                        return values;
+                    }
+                    if let Some(name) = fields[0].literal() {
+                        if let Some(names) = &mut keys {
+                            names.insert(name);
+                        }
+                    } else {
+                        keys = None;
+                    }
+                }
                 let root = Sources::from([Self::Cell(*cell, None, Vec::new(), Some(*read))]);
                 map_defaults(values, &root, keys.as_ref(), guarded)
             }
+            _ => values,
+        }
+    }
+}
+
+#[cfg(feature = "independent")]
+impl Source {
+    // Preserve evaluation of the default expression. Only prune its
+    // receiver contribution once the map and key are both known.
+    pub(in super::super) fn map_fallback(
+        roots: &Sources,
+        key: &str,
+        values: Sources,
+        paths: &super::Paths,
+    ) -> Sources {
+        let Some(root) = roots.first().filter(|_| roots.len() == 1) else {
+            return values;
+        };
+        match root {
+            Self::Cell(cell, None, path, _)
+                if path.is_empty()
+                    && paths
+                        .required
+                        .get(cell)
+                        .is_some_and(|fields| fields.contains(key)) =>
+            {
+                Sources::new()
+            }
+            Self::Parameter(map, path) if path.is_empty() => values
+                .into_iter()
+                .map(|source| match source {
+                    Self::Parameter(_, ref path) | Self::Cell(_, None, ref path, _)
+                        if path.is_empty() =>
+                    {
+                        Self::MapFallback {
+                            map: *map,
+                            key: key.to_owned(),
+                            fallback: Box::new(source),
+                        }
+                    }
+                    other => other,
+                })
+                .collect(),
             _ => values,
         }
     }

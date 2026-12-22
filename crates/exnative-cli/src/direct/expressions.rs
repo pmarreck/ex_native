@@ -301,7 +301,7 @@ pub(super) fn expression(
                             }
                             if module == "erlang"
                                 && name == "error"
-                                && let Some(message) = super::handlers::raised(args)
+                                && let Some((message, error_info)) = super::handlers::raised(args)
                             {
                                 let node = Node::Raise {
                                     message: Box::new(expression(
@@ -310,12 +310,13 @@ pub(super) fn expression(
                                         &span,
                                         refs,
                                     )?),
+                                    error_info,
                                 };
                                 return Ok(Expr { id, span, node });
                             }
                             let remote = super::remote::call(module, name, args, &id, &span, refs)?;
                             if let Some(warning) =
-                                super::call_types::argument(module, &remote, &span)
+                                super::call_types::argument(module, &remote, &span, refs)
                                 && !refs.exports.shadows_library(module)
                                 && !exnative_expander::meta::is_true(meta, "generated")
                             {
@@ -485,51 +486,5 @@ fn ansi_names_and_non_fragments() {
     }
 }
 
-// The expanded interpolated ~w(...)a maps a unary binary_to_atom
-// capture over String.split/1. Preserve the whole input so analysis can
-// prove its finite domain before introducing any atoms.
-fn atom_word_input(args: &[Term]) -> Option<&Term> {
-    let [convert, split] = args else { return None };
-    let (head, _, values) = triple(split)?;
-    let [text] = list(values)? else { return None };
-    let (dot, _, receiver) = triple(head)?;
-    let [module, method] = list(receiver)? else {
-        return None;
-    };
-    if atom(dot) != Some(".")
-        || atom(module) != Some("Elixir.String")
-        || atom(method) != Some("split")
-    {
-        return None;
-    }
-    let (op, _, capture) = triple(convert)?;
-    if atom(op) != Some("&") {
-        return None;
-    }
-    let target = closures::capture_target(list(capture)?).ok()?;
-    (atom(target.module?) == Some("erlang") && target.name == "binary_to_atom" && target.arity == 1)
-        .then_some(text)
-}
-
-#[test]
-fn only_atom_words_require_a_finite_domain() {
-    let source = r#"defmodule Words do
-  def atoms(text), do: ~w(one #{text})a
-  def strings(text), do: ~w(one #{text})s
-  def chars(text), do: ~w(one #{text})c
-end"#;
-    let program = super::lower("words.ex", source, Some(Default::default())).unwrap();
-    let finite: Vec<_> = program
-        .functions
-        .iter()
-        .filter_map(|function| {
-            let crate::wire::Implementation::Direct { body, .. } =
-                function.implementation.as_ref()?
-            else {
-                return None;
-            };
-            matches!(body.node, Node::AtomWords { .. }).then_some(function.name.as_str())
-        })
-        .collect();
-    assert_eq!(finite, ["atoms"]);
-}
+mod atom_words;
+use atom_words::atom_word_input;

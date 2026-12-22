@@ -392,3 +392,5 @@ done
 source "$(dirname "${BASH_SOURCE[0]}")/independent-fetch-callbacks.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/independent-fetch-snapshots.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/independent-fetch-defaults.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/independent-runtime-fetch.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/independent-read-order.sh"

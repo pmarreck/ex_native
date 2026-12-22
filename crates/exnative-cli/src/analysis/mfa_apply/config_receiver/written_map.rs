@@ -69,10 +69,33 @@ impl Analyzer<'_> {
         })
     }
 
-    pub(super) fn map_write(&self, cell: usize, value: &TypedExpr) -> Option<KeywordAssignment> {
+    pub(super) fn map_write(
+        &mut self,
+        cell: usize,
+        value: &TypedExpr,
+    ) -> Option<KeywordAssignment> {
         if let ExprKind::Map(entries) = &value.kind {
-            self.initial_map(cell)?;
+            if self.runtime_map(cell).is_none() {
+                self.initial_map(cell)?;
+            }
             return self.literal_map_write(entries);
+        }
+        // A whole-map copy preserves every field guaranteed in the
+        // source. These names are candidates only. The receiver proof
+        // still follows the actual snapshot to its original setting.
+        if self.map_snapshot_type(value.ty)
+            && let Some((input, replaced)) = self.keyword_snapshot(value)
+            && input != cell
+            && replaced.is_empty()
+        {
+            self.env.map_sources.entry(cell).or_default().insert(input);
+            let mut facts = KeywordAssignment::default();
+            for key in self.startup_names(input)?.into_keys() {
+                if let Some(names) = self.field_choices(input, &key) {
+                    facts.guaranteed.insert(key, names);
+                }
+            }
+            return Some(facts);
         }
         let update = self.map_update(value)?;
         if cell != update.cell {
@@ -84,7 +107,7 @@ impl Analyzer<'_> {
         };
         let keys = self.shapes.exact_atoms(update.key.ty());
         let value = update.value.ty();
-        let initial = self.initial_map(cell)?;
+        let initial = self.startup_names(cell)?;
         if update.key.ty().is_atom() && value.is_atom() {
             let atoms = self.shapes.exact_atoms(value);
             let names = KeywordNames {
@@ -109,15 +132,8 @@ impl Analyzer<'_> {
                 facts.any_non_atom = true;
             }
         }
-        for (name, ty) in initial {
-            let Some(atoms) = self.shapes.exact_atoms(*ty) else {
-                continue;
-            };
-            let mut names = KeywordNames {
-                unknown: false,
-                atoms: atoms.clone(),
-            };
-            if keys.is_none_or(|keys| keys.contains(name)) {
+        for (name, mut names) in initial {
+            if keys.is_none_or(|keys| keys.contains(&name)) {
                 if !value.is_atom() {
                     continue;
                 }
@@ -127,93 +143,16 @@ impl Analyzer<'_> {
                     names.unknown = true;
                 }
             }
-            facts.guaranteed.insert(name.clone(), names);
+            facts.guaranteed.insert(name, names);
         }
         Some(facts)
     }
 }
 
 use super::ReceiverSource;
-struct Lookup<'a> {
-    map: &'a TypedExpr,
-    key: &'a TypedExpr,
-    default: Option<&'a TypedExpr>,
-}
-
-impl<'a> Lookup<'a> {
-    fn read(expr: &'a TypedExpr) -> Option<Self> {
-        match &expr.kind {
-            ExprKind::MapGet {
-                map, key, default, ..
-            } => Some(Self {
-                map,
-                key,
-                default: default.as_deref(),
-            }),
-            ExprKind::MapGetRequired { map, key, .. } => Some(Self {
-                map,
-                key,
-                default: None,
-            }),
-            // :maps.get/3 binds all three arguments before swapping key
-            // and map. Follow only a direct projection of each subject.
-            ExprKind::Case {
-                subjects, clauses, ..
-            } => {
-                let [clause] = clauses.as_slice() else {
-                    return None;
-                };
-                if !clause.checks.is_empty()
-                    || !clause.guards.is_empty()
-                    || !clause.bindings.is_empty()
-                {
-                    return None;
-                }
-                let ExprKind::MapGet {
-                    map,
-                    key,
-                    default: Some(value),
-                    ..
-                } = &clause.body.kind
-                else {
-                    return None;
-                };
-                let input = |arg: &TypedExpr| match &arg.kind {
-                    ExprKind::CaseValue { subject, steps } if steps.is_empty() => {
-                        subjects.get(*subject)
-                    }
-                    _ => None,
-                };
-                Some(Self {
-                    map: input(map)?,
-                    key: input(key)?,
-                    default: Some(input(value)?),
-                })
-            }
-            _ => None,
-        }
-    }
-}
-
-// The caller may ignore the fallback only after proving the key is
-// present at startup and in every write. This inspects the lookup only.
-// Its operands still execute in the original order, including the default.
-pub(super) fn lookup_operands(
-    expr: &TypedExpr,
-) -> Option<(
-    &TypedExpr,
-    &TypedExpr,
-    crate::analysis::app_env::CallbackFallback,
-)> {
-    use crate::analysis::app_env::CallbackFallback;
-    let read = Lookup::read(expr)?;
-    let fallback = match read.default {
-        Some(value) => CallbackFallback::Value(value.ty.canonical_key()),
-        None if matches!(expr.kind, ExprKind::MapGetRequired { .. }) => CallbackFallback::Raise,
-        None => CallbackFallback::Nil,
-    };
-    Some((read.map, read.key, fallback))
-}
+mod lookup;
+use lookup::Lookup;
+pub(super) use lookup::{lookup_default, lookup_operands};
 
 impl Analyzer<'_> {
     pub(super) fn map_origin(&self, expr: &TypedExpr) -> Option<(usize, ReceiverSource)> {
@@ -576,3 +515,4 @@ impl Analyzer<'_> {
 
 mod dispatch;
 mod literal;
+pub(super) use literal::Projection;
