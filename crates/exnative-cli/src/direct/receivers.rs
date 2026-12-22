@@ -362,6 +362,9 @@ impl Flow {
                         {
                             self.reads.insert(callee.clone());
                         }
+                        ("Elixir.Keyword", "get", 1) if matches!(args.len(), 2 | 3) => {
+                            self.reads.insert(callee.clone());
+                        }
                         ("Elixir.Application" | "application", "get_all_env", 0)
                             if args.len() == 1 =>
                         {

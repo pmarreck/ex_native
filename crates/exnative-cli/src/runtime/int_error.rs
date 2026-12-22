@@ -458,8 +458,24 @@ impl RuntimeError {
     }
 }
 
+fn exit_atom_text(atom: &str) -> String {
+    match atom {
+        "normal" | "shutdown" | "killed" => atom,
+        "timeout" => "time out",
+        "calling_self" => "process attempted to call itself",
+        "noconnection" => "no connection",
+        "noproc" => "no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started",
+        _ => return inspect_atom(atom),
+    }.to_owned()
+}
+
 fn report_source_frame(frame: &SourceFrame) {
+    eprintln!("{}", format_source_frame(frame, None, ""));
+}
+
+fn format_source_frame(frame: &SourceFrame, arguments: Option<String>, label: &str) -> String {
     let module = inspect_atom(frame.module);
+    let signature = arguments.unwrap_or_else(|| format!("/{}", frame.arity));
     // The pinned BEAM names anonymous helpers `-parent/arity-fun-index-`.
     if let Some((parent, suffix)) = frame
         .function
@@ -469,18 +485,14 @@ fn report_source_frame(frame: &SourceFrame) {
     {
         let parent = inspect_atom(parent);
         let parent = parent.strip_prefix(':').unwrap_or(&parent);
-        eprintln!(
-            "    {}:{}: anonymous fn/{} in {module}.{parent}/{arity}",
-            frame.file, frame.line, frame.arity
+        return format!(
+            "    {label}{}:{}: anonymous fn{signature} in {module}.{parent}/{arity}",
+            frame.file, frame.line
         );
-        return;
     }
     let name = inspect_atom(frame.function);
     let name = name.strip_prefix(':').unwrap_or(&name);
-    eprintln!(
-        "    {}:{}: {module}.{name}/{}",
-        frame.file, frame.line, frame.arity
-    );
+    format!("    {label}{}:{}: {module}.{name}{signature}", frame.file, frame.line)
 }
 
 fn report_function_attempts(function: &FunctionClauseInfo, report: &NativeClauseReport) {
@@ -640,18 +652,7 @@ impl std::fmt::Display for RuntimeError {
                 }
             }
             Self::Thrown(reason) => write!(formatter, "** (throw) {reason:?}"),
-            Self::Exited(reason) => {
-                let text = format!("{reason:?}");
-                let reason = match text.as_str() {
-                    ":timeout" => "time out",
-                    ":calling_self" => "process attempted to call itself",
-                    ":killed" => "killed",
-                    ":noconnection" => "no connection",
-                    ":noproc" => "no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started",
-                    _ => &text,
-                };
-                write!(formatter, "** (exit) {reason}")
-            }
+            Self::Exited(reason) => write!(formatter, "** (exit) {}", reason.exit_text()),
             Self::RegexCompile(code, offset) => write!(formatter, "** (Regex.CompileError) PCRE2 error {code} at byte {offset}"),
             Self::RegexPattern(message, offset) => write!(formatter, "** (Regex.CompileError) {message} at position {offset}"),
             Self::RegexOptions => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),

@@ -198,6 +198,7 @@ end
 defmacro to_string(value), do: {{:., [], [String.Chars, :to_string]}, [], [value]}
 
 defmacro to_charlist(value), do: {{:., [], [List.Chars, :to_charlist]}, [], [value]}
+defmacro to_char_list(value), do: {{:., [], [Kernel, :to_charlist]}, [], [value]}
 
 defmacro then(value, fun), do: {{:., [], [fun]}, [], [value]}
 

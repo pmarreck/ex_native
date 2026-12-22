@@ -285,3 +285,45 @@ impl Analyzer<'_> {
         FunctionId::new(module, name, arity)
     }
 }
+
+// Use the same module ownership and version data as Application.spec/2.
+// Nothing from an unreferenced dependency needs to reach the executable.
+pub(super) fn frame_applications(
+    project: &crate::wire::Project,
+    analyzer: &Analyzer<'_>,
+) -> BTreeMap<String, String> {
+    use crate::wire::Node;
+    let mut labels = BTreeMap::new();
+    if !analyzer
+        .reachability
+        .capabilities
+        .contains_key("gen-server")
+    {
+        return labels;
+    }
+    let reachable: BTreeSet<_> = analyzer
+        .lowered
+        .values()
+        .map(|function| function.origin.module.as_str())
+        .collect();
+    for spec in &project.application_specs {
+        let Some(Node::List { items, tail: None }) = spec.metadata.get("vsn").map(|v| &v.node)
+        else {
+            continue;
+        };
+        let version: Option<String> = items
+            .iter()
+            .map(|item| match &item.node {
+                Node::Integer { decimal } => char::from_u32(decimal.parse().ok()?),
+                _ => None,
+            })
+            .collect();
+        let Some(version) = version else { continue };
+        for module in &spec.modules {
+            if reachable.contains(module.as_str()) {
+                labels.insert(module.clone(), format!("({} {version}) ", spec.app));
+            }
+        }
+    }
+    labels
+}

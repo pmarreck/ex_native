@@ -9,16 +9,27 @@ defmodule GenServer do
       end
     end
 
+    # Pinned Elixir 1.20.5 uses the provider location for these callbacks.
+    # Keep the definition and raise sites distinct from the user's use line.
+    call_error = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 936 do
+      raise "attempted to call GenServer #{inspect(unquote(identity))} but no handle_call/3 clause was provided"
+    end
+    call = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 926 do
+      def handle_call(_, _, _), do: unquote(call_error)
+    end
+    cast_error = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 981 do
+      raise "attempted to cast GenServer #{inspect(unquote(identity))} but no handle_cast/2 clause was provided"
+    end
+    cast = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 971 do
+      def handle_cast(_, _), do: unquote(cast_error)
+    end
+
     quote do
       @behaviour GenServer
       @before_compile GenServer
       def child_spec(arg), do: unquote(spec(opts))
-      def handle_call(_, _, _) do
-        raise "attempted to call GenServer #{inspect(unquote(identity))} but no handle_call/3 clause was provided"
-      end
-      def handle_cast(_, _) do
-        raise "attempted to cast GenServer #{inspect(unquote(identity))} but no handle_cast/2 clause was provided"
-      end
+      unquote(call)
+      unquote(cast)
       def handle_info(message, state) do
         name = unquote(identity)
         report = %{label: {GenServer, :no_handle_info},

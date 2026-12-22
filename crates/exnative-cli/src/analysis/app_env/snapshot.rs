@@ -42,8 +42,15 @@ impl Analyzer<'_> {
             let pair = self.shapes.tuple(vec![Type::ATOM, layout]);
             entries.push((key, cell, layout, pair));
         }
-        let element =
-            (!entries.is_empty()).then(|| self.shapes.union(entries.iter().map(|entry| entry.3)));
+        // The first field selects a setting. Retain that association
+        // even when several keys share a value representation.
+        let element = (!entries.is_empty()).then(|| {
+            self.shapes.union_with_tags(
+                entries
+                    .iter()
+                    .map(|entry| (entry.3, Some(entry.0.as_str()))),
+            )
+        });
         let list = self.shapes.list(element);
         let typed = |id, ty, kind| TypedExpr {
             id,

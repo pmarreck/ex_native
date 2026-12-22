@@ -4,6 +4,75 @@ defmodule ExNative.Std.Erlang.String do
   def next_codepoint(chardata), do: :unicode_util.cp(chardata)
   def next_grapheme(chardata), do: :unicode_util.gc(chardata)
 
+  # OTP scans whole graphemes from the numeric alphabet before
+  # parsing a signed integer. In particular a digit joined to a
+  # combining mark is not a digit, and a later sign starts the tail.
+  def to_integer(data) when is_binary(data) or is_list(data) do
+    case number_prefix(data, [], false) do
+      :badarg -> {:error, :badarg}
+      {prefix, rest} ->
+        case Integer.parse(prefix) do
+          :error -> {:error, :no_integer}
+          {n, extra} -> number_result(data, n, extra, prefix, rest)
+        end
+    end
+  catch
+    :error, _ -> {:error, :badarg}
+  end
+  def to_integer(_), do: {:error, :badarg}
+
+  defp number_prefix(<<>>, acc, _checked), do: number_done(acc, <<>>)
+  defp number_prefix([<<>> | tail], acc, checked) do
+    if checked or valid_suffix(tail) do
+      number_prefix(tail, acc, true)
+    else
+      :badarg
+    end
+  end
+  defp number_prefix(input, acc, checked) do
+    case next_grapheme(input) do
+      [] -> number_done(acc, [])
+      {:error, _} -> :badarg
+      [point | tail] when is_integer(point) and
+          (point == 43 or point == 45 or (point >= 48 and point <= 57)) ->
+        case input do
+          [bytes] when is_binary(bytes) and is_binary(tail) -> number_prefix([tail], [point | acc], checked)
+          _ -> number_prefix(tail, [point | acc], checked)
+        end
+      _ -> number_done(acc, input)
+    end
+  end
+
+  defp number_result(data, n, extra, prefix, _rest) when is_binary(data) do
+    used = byte_size(prefix) - byte_size(extra)
+    {n, :erlang.binary_part(data, used, byte_size(data) - used)}
+  end
+  defp number_result(_data, n, extra, _prefix, rest) do
+    {n, :lists.reverse(:lists.reverse(:erlang.binary_to_list(extra)), rest)}
+  end
+
+  defp number_done(acc, rest), do: {:erlang.iolist_to_binary(:lists.reverse(acc)), rest}
+
+  # Once a binary segment has been exhausted, OTP locates the split
+  # by comparing the remaining character data. A bare binary suffix
+  # can be retained without decoding its unused bytes.
+  defp valid_suffix([<<>> | tail]), do: valid_suffix(tail)
+  defp valid_suffix([[] | tail]), do: valid_suffix(tail)
+  defp valid_suffix(bytes) when is_binary(bytes), do: true
+  defp valid_suffix([one]) when is_binary(one), do: true
+  defp valid_suffix([one]) when is_list(one), do: valid_suffix(one)
+  defp valid_suffix(rest), do: valid_segments(rest)
+
+  defp valid_segments([]), do: true
+  defp valid_segments([n | tail]) when is_integer(n), do: valid_segments(tail)
+  defp valid_segments(data) when is_binary(data) or is_list(data) do
+    case next_codepoint(data) do
+      [] -> true
+      {:error, _} -> false
+      [_ | tail] -> valid_segments(tail)
+    end
+  end
+
   # LF and CRLF are byte-aligned even when the preceding data is not
   # valid UTF-8. Do not decode the prefix or copy it once per newline.
   def chomp(data) when is_binary(data) do

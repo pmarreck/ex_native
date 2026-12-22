@@ -30,7 +30,10 @@ awk -v entries="$out/entries.txt" '
     # OTP can enumerate atom keys in VM creation order.
     if (entry ~ /^sets__(add_element|del_element|filter|from_list|intersection|subtract|union)__/)
       call = ":lists.sort(:maps.to_list(" call "))"
-    print "    IO.inspect(" call ")"
+    # Keep map inspection in the survey. VM atom creation order can
+    # differ even for two builds of the same program.
+    options = entry ~ /^(proplists__to_map__1|translation_effects__map_ops__2)$/ ? ", custom_options: [sort_maps: true]" : ""
+    print "    IO.inspect(" call options ")"
     call = ""
     count++
   }

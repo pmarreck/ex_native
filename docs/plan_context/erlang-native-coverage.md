@@ -309,3 +309,35 @@ stack use for long lists of segments or long runs of separators.
 Both preferences matched all 3,412 output lines for 128 functions. The
 largest instruction changes were +20.98% and +22.65% against the existing
 baselines. The independent source and manifest comparisons also passed.
+
+### Map inspection
+
+The source survey now accepts 130 of 160 entries. Both inspection
+errors cleared. The 25 missing calls and five actor-only diagnostics
+are unchanged. The exact set of successful entries matches the
+manifest. Both native and actor builds matched all 130 handwritten
+results in both preferences. The generated native comparison matched
+3,437 lines in each preference, with the largest instruction changes
+of +22.70% and +24.02% under the existing budgets.
+
+The new cases cover `:proplists.to_map/1` and translated Erlang map
+updates. Both request sorted map inspection since the reference VM's
+atom creation order can differ. The first unsorted comparison showed
+the same fields and values in opposite order. The previous 128 entries
+retain their original comparisons. The manifest includes a numeric
+`__struct__` key value alongside a boolean field and duplicate
+properties whose earlier values win.
+
+### Signed integer prefixes
+
+Both targets now handle `:string.to_integer/1`. The survey and manifest
+agree on 131 of 160 entries. The remaining 24 missing calls and five
+actor-only cases are separate. The generated native comparison matches
+3,440 lines in both preferences under the existing instruction budgets.
+
+The helper scans whole graphemes before parsing. A second sign can
+begin the remainder. A combining mark can prevent a digit from being
+part of the number. Returning the suffix must preserve binary and
+segmented character data even when an untouched suffix is malformed.
+Seventeen assertions exercise these boundaries, signed values, large
+integers and error results on both native and actor builds.

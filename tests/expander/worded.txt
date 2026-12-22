@@ -108,6 +108,10 @@ expander/rejects/raises/calendar-naive.ex
 expander/rejects/raises/calendar-non-utc.ex
 expander/rejects/raises/calendar-offset.ex
 expander/rejects/raises/calendar-time.ex
+expander/rejects/raises/delegate-false.ex
+expander/rejects/raises/delegate-guard.ex
+expander/rejects/raises/delegate-missing.ex
+expander/rejects/raises/delegate-recursive.ex
 expander/rejects/raises/for-option-not-a-pair.ex
 expander/rejects/raises/get-in-empty.ex
 expander/rejects/raises/guard-default-pattern.ex

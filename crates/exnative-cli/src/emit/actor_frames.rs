@@ -70,7 +70,11 @@ pub(super) fn collect(
                 &function.body,
                 &function.origin,
                 true,
-                native,
+                if native {
+                    &|expr, _| native_failure(expr)
+                } else {
+                    &|expr, _| actor_failure(expr)
+                },
                 callers,
                 &mut frames,
             );
@@ -134,16 +138,13 @@ fn collect_calls<'a>(
     expression: &'a TypedExpr,
     origin: &'a FunctionId,
     tail: bool,
-    native: bool,
+    select: &dyn Fn(&TypedExpr, bool) -> bool,
     callers: bool,
     frames: &mut Frames<'a>,
 ) {
-    let failure = if native {
-        native_failure(expression)
-    } else {
-        actor_failure(expression)
-    };
-    if failure || (callers && !tail && matches!(expression.kind, ExprKind::Call(..))) {
+    if select(expression, tail)
+        || (callers && !tail && matches!(expression.kind, ExprKind::Call(..)))
+    {
         frames.insert(site(expression), origin);
     }
     for child in expression.children() {
@@ -175,7 +176,7 @@ fn collect_calls<'a>(
             }
             kind => tail && is_tail_child(kind, child),
         };
-        collect_calls(child, origin, child_is_tail, native, callers, frames);
+        collect_calls(child, origin, child_is_tail, select, callers, frames);
     }
 }
 
@@ -266,4 +267,56 @@ fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {
         }
         _ => false,
     }
+}
+
+// A parked client has no error to unwind. Keep the live call sites
+// with the same tail and actor boundaries as source error stacks.
+pub(super) fn clients(program: &Program) -> Frames<'_> {
+    use crate::analysis::RequestKind;
+    let mut frames = Frames::new();
+    if !program.reachability.capabilities.contains_key("gen-server") {
+        return frames;
+    }
+
+    // Propagate backwards once, including tail transfers. Only the
+    // non-tail edges on paths to a synchronous call need live frames.
+    let synchronous = |expr: &TypedExpr| {
+        matches!(&expr.kind, ExprKind::GenServerRequest(request)
+            if request.kind == RequestKind::Call && request.multi.is_none())
+    };
+    let mut parents = BTreeMap::<&FunctionId, Vec<&FunctionId>>::new();
+    let mut clients = BTreeSet::new();
+    let mut work = Vec::new();
+    for (id, function) in &program.functions {
+        function.body.walk(&mut |expr| match &expr.kind {
+            ExprKind::Call(next, _) | ExprKind::TailCall { target: next, .. } => {
+                parents.entry(next).or_default().push(id);
+            }
+            _ if synchronous(expr) && clients.insert(id) => work.push(id),
+            _ => {}
+        });
+    }
+    while let Some(id) = work.pop() {
+        for parent in parents.remove(id).unwrap_or_default() {
+            if clients.insert(parent) {
+                work.push(parent);
+            }
+        }
+    }
+    for id in &clients {
+        let function = &program.functions[*id];
+        collect_calls(
+            &function.body,
+            &function.origin,
+            true,
+            &|expr, tail| {
+                !tail
+                    && (synchronous(expr)
+                        || matches!(&expr.kind, ExprKind::Call(target, _) if clients.contains(target)))
+            },
+            false,
+            &mut frames,
+        );
+    }
+    frames
 }

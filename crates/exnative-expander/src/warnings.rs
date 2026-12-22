@@ -128,6 +128,8 @@ reasons! {
     UnusedDef => ("Elixir.Module.Types", "unused_def"),
     /// Default arguments of a private function no call leaves out.
     UnusedArgs => ("Elixir.Module.Types", "unused_args"),
+    /// A head whose types have all been covered by earlier clauses.
+    Redundant => ("Elixir.Module.Types.Pattern", "redundant"),
 }
 
 /// A warning as Elixir emits it.
@@ -153,6 +155,8 @@ pub struct Warning {
 /// Compile options can suppress a diagnostic even if they occur later.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckerWarning {
+    /// Typed reason for diagnostics included in the expansion inventory.
+    pub reason: Option<Reason>,
     pub line: i64,
     pub column: Option<i64>,
     pub message: String,
@@ -182,6 +186,7 @@ pub(crate) fn missing_require(meta: &Term, e: &Env, receiver: &str, name: &str, 
         line: meta::line(meta),
         column: small(meta::get(meta, "column")),
         message,
+        reason: None,
         missing_require: Some(MissingRequire {
             owner: owner.clone(),
             target: receiver.to_owned(),

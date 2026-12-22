@@ -497,7 +497,17 @@ mod tests {
                 Ok(Import::Defined { receiver, .. }) if receiver == "Elixir.Kernel"
             ));
         }
-        assert!(dispatch_import(&meta, "dbg", 2, &env()).is_err());
+        for arity in 0..=2 {
+            assert!(
+                matches!(dispatch_import(&meta, "dbg", arity, &env()), Ok(Import::Defined { receiver, .. }) if receiver == "Elixir.Kernel")
+            );
+        }
+        let mut unknown = env();
+        unknown.macros = Rc::new(vec![(
+            "Elixir.Kernel".into(),
+            Rc::new(vec![("unknown".into(), 2)]),
+        )]);
+        assert!(dispatch_import(&meta, "unknown", 2, &unknown).is_err());
     }
 
     #[test]

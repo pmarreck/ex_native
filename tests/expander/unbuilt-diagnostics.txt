@@ -41,7 +41,6 @@ Module.Types.Pattern badmatch is the type checker's, which checks the expanded d
 Module.Types.Pattern badpattern is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 Module.Types.Pattern badstruct is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 Module.Types.Pattern badvar is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
-Module.Types.Pattern redundant is the type checker's, which checks the expanded definitions after expansion; the expander comparison does not cover it.
 elixir_aliases deadlock_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_aliases unloaded_module needs a require of a module the expander cannot tell is loaded, which it stops on.
 elixir_bitstring undefined_var_in_spec is worded by format_error/1 alone: no code of pinned Elixir raises it.

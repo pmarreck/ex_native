@@ -10,8 +10,8 @@ expected =
 ast = File.read!("lib/native_manifest.ex") |> Code.string_to_quoted!()
 {_, called} = Macro.prewalk(ast, [], fn
   {{:., _, [{:__aliases__, _, [:IO]}, :inspect]}, _, [
-    {{:., _, [module, name]}, _, args}
-  ]} = node, entries when is_atom(module) ->
+    {{:., _, [module, name]}, _, args} | options
+  ]} = node, entries when is_atom(module) and options in [[], [[custom_options: [sort_maps: true]]]] ->
     {node, ["#{module}__#{name}__#{length(args)}" | entries]}
 
   node, entries ->

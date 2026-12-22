@@ -59,8 +59,22 @@ pub struct EnvCell {
     pub persisted: Option<TypedExpr>,
 }
 
-/// A whole setting or an exact keyword entry (key and atom value).
-pub(super) type ReceiverOrigins = BTreeSet<(usize, Option<(String, String)>)>;
+/// A startup projection may have no build-time atom. Its choices come
+/// from the final loader writes, never from an unrelated keyword value.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ReceiverSource {
+    Setting,
+    Fixed {
+        key: String,
+        atom: String,
+    },
+    #[cfg(feature = "independent")]
+    Startup {
+        key: String,
+    },
+}
+
+pub(super) type ReceiverOrigins = BTreeSet<(usize, ReceiverSource)>;
 
 #[derive(Default)]
 pub struct EnvState {

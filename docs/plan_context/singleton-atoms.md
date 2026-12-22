@@ -1031,3 +1031,70 @@ Both targets preserve variable text and existing exception structs.
 In particular, an ArgumentError atom in a custom exception's data
 field has no module role. The regression also rejects a fabricated
 stack and one retained from a previous handler on both targets.
+
+### Map inspection and shared storage
+
+Checking a type once per Rust representation skipped the second of
+two nested maps when their keys had different sets of possible atoms.
+Keep one renderer per representation and validate each distinct type.
+A key set that excludes `__struct__` permits ordinary map inspection.
+The regression checks both orders, the unknown atom case, and an
+integer value at the tag key. The safe-first pair exposed the skipped
+check before the fix. This alone leaves two Erlang survey cases where
+a shared call widens its keys.
+
+A numeric value at `__struct__` stays numeric when an update adds
+a different key with an atom value. Preserve this fact through
+updates and merges only while the map cannot carry an atom tag.
+For the bundled `:proplists.to_map/1`, atom entries and pair keys
+bound the result keys at a particular call. Keep the shared fold's
+return type intact and narrow the result at that use only when
+the representation agrees. An ordinary atom in that key set does
+not acquire a module role.
+
+Regression coverage includes dynamic writes, merges and branch
+joins that can introduce a tag, and both atom and pair properties
+named `__struct__`. All five still fail inspection. Numeric tags
+and ordinary properties now pass.
+
+### Directories first assigned at startup
+
+The compiler can now follow a via directory when runtime.exs adds
+the directory field to an existing list or creates the entire setting.
+It analyzes the loader first when it needs an initial keyword layout.
+Only a nonempty update reaches the final merge. An optional write
+alone cannot establish a missing field. Replacing the parent with a
+scalar invalidates an earlier field assignment. Application writes
+still invalidate a startup specialization.
+
+For both new cases, both directory choices return the same results as
+pinned Elixir 1.20.5 and OTP 28 with one, two and four actor workers.
+An equal atom in the label field stays data. Missing and unbounded
+providers produce EXN-CONFIG-MODULE for the directory path.
+
+An isolated Keyword.fetch!/2 keeps the configuration path through
+a forwarded address. The compiler records the native helper's
+identity before naming specialized calls. A project definition with
+the same module, name and arity receives no such treatment. The
+directory tests check both cases and both orders of replacing the
+parent setting and assigning the field.
+
+### Heterogeneous application snapshots
+
+When one setting was an integer and the handler was an atom,
+Keyword.get on a snapshot joined the two types. The compiler then
+reported EXN-TYPE-UNRESOLVED for apply/3 before it had a chance to
+check the configured module. The same failure affected a forwarded
+snapshot and a forwarded key.
+
+Keep the keys on each tuple variant in the snapshot. For known keys
+only matching variants contribute to the lookup result. A dynamic
+key still checks the entire list. A pair with an unknown key widens
+its variant, even when it shares storage with a configured entry.
+The key itself never acquires a module role.
+
+The three missing-handler checks require the complete diagnostic in
+decision 0011. A single helper also reads a handler, an integer, an
+ordinary data atom and an absent key. Both targets matched pinned
+Elixir with one, two and four workers. The test includes a runtime
+key, an alternate default type and prepended duplicate and new keys.

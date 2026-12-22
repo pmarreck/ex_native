@@ -21,6 +21,7 @@ struct Summary<'a> {
 struct Trace<'a, 'b> {
     paths: &'b Paths,
     known: &'b BTreeMap<FunctionId, Summary<'a>>,
+    functions: &'a BTreeMap<FunctionId, LoweredFunction>,
     receivers: BTreeMap<Source, &'a Span>,
 }
 
@@ -184,6 +185,16 @@ impl<'a> Trace<'a, '_> {
                     .iter()
                     .map(|arg| self.visit(arg, vars, subjects))
                     .collect();
+                // The native fetch! helper returns the selected field or raises.
+                // Its recursive list walk obscures the projection in its body.
+                if let [roots, keys] = args.as_slice()
+                    && self
+                        .functions
+                        .get(id)
+                        .is_some_and(|f| f.native_keyword_fetch)
+                {
+                    return lookup(roots, keys, self.paths);
+                }
                 let Some(callee) = self.known.get(id) else {
                     return Sources::new();
                 };
@@ -234,6 +245,7 @@ fn receivers<'a>(
             let mut trace = Trace {
                 paths,
                 known: &known,
+                functions,
                 receivers: BTreeMap::new(),
             };
             let returned = trace.visit(&function.body, &vars, &[]);

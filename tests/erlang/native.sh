@@ -12,7 +12,7 @@ application=$3
 manifest=$4
 setup erlang-native
 entries=$(grep -cv '^\(#.*\)\?$' "$manifest")
-(( entries >= 128 )) || die "expected at least 128 native oracle entries, found $entries"
+(( entries >= 131 )) || die "expected at least 131 native oracle entries, found $entries"
 cp -r --no-preserve=mode,ownership "$project" "$work/project" || exit
 run 0 env -i PATH=/unavailable "$application"
 cp "$stdout" "$work/native.out" || exit

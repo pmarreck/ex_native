@@ -17,6 +17,11 @@ pub(super) fn failure<T>(
     match stop {
         Stopped::Raised {
             class: exnative_eval::Class::Error,
+            reason,
+            ..
+        } if receiver == KERNEL && name == "defdelegate" => delegate_error(&reason, call_meta),
+        Stopped::Raised {
+            class: exnative_eval::Class::Error,
             reason: Value::Map(fields),
             ..
         } if exnative_eval::value::get(&fields, &Value::atom("__exception__"))
@@ -106,4 +111,34 @@ pub(super) fn why(stop: Stopped) -> String {
             None => "it raises".to_owned(),
         },
     }
+}
+
+fn delegate_error<T>(reason: &Value, call_meta: &Term) -> Expanded<T> {
+    let message = match reason {
+        Value::Atom(error) if error == "missing_delegate_target" => {
+            "expected to: to be given as argument".to_owned()
+        }
+        Value::Atom(error) if error == "recursive_delegate" => concat!(
+            "defdelegate function is calling itself, which will lead to an infinite loop. ",
+            "You should either change the value of the :to option or specify the :as option"
+        )
+        .to_owned(),
+        Value::Tuple(items) => {
+            let [Value::Atom(tag), guard] = items.as_slice() else {
+                return unsupported("unsupported defdelegate/2 arguments");
+            };
+            if tag != "delegate_guard" {
+                return unsupported("unsupported defdelegate/2 arguments");
+            }
+            let Some(test) = guard
+                .to_term()
+                .and_then(|term| crate::quoted::to_string(&term))
+            else {
+                return crate::raise("Elixir.ArgumentError");
+            };
+            format!("guards are not allowed in defdelegate/2, got: when {test}")
+        }
+        _ => return unsupported("unsupported defdelegate/2 arguments"),
+    };
+    crate::macro_error(call_meta, "ArgumentError", &message)
 }

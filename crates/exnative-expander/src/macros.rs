@@ -272,16 +272,24 @@ pub(crate) fn run_quoted(
         Ok(result) => result,
         Err(stop) => return failures::failure(stop, receiver, name, args.len(), call_meta),
     };
-    if receiver == KERNEL && name == "sigil_R" && args.len() == 2 {
+    let deprecation = match (receiver, name, args.len()) {
+        (KERNEL, "sigil_R", 2) => Some((
+            "deprecated_sigil",
+            "~R/.../ is deprecated, use ~r/.../ instead",
+        )),
+        (KERNEL, "to_char_list", 1) => Some((
+            "deprecated_macro",
+            "Kernel.to_char_list/1 is deprecated, use Kernel.to_charlist/1 instead",
+        )),
+        _ => None,
+    };
+    if let Some((reason, message)) = deprecation {
         e.warnings
             .borrow_mut()
             .macro_warnings
             .push(crate::Diagnostic::at(
                 call_meta,
-                crate::worded(
-                    "deprecated_sigil",
-                    "~R/.../ is deprecated, use ~r/.../ instead".to_owned(),
-                ),
+                crate::worded(reason, message.to_owned()),
             ));
     }
     let Some(quoted) = result.to_term() else {

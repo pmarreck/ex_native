@@ -60,10 +60,13 @@ pub struct Tally {
 /// rejects as Elixir does.
 pub fn compare(dir: &Path, kind: &str, program: &str, ours: &Warnings, tally: &mut Tally) {
     tally.compared += 1;
-    if kind == "programs"
-        && let Err(message) = compare_checker(dir, program, ours)
-    {
-        tally.failures.push(format!("{program}: {message}"));
+    if kind == "programs" {
+        match compare_checker(dir, program, ours) {
+            Ok(()) => tally
+                .covered
+                .extend(ours.checker.iter().filter_map(|w| w.reason)),
+            Err(message) => tally.failures.push(format!("{program}: {message}")),
+        }
     }
     let path = dir
         .join(kind)

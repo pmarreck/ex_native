@@ -1497,3 +1497,113 @@ returning a normal stop leaves no report if termination succeeds.
 If termination raises, the twentieth report names the original cast
 and carries the final state. Servers without a termination callback
 skip formatting the request on normal and shutdown atom exits.
+
+### Shutdown tuple arity
+
+Crash reporting now uses the same structural shutdown test as the
+supervisor. The actor exits with its original reason in all three
+cases. Both `:shutdown` and `{:shutdown, :planned}` are quiet.
+`{:shutdown, :unexpected, 3}` produces a single report with the
+original cast and closing state. A prefix test on the displayed
+reason previously hid the third case. The pinned comparison checks
+all 21 last messages and states with one, two and four workers.
+The full text of exception reports remains open.
+
+### Failure headings
+
+The native report uses the callback exception or stop reason. It leaves
+the actual reason and stack intact for callers and monitors. A failure
+in terminate/2 replaces the previous heading as well as its reason.
+The independent comparison checks 21 headings in report order,
+including the values in the two multiline match failures, the invalid
+callback return and the unnormalized Erlang errors. The missing handler
+test extracts the RuntimeError message from both the failed call and
+the monitor and requires both messages in program output.
+
+### Server frames and macro locations
+
+The comparison preserves every line from the heading through the state.
+All 149 lines across 21 reports match with one, two and four workers.
+These include 80 server frames with source files and lines, arguments
+on the failing clause, and the eight-frame limit on a deep call.
+An explicit exit includes callback frames. A returned stop does not.
+
+The compiler keeps the provider filename on a macro-generated definition.
+A separate user macro test checks that the next local definition still
+names its own file. The default GenServer callbacks use the pinned Elixir
+1.20.5 provider path and line metadata. Recheck the definition and raise
+sites when updating Elixir. The OTP dispatch locations track OTP 28.5.0.8.
+
+The comparison normalizes local process identifiers and strips the two
+known application version labels. Native application labels, client
+stacks and the full set of builtin frames remain open.
+
+### Stop descriptions
+
+The crash fixture compares 25 reports including 84 server frames.
+The four additional checks cover a returned timeout, an explicit
+noproc exit, an invalid-return tuple supplied as a stop reason and
+a timeout paired with a GenServer call. The latter includes a second
+line showing the underlying exit. All four retain their original
+monitor values. The comparison checks 166 lines for each worker count.
+
+The formatter selects atom and pair cases from the value layout.
+For the nested call it recognizes an atom reason, atom module, atom
+function and proper argument list. Other layouts still use ordinary
+term inspection. This does not establish general Exception.format_exit
+parity for recursive reasons or failures nested inside exceptions.
+
+### Application labels
+
+The native compiler uses the module list and vsn metadata from each
+application resource. It emits labels only for reachable modules.
+The OTP dispatch frames use the stdlib version paired with the
+pinned callback positions. The crash comparison now retains every
+application label. It checks 26 project frames and 58 stdlib frames
+in the 25 reports. Changing just the project name and version in a
+separate build changed all 26 project labels and left the 58 stdlib
+labels alone. The only normalization within those 166 lines is the
+local PID in a last-message line. Timestamps, process names in the
+opening line and client stacks are outside the comparison.
+
+### Synchronous clients and server headings
+
+The crash comparison now checks registered and anonymous headings,
+client liveness and the synchronous client frames through the user's
+entry point. A tail call drops the forwarding function. The two OTP
+frames leave space for six application frames at depth eight. A call
+with infinite timeout waits at a different location in gen.erl. The
+test checks both GenServer.call/3 and the two Erlang arities. Across
+26 reports the comparison checks 277 lines with one, two and four
+workers. It replaces local PID numbers, removes the Logger timestamp
+and stops before the external evaluator frames.
+
+An actor publishes its wait while the call is live and clears it on
+return or cancellation. A late failure describes what the client is
+doing when the server reports. A two-server probe confirmed that the
+first request can time out and the second server's call will appear.
+
+Only functions leading to a synchronous call need live caller paths.
+Keep a bounded set of references in the task scope. Wrapping each
+nested future in another async function caused a worker stack overflow
+in the depth test. Returning the scoped future directly reduced the
+outer call future from 55,648 to 1,528 bytes on Linux AMD64. Recursive
+calls already use a boxed future. Scoping it directly avoids a circular
+Send obligation in the telemetry handler.
+
+A client using send_request can move on before the crash. This test
+checks its liveness and leaves its asynchronous stack open.
+
+### Builtin failures during calls
+
+The pinned comparison now covers division by zero and invalid arguments
+to element, length and map_size. Each builtin frame carries the original
+arguments. The reason appears in both the monitor and the caller output.
+The 30 crash reports compare 346 normalized lines for each of one, two
+and four workers. The asynchronous client stack remains open.
+
+The map_size case previously stopped in analysis when every possible
+argument was a non-map. Emit the existing runtime failure for that case
+as well. A separate source comparison observes evaluation of the argument
+once, the offending term in BadMapError and a successful map size in
+both native and actor builds.

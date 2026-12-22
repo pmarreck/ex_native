@@ -197,18 +197,121 @@ exn explain-reachability nested --actor | jq -e '
   (map(.atom)|sort)==["Elixir.MyApp.Directory","Elixir.MyApp.Second"]'
 exn emit-rust nested --actor --out-dir nested-boot
 build_independent_program nested-boot
-for workers in 1 2 4; do
-  for choice in yes no; do
-    env -i PATH=/unavailable CHOOSE="$choice" EXN_WORKER_THREADS="$workers" \
-      nested-boot/target/debug/exnative-application >actual 2>stderr
-    test ! -s stderr
-    if [[ $choice == yes ]]; then
-      printf '%s\n' :access true :get true :fetch true | diff -u - actual
-    else
-      printf '%s\n' '{:second, :access}' true '{:second, :get}' true '{:second, :fetch}' true | diff -u - actual
-    fi
+check_directory_choices() {
+  local workers choice
+  for workers in 1 2 4; do
+    for choice in yes no; do
+      env -i PATH=/unavailable CHOOSE="$choice" EXN_WORKER_THREADS="$workers" \
+        "$1"/target/debug/exnative-application >actual 2>stderr
+      test ! -s stderr
+      if [[ $choice == yes ]]; then
+        printf '%s\n' :access true :get true :fetch true | diff -u - actual
+      else
+        printf '%s\n' '{:second, :access}' true '{:second, :get}' true '{:second, :fetch}' true | diff -u - actual
+      fi
+    done
   done
+}
+check_directory_choices nested-boot
+
+# Startup can add a field or create the whole list. An equal atom
+# under another key remains data, even when both callbacks are used.
+cp -r nested added
+cat >added/config/config.exs <<'EX'
+import Config
+config :my_app, :options, label: MyApp.Directory
+EX
+cp -r nested created
+cat >created/config/config.exs <<'EX'
+import Config
+EX
+for project in added created; do
+  exn explain-reachability "$project" --actor 2>startup-warnings | jq -e --arg project "$project" '
+    [.source_aliases[] | select(.role=="config")] as $all |
+    [$all[] | select(.config_receiver)] as $owners |
+    ($owners | map(.atom) | sort) == ["Elixir.MyApp.Directory", "Elixir.MyApp.Second"] and
+    all($owners[]; .config_path==["my_app","options","directory"]) and
+    ([$all[] | select(.config_path==["my_app","options","label"] and (.config_receiver|not)) | .atom] ==
+     (if $project=="added" then ["Elixir.MyApp.Directory"] else [] end))'
+  if grep -F "function combine/3 is unused" startup-warnings; then exit 1; fi
+  exn emit-rust "$project" --actor --out-dir "$project-program"
+  jq -e '.original == {} and .original_macro_expansions == {} and
+    .unmeasured_macro_functions == []' "$project-program/reachability.json"
+  build_independent_program "$project-program"
+  check_directory_choices "$project-program"
+  sed -i 's/MyApp.Second/MyApp.Missing/' "$project/config/runtime.exs"
+  reject_directory 'a missing newly configured directory' "$project"
 done
+
+# Exercise fetch! in isolation. A successful projection by another
+# operator from this setting must not supply the evidence for it.
+test ! -e directory-fetch-only
+cp -r added directory-fetch-only
+cp nested/config/runtime.exs directory-fetch-only/config/runtime.exs
+# parser corpus: captured directory-fetch
+sed '/^    first =/d; /^    second =/d; /IO.inspect(lookup.*:fetch/!{ /IO.inspect(lookup/d; }' nested/lib/main.ex >directory-fetch-only/lib/main.ex
+capture_parser_source directory-fetch directory-fetch-only/lib/main.ex
+exn explain-reachability directory-fetch-only --actor | jq -e '
+  [.source_aliases[] | select(.role=="config")] as $all |
+  ([$all[] | select(.config_receiver) | [.config_path[-1], .atom]] | sort) ==
+    [["directory","Elixir.MyApp.Directory"],["directory","Elixir.MyApp.Second"]] and
+  [$all[] | select(.config_receiver|not) | [.config_path[-1], .atom]] ==
+    [["label","Elixir.MyApp.Directory"]]'
+
+# The name alone does not make a user function a projection.
+mkdir -p shadow-fetch/{config,lib}
+cp nested/mix.exs shadow-fetch/
+cat >shadow-fetch/config/config.exs <<'EX'
+import Config
+config :my_app, :options, directory: Missing.Data
+EX
+cat >shadow-fetch/lib/main.ex <<'EX'
+defmodule Keyword do
+  def fetch!(_, _), do: MyApp.Directory
+end
+defmodule MyApp.Directory do
+  def whereis_name(_), do: self()
+end
+defmodule MyApp do
+  def main do
+    module = Keyword.fetch!(Application.fetch_env!(:my_app, :options), :directory)
+    GenServer.whereis({:via, module, :key})
+  end
+end
+EX
+exn explain-reachability shadow-fetch --actor | jq -e '
+  [.source_aliases[] | select(.role=="config") | [.atom,.config_receiver]] ==
+  [["Elixir.Missing.Data",false]]'
+
+# A parent replacement invalidates an earlier proof. Conversely, a
+# mandatory assignment after a scalar must establish the field again.
+cat >directory-fetch-only/config/runtime.exs <<'EX'
+import Config
+config :my_app, :options, 5
+config :my_app, :options, directory: MyApp.Second
+EX
+exn explain-reachability directory-fetch-only --actor | jq -e '
+  [.source_aliases[] | select(.role=="config" and .config_receiver) | .atom] ==
+  ["Elixir.MyApp.Second"]'
+cat >directory-fetch-only/config/runtime.exs <<'EX'
+import Config
+config :my_app, :options, directory: MyApp.Second
+config :my_app, :options, 5
+EX
+
+# An optional write alone cannot prove that a lookup succeeds.
+cat >added/config/runtime.exs <<'EX'
+import Config
+if System.get_env("CHOOSE") == "yes", do: config(:my_app, :options, directory: MyApp.Directory), else: :ok
+EX
+for sample in added directory-fetch-only; do
+  if exn check "$sample" --actor --diagnostics json >stdout 2>stderr; then
+    echo "accepted an unproven directory in $sample" >&2
+    exit 1
+  fi
+  tail -n1 stderr | jq -e '.code=="EXN-GENSERVER" and .message=="expected a known set of via directories"'
+done
+
 # Neither update may silently reuse the startup directory. The new
 # module is absent. Each write must independently prevent dispatch.
 cp -r nested changed
@@ -229,6 +332,10 @@ reject_directory 'a missing nested startup choice' nested
 sed -i 's/MyApp.Missing/String.to_atom(System.get_env("DIR", "Elixir.MyApp.Directory"))/' nested/config/runtime.exs
 sed 's/:directory)/:options, key path [:directory])/' expected-unbounded-directory >expected
 reject_directory 'an unbounded nested startup choice' nested
+for project in added created; do
+  cp nested/config/runtime.exs "$project/config/runtime.exs"
+  reject_directory "an unbounded new directory in $project" "$project"
+done
 
 # A later write keeps the same list layout. The directory here is read as
 # ordinary data. Narrowing it to the startup name would drop a case arm.

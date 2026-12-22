@@ -266,3 +266,27 @@ end"#;
     assert_eq!(program.warnings[0].code, "EXN-FRONTEND-OUTPUT");
     assert_eq!(program.warnings[0].message, "stdout: defining");
 }
+
+#[test]
+fn unsupported_debug_forms_name_the_macro_instead_of_internal_helpers() {
+    for (body, expected) in [
+        ("dbg(1)\n  def main, do: :ok", "dbg outside a function"),
+        (
+            "def main, do: dbg(1, IO.inspect(limit: 2))",
+            "literal inspection options",
+        ),
+        (
+            "def main, do: dbg(1, syntax_colors: [atom: :red])",
+            "custom syntax colors",
+        ),
+    ] {
+        let text = format!("defmodule DebugEntry do\n  {body}\nend");
+        let error = super::lower("debug.ex", &text, Some(Default::default()))
+            .err()
+            .unwrap()
+            .0;
+        assert!(error.message.contains(expected), "{}", error.message);
+        assert!(!error.message.contains("exnative_debug"));
+        assert!(!error.message.contains("__dbg__"));
+    }
+}

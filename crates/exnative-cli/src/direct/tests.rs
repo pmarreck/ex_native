@@ -57,3 +57,106 @@ end
         }
     });
 }
+
+#[test]
+fn deprecated_char_list_warns_once_per_old_call() {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = "defmodule Legacy do
+  def a(x), do: to_char_list(x)
+  def b(x), do: Kernel.to_char_list(x)
+  def c(x), do: to_charlist(x)
+end";
+        let source = lower("legacy.ex", text, Some(Default::default())).unwrap();
+        let sites: Vec<_> = source
+            .warnings
+            .iter()
+            .map(|warning| {
+                assert_eq!(warning.severity, "warning");
+                assert_eq!(
+                    warning.message,
+                    "Kernel.to_char_list/1 is deprecated, use Kernel.to_charlist/1 instead"
+                );
+                let span = warning.span.as_ref().unwrap();
+                (span.file.as_str(), span.line, span.column)
+            })
+            .collect();
+        assert_eq!(sites, [("legacy.ex", 2, 17), ("legacy.ex", 3, 24)]);
+    });
+}
+
+#[test]
+fn map_operations_preserve_only_proven_non_struct_values() {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule KeyTest do
+  defp key(true), do: :__struct__
+  defp key(false), do: :ordinary
+  defp base(k), do: :maps.put(:seen, true, :maps.put(k, 1, %{}))
+  defp branch(true, k), do: base(k)
+  defp branch(false, k), do: :maps.put(k, KeyTest, %{})
+  def safe, do: inspect(base(key(true)))
+  def explicit, do: inspect(%{__struct__: 1, name: KeyTest})
+  def dynamic, do: inspect(:maps.put(key(true), KeyTest, base(:a)))
+  def merged, do: inspect(:maps.merge(base(:a), :maps.put(key(true), KeyTest, %{})))
+  def joined, do: inspect(branch(false, key(true)))
+  def pair, do: inspect(:proplists.to_map([{:__struct__, KeyTest}]))
+  def flag, do: inspect(:proplists.to_map([:__struct__]))
+  def normal, do: inspect(:proplists.to_map([:fast, {:name, :first}, {:name, :last}]))
+end
+"#;
+        let work = crate::test_support::sandbox();
+        let file = work.path().join("map_keys.ex");
+        std::fs::write(&file, text).unwrap();
+        let source = super::compile(&file, false).unwrap();
+        let entry = |name| {
+            analyze(
+                &source.functions,
+                &source.project,
+                FunctionId::new("KeyTest", name, 0),
+                Target::Native,
+            )
+        };
+        for name in ["safe", "explicit", "normal"] {
+            entry(name).unwrap();
+        }
+        for name in ["dynamic", "merged", "joined", "pair", "flag"] {
+            let error = entry(name).err().expect("possible struct tag");
+            assert_eq!(error.code, "EXN-TYPE", "{name}: {error:?}");
+            assert!(
+                error.message.contains("Kernel.inspect/1"),
+                "{name}: {error:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn macro_definition_files_do_not_leak_into_local_functions() {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule Provider do
+  defmacro install do
+    quote file: "provider.ex", line: 42 do
+      def installed(), do: :installed
+    end
+  end
+end
+defmodule Consumer do
+  require Provider
+  Provider.install()
+  def local(), do: :local
+end
+"#;
+        let source = lower("consumer.ex", text, Some(Default::default())).unwrap();
+        let file = |name: &str| {
+            let def = source
+                .functions
+                .iter()
+                .find(|f| f.module == "Consumer" && f.name == name)
+                .unwrap();
+            def.span.file.as_str()
+        };
+        assert_eq!(file("installed"), "provider.ex");
+        assert_eq!(file("local"), "consumer.ex");
+    });
+}

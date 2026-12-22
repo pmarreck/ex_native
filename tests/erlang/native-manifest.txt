@@ -74,6 +74,7 @@ proplists__get_value__3
 proplists__is_defined__2
 proplists__lookup_all__2
 proplists__split__2
+proplists__to_map__1
 proplists__unfold__1
 queue__all__2
 queue__drop__1
@@ -110,6 +111,7 @@ string__reverse__1
 string__slice__3
 string__titlecase__1
 string__to_graphemes__1
+string__to_integer__1
 string__trim__1
 string__trim__3
 translation_basics__classify__1
@@ -122,6 +124,7 @@ translation_effects__caught__1
 translation_effects__counter__1
 translation_effects__decode__1
 translation_effects__key_lookup__2
+translation_effects__map_ops__2
 translation_effects__maybe_sum__2
 translation_effects__nap__1
 translation_effects__nested__1

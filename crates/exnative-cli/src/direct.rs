@@ -4,6 +4,7 @@ mod bindings;
 mod bits;
 mod branches;
 mod closures;
+mod debug;
 mod delegates;
 mod entry;
 mod enumerable;
@@ -485,8 +486,15 @@ fn location(meta: &Term, parent: &Span) -> Span {
             .and_then(number)
     };
     let line = pos("line").unwrap_or(parent.line);
+    let file = get(meta, "file")
+        .or_else(|| get(meta, "keep"))
+        .and_then(|location| match tuple(location) {
+            [Term::Binary(file), line] if number(line).is_some() => std::str::from_utf8(file).ok(),
+            _ => None,
+        })
+        .unwrap_or(&parent.file);
     Span {
-        file: parent.file.clone(),
+        file: file.to_owned(),
         line,
         column: pos("column").unwrap_or(if line == parent.line {
             parent.column

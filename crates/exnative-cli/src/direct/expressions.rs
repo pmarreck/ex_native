@@ -200,6 +200,9 @@ pub(super) fn expression(
                         clauses: patterns::cases(forms, &id, &span, refs)?,
                     }
                 }
+                Some("__block__") if let Some(report) = super::debug::value(args)? => Node::Block {
+                    items: children(&report, refs)?,
+                },
                 Some("__block__") => Node::Block {
                     items: children(args, refs)?,
                 },

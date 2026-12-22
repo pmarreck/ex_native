@@ -87,7 +87,11 @@ impl Analyzer<'_> {
             let EnvKey::Application(app, key) = &self.env.cells[cell].name else {
                 continue;
             };
-            let keys = projection.map(|(name, _)| vec![name]).unwrap_or_default();
+            use super::ReceiverSource;
+            let keys = match projection {
+                ReceiverSource::Setting => Vec::new(),
+                ReceiverSource::Fixed { key, .. } | ReceiverSource::Startup { key } => vec![key],
+            };
             let Some(atoms) = paths
                 .append(Path::default(), &keys)
                 .and_then(|path| paths.atoms(cell, path))

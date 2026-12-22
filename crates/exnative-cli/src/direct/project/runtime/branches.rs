@@ -112,6 +112,7 @@ impl Script {
         let mut keys = BTreeSet::new();
         for branch in &branches {
             self.next = self.next.max(branch.next);
+            self.combines |= branch.combines;
             keys.extend(branch.values.keys().cloned());
         }
         let bindings = keys

@@ -258,7 +258,7 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
                     1
                 ) | ("slice", 2 | 3)
                     | ("trim", 1..=3)
-                    | ("chomp", 1)
+                    | ("chomp" | "to_integer", 1)
             ) =>
         {
             refs.helpers.insert(ErlangString);

@@ -61,9 +61,8 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let alternatives = self.shapes.alternatives(&value.ty);
         let is_map = |ty| TypePredicate::Map.result_for(ty, &self.shapes) == Some(true);
-        if !alternatives.iter().copied().any(is_map) {
-            return Err(self.reject("EXN-TYPE", "expected a typed map", &value.span));
-        }
+        // Even when every alternative is a non-map, map_size/1 is a
+        // valid call. Its BadMapError is observable by callers and monitors.
         let rejected: Vec<_> = alternatives
             .iter()
             .copied()

@@ -53,6 +53,7 @@ pub enum RootOutcome<T, R> {
 pub trait ExitReason: Clone + Send + Sync + 'static {
     fn atom(name: &'static str) -> Self;
     fn atom_name(&self) -> Option<&'static str>;
+    fn is_shutdown(&self) -> bool;
     fn diagnostic(&self) -> String;
 }
 
@@ -63,6 +64,10 @@ impl ExitReason for &'static str {
 
     fn atom_name(&self) -> Option<&'static str> {
         Some(*self)
+    }
+
+    fn is_shutdown(&self) -> bool {
+        matches!(*self, "normal" | "shutdown")
     }
 
     fn diagnostic(&self) -> String {
@@ -447,6 +452,8 @@ struct ProcessRecord<M, R: ExitReason> {
 }
 
 struct ProcessSignals<R> {
+    #[cfg(feature = "actor-client-frames")]
+    client_frames: Mutex<Option<gen_server::ClientFrame>>,
     #[cfg(feature = "actor-location")]
     initial: OnceLock<Location>,
     #[cfg(feature = "actor-location")]
@@ -752,6 +759,8 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             endpoint,
             inbox: AsyncMutex::new(inbox),
             signals: Arc::new(ProcessSignals {
+                #[cfg(feature = "actor-client-frames")]
+                client_frames: Mutex::default(),
                 #[cfg(feature = "actor-location")]
                 initial: OnceLock::new(),
                 #[cfg(feature = "actor-location")]

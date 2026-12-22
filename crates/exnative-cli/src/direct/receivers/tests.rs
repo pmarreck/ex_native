@@ -492,3 +492,24 @@ fn captures_specialize_only_the_version_used_as_owner() {
         BTreeSet::from([(2, 39, "Elixir.Example".into())])
     );
 }
+
+#[test]
+fn an_ordinary_keyword_key_does_not_select_an_environment_cell() {
+    let compiled = lower(
+        "keywords.ex",
+        r#"defmodule Roles do
+          def main, do: lookup([{Example, 5}], Example)
+          def lookup(options, key), do: Keyword.get(options, key, nil)
+        end"#,
+        Some(Default::default()),
+    )
+    .unwrap();
+    let lookup = compiled
+        .functions
+        .iter()
+        .find(|f| f.name == "lookup")
+        .unwrap();
+    assert!(lookup.read_params.is_empty());
+    assert!(lookup.module_params.is_empty());
+    assert!(compiled.references[0].receivers.is_empty());
+}

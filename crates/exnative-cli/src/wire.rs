@@ -183,6 +183,10 @@ pub struct Function {
 }
 
 impl Function {
+    pub fn native_keyword_fetch(&self) -> bool {
+        self.native_helper && self.module == "Keyword" && self.name == "fetch!" && self.arity == 2
+    }
+
     pub fn specializes_atom(&self, index: usize) -> bool {
         self.module_params.contains(&index) || self.literal_params.contains(&index)
     }

@@ -29,6 +29,10 @@ const SOURCE: &str = concat!(
     include_str!("../kernel/sigils.ex"),
     "\n",
     include_str!("../kernel/use.ex"),
+    "\n",
+    include_str!("../kernel/debug.ex"),
+    "\n",
+    include_str!("../kernel/delegate.ex"),
     "\nend\n",
 );
 
@@ -126,6 +130,41 @@ impl Host for KernelHost {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
             (
+                "exnative_debug",
+                "header",
+                [
+                    Value::Binary(file),
+                    Value::Int(line),
+                    Value::Atom(module),
+                    Value::Tuple(function),
+                ],
+            ) => {
+                let [Value::Atom(name), Value::Int(arity)] = function.as_slice() else {
+                    return Some(unsupported("dbg outside a function"));
+                };
+                let (Some(module), Some(name)) = (
+                    crate::quoted::inspect_atom(module),
+                    crate::quoted::remote_name(name),
+                ) else {
+                    return Some(unsupported("dbg caller name"));
+                };
+                let Ok(file) = std::str::from_utf8(file) else {
+                    return Some(unsupported("dbg caller path"));
+                };
+                let cwd = std::env::current_dir().ok();
+                let file = cwd
+                    .as_ref()
+                    .and_then(|cwd| std::path::Path::new(file).strip_prefix(cwd).ok())
+                    .and_then(|relative| relative.to_str())
+                    .unwrap_or(file);
+                Some(Ok(Value::Binary(
+                    format!("[{file}:{line}: {module}.{name}/{arity}]").into_bytes(),
+                )))
+            }
+            ("exnative_debug", "header", _) => Some(unsupported(
+                "dbg outside a function requires compile-time output",
+            )),
+            (
                 "exnative_regex",
                 "validate",
                 [Value::Binary(pattern), Value::List { items, tail: None }],
@@ -159,6 +198,7 @@ mod tests {
             ("|>", 2),
             ("to_string", 1),
             ("to_charlist", 1),
+            ("to_char_list", 1),
             ("tap", 2),
             ("use", 1),
             ("use", 2),
@@ -166,6 +206,9 @@ mod tests {
             ("is_nil", 1),
             ("alias!", 1),
             ("destructure", 2),
+            ("dbg", 0),
+            ("dbg", 1),
+            ("dbg", 2),
             ("reraise", 2),
             ("reraise", 3),
             ("is_non_struct_map", 1),
@@ -185,5 +228,38 @@ mod tests {
             );
         }
         assert!(!macros::defines_macro(&kernel.payload, "falsy_clause", 1));
+    }
+    // The comparison checks KERNEL_MACROS against pinned __info__/1.
+    // These declarations have dedicated expansion paths in Rust. Every
+    // other public macro must have an independent source definition.
+    #[test]
+    fn every_kernel_macro_has_an_expansion_path() {
+        let kernel = build().unwrap();
+        let expected = crate::kernel::KERNEL_MACROS
+            .iter()
+            .copied()
+            .filter(|&(name, arity)| {
+                !crate::at_macro::expands(name, arity)
+                    && !matches!(
+                        (name, arity),
+                        ("def" | "defp" | "defmacro" | "defmacrop", 1 | 2)
+                            | ("defmodule" | "defprotocol", 2)
+                            | ("defimpl", 2 | 3)
+                            | (
+                                "defstruct"
+                                    | "defexception"
+                                    | "defguard"
+                                    | "defguardp"
+                                    | "defoverridable",
+                                1
+                            )
+                    )
+            })
+            .map(|(name, arity)| (name.to_owned(), arity))
+            .collect::<std::collections::BTreeSet<_>>();
+        let actual = macros::public_macros(&kernel.payload)
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(expected, actual);
     }
 }

@@ -34,9 +34,13 @@ tests/expander/cases/calendar.ex
 tests/expander/cases/call-argument-variables.ex
 tests/expander/cases/calls.ex
 tests/expander/cases/captures.ex
+tests/expander/cases/char-list.ex
 tests/expander/cases/comprehensions.ex
 tests/expander/cases/defaults.ex
 tests/expander/cases/defstruct.ex
+tests/expander/cases/debug-value.ex
+tests/expander/cases/bad-map-size.ex
+tests/expander/cases/delegate.ex
 tests/expander/cases/destructure.ex
 tests/expander/cases/directives.ex
 tests/expander/cases/elixir-modules.ex
@@ -49,6 +53,7 @@ tests/expander/cases/guards.ex
 tests/expander/cases/hidden-clauses.ex
 tests/expander/cases/hidden-branches.ex
 tests/expander/cases/partial-patterns.ex
+tests/expander/cases/type-coverage.ex
 tests/expander/cases/imported-macros.ex
 tests/expander/cases/imports.ex
 tests/expander/cases/kernel-counters.ex

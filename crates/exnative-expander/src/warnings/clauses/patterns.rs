@@ -246,6 +246,7 @@ impl Patterns {
                 line: meta::line(at),
                 column: small(meta::get(at, "column")),
                 message: format!("this clause cannot match because a previous clause at line {line} matches the same pattern as this clause"),
+                reason: None,
                 missing_require: None,
             });
         }

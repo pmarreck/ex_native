@@ -6,7 +6,7 @@ use crate::diagnostic::Diagnostic;
 use crate::wire::{Function, Project};
 
 impl Analyzer<'_> {
-    pub(super) fn startup_keyword(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
+    pub(super) fn startup_keyword(&self, expr: &TypedExpr) -> Option<(usize, String)> {
         if self.project.runtime_loader.is_none() || self.in_loader() {
             return None;
         }
@@ -14,11 +14,19 @@ impl Analyzer<'_> {
         let ExprKind::EnvRead {
             cell,
             present,
-            absent: None,
+            absent,
         } = &list.kind
         else {
             return None;
         };
+        // A missing fetch_env! raises, so only its present arm can
+        // supply a module. A default value could be a different provider.
+        if absent
+            .as_deref()
+            .is_some_and(|other| !matches!(other.kind, ExprKind::Raise(..)))
+        {
+            return None;
+        }
         if !matches!(present.kind, ExprKind::EnvValue) {
             return None;
         }
@@ -31,14 +39,39 @@ impl Analyzer<'_> {
             .mutable_settings
             .as_ref()?
             .contains(&(app.clone(), setting.clone()))
-            || !self.project.runtime_writes.iter().any(
-                |w| matches!(w.path.as_slice(),[a,k,field] if a==app && k==setting && field==key),
-            )
         {
             return None;
         }
-        // Requiring a literal initial atom also rules out the default
-        // argument of Keyword.get when an optional write does not run.
+        // A missing key can reach Keyword.get's fallback unless the
+        // loader always sets it. A later replacement of the parent
+        // invalidates that proof, even when the replacement is optional.
+        let mut assigned = false;
+        let mut written = false;
+        let mut preserves_initial = true;
+        for write in self.project.runtime_writes.iter() {
+            match write.path.as_slice() {
+                [a, k] if a == app && k == setting => {
+                    if !matches!(write.value, crate::direct::BootValue::Keyword) {
+                        assigned = false;
+                        preserves_initial = false;
+                    }
+                }
+                [a, k, field] if a == app && k == setting && field == key => {
+                    written = true;
+                    assigned |= !write.optional;
+                }
+                _ => {}
+            }
+        }
+        if !written || (!assigned && !preserves_initial) {
+            return None;
+        }
+        if assigned {
+            return Some((*cell, key.clone()));
+        }
+
+        // An optional write is also safe if this exact key starts
+        // with an atom. The joined choices include that initial value.
         let ExprKind::List { items, tail: None } = &entry.initial.as_ref()?.kind else {
             return None;
         };
@@ -48,10 +81,10 @@ impl Analyzer<'_> {
             };
             let [k, v] = pair.as_slice() else { return None };
             if matches!(&k.kind,ExprKind::Atom(name) if name==key) {
-                let ExprKind::Atom(atom) = &v.kind else {
+                let ExprKind::Atom(_) = &v.kind else {
                     return None;
                 };
-                return Some((*cell, key.clone(), atom.clone()));
+                return Some((*cell, key.clone()));
             }
         }
         None

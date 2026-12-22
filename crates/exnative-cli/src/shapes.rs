@@ -1,5 +1,6 @@
 mod atoms;
 pub use atoms::AtomSet;
+mod inspection;
 mod join;
 mod key;
 mod mailbox;
@@ -153,7 +154,7 @@ struct ShapeLayout<T = Type> {
     iso_inspection: bool,
     distinct_float_keys: bool,
     // A map can keep this proof when its alternatives have different field sets.
-    no_struct_key: bool,
+    no_struct_tag: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -299,7 +300,7 @@ impl Shapes {
             })),
             iso_inspection: false,
             distinct_float_keys: false,
-            no_struct_key: false,
+            no_struct_tag: false,
         })
     }
 
@@ -709,107 +710,6 @@ impl Shapes {
             && source.0 == "source"
             && source.1.is_binary())
         .then_some(1)
-    }
-
-    pub fn inspect_layouts(
-        &self,
-        ty: Type,
-        layouts: &mut BTreeMap<Repr, Type>,
-        sorted_maps: bool,
-        custom: &mut impl FnMut(Type) -> bool,
-    ) -> bool {
-        if layouts.insert(self.repr(ty), ty).is_some() || custom(ty) {
-            return true;
-        }
-        match self.get(ty) {
-            Some(Shape::Tuple(fields) | Shape::Union(fields)) => fields
-                .iter()
-                .all(|&field| self.inspect_layouts(field, layouts, sorted_maps, custom)),
-            Some(
-                Shape::List(Some(element))
-                | Shape::ListPrefix { element, .. }
-                | Shape::RecursiveList(element),
-            ) => self.inspect_layouts(*element, layouts, sorted_maps, custom),
-            Some(Shape::ImproperCons { .. }) => {
-                let (heads, tail) = self.cons_prefix(ty);
-                heads
-                    .into_iter()
-                    .chain([tail])
-                    .all(|field| self.inspect_layouts(field, layouts, sorted_maps, custom))
-            }
-            Some(Shape::ImproperList { item, terminal }) => {
-                self.inspect_layouts(*item, layouts, sorted_maps, custom)
-                    && self.inspect_layouts(*terminal, layouts, sorted_maps, custom)
-            }
-            Some(Shape::Map(None, _)) => true,
-            Some(Shape::Map(Some((key, value)), fields))
-                if (!sorted_maps
-                    || self.is_inspect_sort_key(*key)
-                    || self.has_distinct_float_keys(ty))
-                    && (!self.alternatives(key).iter().any(|member| member.is_atom())
-                        || !self
-                            .alternatives(value)
-                            .iter()
-                            .any(|member| member.is_atom())
-                        || self.excludes_struct_key(ty)
-                        || fields.as_ref().is_some_and(|fields| {
-                            fields.get("__struct__").is_none_or(|ty| {
-                                !self.alternatives(ty).iter().any(|member| member.is_atom())
-                            })
-                        })) =>
-            {
-                self.inspect_layouts(*key, layouts, sorted_maps, custom)
-                    && self.inspect_layouts(*value, layouts, sorted_maps, custom)
-            }
-            Some(Shape::Struct { .. })
-                if self.iso_date_inspection_fields(ty).is_some()
-                    || self.iso_time_inspection_fields(ty).is_some()
-                    || self.iso_naive_datetime_inspection_fields(ty).is_some()
-                    || self.iso_datetime_inspection_fields(ty).is_some()
-                    || self.version_requirement_source(ty).is_some() =>
-            {
-                true
-            }
-            Some(Shape::Struct { fields, .. })
-                if let Some(order) = self.version_inspection_fields(ty) =>
-            {
-                order.into_iter().all(|index| {
-                    self.inspect_layouts(fields[index].1, layouts, sorted_maps, custom)
-                })
-            }
-            Some(Shape::Struct { module, fields, .. }) if module == "Elixir.Range" => {
-                fields.len() == 3
-                    && fields
-                        .iter()
-                        .zip(["first", "last", "step"])
-                        .all(|((name, ty), field)| name == field && ty.is_integer())
-                    && self.inspect_layouts(Type::Integer, layouts, sorted_maps, custom)
-            }
-            Some(Shape::Struct { fields, .. })
-                if let Some([_, options]) = self.regex_inspection_fields(ty) =>
-            {
-                self.inspect_layouts(fields[options].1, layouts, sorted_maps, custom)
-            }
-            Some(Shape::Struct { module, fields, .. })
-                if let Some(inspection) = self.struct_inspection(module) =>
-            {
-                fields
-                    .iter()
-                    .filter(|(field, _)| field != "__exception__")
-                    .all(|(field, ty)| {
-                        inspection.labels.contains_key(field)
-                            && self.inspect_layouts(*ty, layouts, sorted_maps, custom)
-                    })
-            }
-            Some(Shape::List(None)) => true,
-            Some(Shape::ActorPid | Shape::ActorReference | Shape::RawFile { .. }) => true,
-            Some(Shape::Closure { .. } | Shape::Function { remote: false, .. }) => true,
-            Some(Shape::Function { remote: true, .. }) => self.function_inspection(ty).is_some(),
-            None if ty.is_binary_list() => {
-                self.inspect_layouts(Type::Binary, layouts, sorted_maps, custom)
-            }
-            _ => ty.comparison_rank().is_some(),
-        }
     }
 
     pub fn is_inspect_sort_key(&self, ty: Type) -> bool {
@@ -1236,9 +1136,13 @@ impl Shapes {
                 recursive_map: None,
                 iso_inspection: false,
                 distinct_float_keys: false,
-                no_struct_key: false,
+                no_struct_tag: false,
             }),
         }
+    }
+
+    pub(crate) fn has_tuple_tags(&self, ty: Type) -> bool {
+        matches!(ty, Type::Shape(id) if !self.shapes[id.0].tuple_tags.is_empty())
     }
 
     pub fn may_have_tuple_tag(&self, union: Type, member: Type, tag: &str) -> bool {
@@ -1326,7 +1230,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys,
-            no_struct_key: false,
+            no_struct_tag: false,
         })
     }
 
@@ -1369,7 +1273,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
-            no_struct_key: false,
+            no_struct_tag: false,
         })
     }
 
@@ -1385,7 +1289,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
-            no_struct_key: false,
+            no_struct_tag: false,
         })
     }
 
@@ -1527,7 +1431,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection,
             distinct_float_keys: false,
-            no_struct_key: false,
+            no_struct_tag: false,
         })
     }
 
@@ -1626,7 +1530,7 @@ impl Shapes {
             recursive_map: None,
             iso_inspection: false,
             distinct_float_keys: false,
-            no_struct_key: false,
+            no_struct_tag: false,
         })
     }
 
@@ -1642,28 +1546,13 @@ impl Shapes {
 }
 
 impl Shapes {
-    // A summary of possible keys suffices for a negative test. It cannot
-    // establish that any one field is present or has a particular type.
-    pub(crate) fn excludes_struct_key(&self, ty: Type) -> bool {
-        self.alternatives(&ty)
-            .iter()
-            .all(|&member| match self.get(member) {
-                Some(Shape::Map(None, _)) => true,
-                Some(Shape::Map(_, Some(fields))) => !fields.contains_key("__struct__"),
-                Some(Shape::Map(_, None)) => {
-                    matches!(member, Type::Shape(index) if self.shapes[index.0].no_struct_key)
-                }
-                _ => false,
-            })
-    }
-
     pub(crate) fn plain_map(&mut self, ty: Type) -> Type {
         let Type::Shape(index) = ty else {
             unreachable!()
         };
         let mut layout = self.shapes[index.0].clone();
         assert!(matches!(layout.shape, Shape::Map(_, None)));
-        layout.no_struct_key = true;
+        layout.no_struct_tag = true;
         self.intern_layout(layout)
     }
 }

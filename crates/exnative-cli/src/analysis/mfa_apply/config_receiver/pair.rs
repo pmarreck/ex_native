@@ -2,7 +2,7 @@
 //! ordinary atoms. Remember the exact projection and classify a receiver
 //! only when a reached call uses that binding in the module position.
 use super::super::{Analyzer, Diagnostic, ExprKind, MatchCheck, MatchStep, TypedExpr};
-use super::compiled_module;
+use super::{ReceiverSource, compiled_module};
 use crate::analysis::EnvKey;
 
 use crate::analysis::app_env::{PairSource, PairSources as Sources, ReadParameters};
@@ -394,12 +394,14 @@ impl Analyzer<'_> {
         let (list, key) = match &expr.kind {
             ExprKind::KeywordGet { list, key, .. } => (&**list, &**key),
             ExprKind::Call(id, args)
-                if id.module == "Keyword"
-                    && id.name == "fetch!"
-                    && self
+                if self
+                    .lowered
+                    .get(id)
+                    .is_some_and(|function| function.native_keyword_fetch)
+                    || self
                         .definitions
                         .get(id)
-                        .is_some_and(|function| function.native_helper) =>
+                        .is_some_and(|function| function.native_keyword_fetch()) =>
             {
                 let [list, key] = args.as_slice() else {
                     return None;
@@ -437,12 +439,13 @@ impl Analyzer<'_> {
         None
     }
 
-    pub(super) fn keyword_origin(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
+    pub(super) fn keyword_origin(&self, expr: &TypedExpr) -> Option<(usize, ReceiverSource)> {
         #[cfg(feature = "independent")]
-        if let Some(origin) = self.startup_keyword(expr) {
-            return Some(origin);
+        if let Some((cell, key)) = self.startup_keyword(expr) {
+            return Some((cell, ReceiverSource::Startup { key }));
         }
-        self.fixed_keyword(expr)
+        let (cell, key, atom) = self.fixed_keyword(expr)?;
+        Some((cell, ReceiverSource::Fixed { key, atom }))
     }
 
     pub(in crate::analysis) fn configured_keyword_type(
@@ -453,7 +456,7 @@ impl Analyzer<'_> {
             return None;
         }
         #[cfg(feature = "independent")]
-        if let Some((cell, key, _)) = self.startup_keyword(expr) {
+        if let Some((cell, key)) = self.startup_keyword(expr) {
             return self.startup_keyword_type(cell, key);
         }
         let (_, _, atom) = self.fixed_keyword(expr)?;

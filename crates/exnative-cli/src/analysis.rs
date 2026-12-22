@@ -3115,6 +3115,7 @@ pub struct Program {
     pub static_atoms: Vec<String>,
     /// Modules a BEAM node running the project could load.
     pub available_modules: Vec<String>,
+    pub frame_applications: BTreeMap<String, String>,
     pub undefined_exports: Option<Vec<(String, String, usize)>>,
     /// The frontend's directory, whose files source-map.json names relative
     /// to it.
@@ -3361,6 +3362,8 @@ pub struct Reachability {
 }
 
 pub struct LoweredFunction {
+    /// Determined before instance naming or stack frame attribution.
+    pub native_keyword_fetch: bool,
     pub span: Span,
     pub origin: FunctionId,
     pub native_frame_file: Option<String>,
@@ -5398,6 +5401,9 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
         domain: ListDomain,
         element: Option<Type>,
+        /// One decision per keyword tuple variant, in union order.
+        /// Excluded entries cannot be converted to the result layout.
+        possible: Option<Box<[bool]>>,
     },
     MapFetch {
         map: Box<TypedExpr>,
@@ -5849,6 +5855,7 @@ pub fn analyze(
     let mut program = Program {
         static_atoms: project.static_atoms.clone(),
         available_modules: project.available_modules.clone(),
+        frame_applications: source_stack::frame_applications(project, &analyzer),
         undefined_exports: undefined::exports(&analyzer),
         frontend_directory: project.frontend_directory.clone(),
         target,
@@ -6084,6 +6091,17 @@ fn lower_functions<'a>(
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
     let actor_tuple_tags = io_scan::actor_tuple_tags(target, definitions);
+    // A keyword list first created in runtime.exs has no build-time
+    // element layout. Type the actual loader once before attempting
+    // projections in the entry. Later passes still join all app writes.
+    #[cfg(feature = "independent")]
+    let mut seed_keywords = project.runtime_loader.as_ref().filter(|_| {
+        project.runtime_writes.iter().any(|write| {
+            matches!(write.path.as_slice(), [app, key]
+                if matches!(write.value, crate::direct::BootValue::Keyword)
+                    && !project.application_env.iter().any(|env| &env.app == app && &env.key == key))
+        })
+    });
     let mut analyzer = loop {
         shapes.clear_recursive_maps();
         let mut analyzer = Analyzer {
@@ -6142,6 +6160,15 @@ fn lower_functions<'a>(
                 unmeasured_macro_functions: BTreeSet::new(),
             },
         };
+        #[cfg(feature = "independent")]
+        if let Some(loader) = seed_keywords.take() {
+            analyzer.visit(&FunctionId::new(loader, "load", 0), &[], span)?;
+            env_layouts = analyzer.refined_environment();
+            shapes = analyzer.shapes;
+            return_layouts = ReturnLayouts::new();
+            catches = catch::Recursion::default();
+            continue;
+        }
         analyzer.visit(entry, &[], span)?;
         // config/runtime.exs runs before the entry.
         let mut roots = vec![entry.clone()];
@@ -7143,6 +7170,7 @@ impl Analyzer<'_> {
         self.lowered.insert(
             instance.clone(),
             LoweredFunction {
+                native_keyword_fetch: function.native_keyword_fetch(),
                 span: function.span.clone(),
                 origin,
                 native_frame_file: function
@@ -9490,6 +9518,23 @@ impl Analyzer<'_> {
                     self.refine_call_tuple_arguments(&id, &mut args);
                 }
                 let (instance, ty) = self.visit(&id, &args, span)?;
+                if id.module == "proplists"
+                    && id.name == "to_map"
+                    && args.len() == 1
+                    && self.definitions.get(&id).is_some_and(|f| f.native_helper)
+                    && let Some(result) = self.property_map_result(args[0].ty, ty)
+                    && result.canonical_key() != ty.canonical_key()
+                {
+                    // The shared callee keeps its declared return type.
+                    // Only this use knows the caller's finite property keys.
+                    let call = TypedExpr {
+                        id: format!("{}.to_map", args[0].id),
+                        span: span.clone(),
+                        ty,
+                        kind: ExprKind::Call(instance, args),
+                    };
+                    return Ok((result, ExprKind::Block(vec![call])));
+                }
                 (ty, ExprKind::Call(instance, args))
             }
         })
@@ -14330,16 +14375,34 @@ impl Analyzer<'_> {
         let (domain, element) = self
             .list_domain(list.ty)
             .ok_or_else(|| self.invalid_keyword_list(&list.span))?;
+        let mut possible = None;
         let mut values = vec![default.as_ref().map_or(Type::ATOM, |value| value.ty)];
         if let Some(element) = element {
-            for &entry in self.shapes.alternatives(&element) {
+            let entries = self.shapes.alternatives(&element);
+            if self.shapes.has_tuple_tags(element)
+                && let Some(keys) = self.read_key_choices(&key)
+                && !keys.is_empty()
+            {
+                possible = Some(
+                    entries
+                        .iter()
+                        .map(|&entry| {
+                            keys.iter()
+                                .any(|key| self.shapes.may_have_tuple_tag(element, entry, key))
+                        })
+                        .collect::<Box<[bool]>>(),
+                );
+            }
+            for (index, &entry) in entries.iter().enumerate() {
                 let Some(Shape::Tuple(fields)) = self.shapes.get(entry) else {
                     return Err(self.invalid_keyword_list(&list.span));
                 };
                 let [Type::Atom(_), value] = fields.as_slice() else {
                     return Err(self.invalid_keyword_list(&list.span));
                 };
-                values.push(*value);
+                if possible.as_ref().is_none_or(|allowed| allowed[index]) {
+                    values.push(*value);
+                }
             }
         }
         let output = self.shapes.union(values);
@@ -14352,6 +14415,7 @@ impl Analyzer<'_> {
                 default,
                 domain,
                 element,
+                possible,
             },
         ))
     }

@@ -127,6 +127,18 @@ defmodule ServerCrashes do
     CallbackBoundary.run()
     StopReport.run(:ok)
     StopReport.run(:failure)
+    StopReport.stop(:shutdown)
+    StopReport.stop({:shutdown, :planned})
+    StopReport.stop({:shutdown, :unexpected, 3})
+    StopReport.stop(:timeout)
+    StopReport.stop(:noproc)
+    StopReport.stop({:bad_return_value, :bogus})
+    StopReport.stop({:timeout, {GenServer, :call, [:name, :request]}})
+    BuiltinCrash.run(:divide)
+    BuiltinCrash.run(:element)
+    BuiltinCrash.run(:length)
+    BuiltinCrash.run(:badmap)
+    ClientDepth.run()
   end
 end
 
@@ -421,9 +433,21 @@ defmodule StopReport do
   def init(value), do: {:ok, value}
   @impl GenServer
   def handle_cast(:finish, state), do: {:stop, :normal, state}
+  def handle_cast({:close, :noproc}, _), do: exit(:noproc)
+  def handle_cast({:close, reason}, state), do: {:stop, reason, state}
   @impl GenServer
   def terminate(:normal, :failure), do: raise("failed to finish")
   def terminate(_, _), do: :ok
+
+  def stop(reason) do
+    {:ok, pid} = GenServer.start(__MODULE__, :closing)
+    ref = Process.monitor(pid)
+    GenServer.cast(pid, {:close, reason})
+    receive do
+      {:DOWN, ^ref, :process, ^pid, ^reason} -> IO.inspect({:closed, reason})
+      {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("wrong closing reason")
+    end
+  end
 
   def run(initial) do
     {:ok, pid} = GenServer.start(__MODULE__, initial)
@@ -435,4 +459,63 @@ defmodule StopReport do
       {:DOWN, ^ref, :process, ^pid, _} -> IO.puts("unexpected end")
     end
   end
+end
+
+defmodule ClientDepth do
+  def run do
+    {:ok, pid} = GenServer.start(CallbackBoundary, 9)
+    try do
+      first(pid)
+    catch
+      :exit, {:leaving, {:gen_server, :call, [^pid, :leave, :infinity]}} -> IO.puts("client depth eight")
+      :exit, _ -> IO.puts("wrong client exit")
+    end
+  end
+
+  # Each tuple keeps one real caller. Only six fit after the OTP frames.
+  defp first(pid), do: {:first, second(pid)}
+  defp second(pid), do: {:second, third(pid)}
+  defp third(pid), do: {:third, fourth(pid)}
+  defp fourth(pid), do: {:fourth, fifth(pid)}
+  defp fifth(pid), do: {:fifth, sixth(pid)}
+  defp sixth(pid), do: {:sixth, seventh(pid)}
+  defp seventh(pid), do: :gen_server.call(pid, :leave, :infinity)
+end
+
+defmodule BuiltinCrash do
+  use GenServer
+
+  @impl GenServer
+  def init(x), do: {:ok, x}
+
+  @impl GenServer
+  def handle_call(:divide, _, x), do: {:reply, div(1, x), x}
+  def handle_call(:element, _, x), do: {:reply, :erlang.element(x, {:a, :b}), x}
+  def handle_call(:length, _, x), do: {:reply, :erlang.length(x), x}
+  def handle_call(:badmap, _, x), do: {:reply, :erlang.map_size(x), x}
+
+  def run(request) do
+    {:ok, pid} = GenServer.start(__MODULE__, 0)
+    ref = Process.monitor(pid)
+    try do
+      GenServer.call(pid, request)
+    catch
+      :exit, {failure, {GenServer, :call, [^pid, ^request, 5000]}} -> check(failure)
+      :exit, _ -> IO.puts("wrong builtin call")
+    end
+    receive do
+      {:DOWN, ^ref, :process, ^pid, reason} -> check(reason)
+      _ -> IO.puts("wrong builtin monitor")
+    end
+  end
+
+  defp check({reason, [
+    {:erlang, op, args, [error_info: %{module: :erl_erts_errors}]},
+    {__MODULE__, :handle_call, 3, point} | tail
+  ]}) do
+    IO.inspect({:builtin, reason, op, args})
+    CrashFrames.location(point)
+    CrashFrames.call(tail)
+  end
+  defp check(_), do: IO.puts("wrong builtin reason")
 end

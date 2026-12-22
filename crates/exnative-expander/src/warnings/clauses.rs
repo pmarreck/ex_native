@@ -13,6 +13,7 @@ use crate::state::Env;
 
 mod arrows;
 mod patterns;
+mod redundancy;
 type Key = (String, usize);
 
 pub(crate) fn check_clauses(
@@ -21,17 +22,17 @@ pub(crate) fn check_clauses(
     unreachable: &[Key],
     options: &Term,
 ) {
-    if list(options).is_some_and(|opts| opts.iter().any(|opt| atom(opt) == Some("nowarn_nomatch")))
-    {
-        return;
-    }
-    for (key, definition) in definitions {
+    let otp = !list(options)
+        .is_some_and(|opts| opts.iter().any(|opt| atom(opt) == Some("nowarn_nomatch")));
+    let mut bindings = redundancy::ListBindings::default();
+    for (key, definition) in definitions.iter().rev() {
         if unreachable.binary_search(key).is_ok() {
             continue;
         }
         let (name, arity) = key;
         let mut first = None;
         let mut partial = patterns::Patterns::default();
+        let mut types = redundancy::Previous::default();
         for clause in &definition.clauses {
             let Term::Tuple(fields) = clause else {
                 continue;
@@ -39,8 +40,27 @@ pub(crate) fn check_clauses(
             let [at, args, guards, body] = fields.as_slice() else {
                 continue;
             };
-            arrows::walk(e, body);
+            arrows::walk(e, body, otp);
+            if let Some(args) = list(args) {
+                for arg in args {
+                    bindings.observe(arg);
+                }
+            }
             if definition.clauses.len() < 2 {
+                continue;
+            }
+            if !matches!(triple(body),Some((Term::Atom(op),at,_)) if op=="super" && meta::is_true(at,"default"))
+                && let (Some(args), Some(guards)) = (list(args), list(guards))
+            {
+                types.check(
+                    e,
+                    redundancy::Site::Definition(&definition.kind, name, &bindings),
+                    at,
+                    args,
+                    guards,
+                );
+            }
+            if !otp {
                 continue;
             }
             if let Some(line) = first {
@@ -51,6 +71,7 @@ pub(crate) fn check_clauses(
                         message: format!(
                             "this clause for {name}/{arity} cannot match because a previous clause at line {line} always matches"
                         ),
+                reason: None,
                         missing_require: None,
                     });
                 }
@@ -142,8 +163,20 @@ end";
     let Expansion::Modules { warnings, .. } = expand_file(&forms, "partial.ex").unwrap() else {
         panic!("valid definitions rejected")
     };
-    assert_eq!(warnings.checker.len(), 1);
-    let warning = &warnings.checker[0];
+    assert_eq!(warnings.checker.len(), 3);
+    let warning = warnings
+        .checker
+        .iter()
+        .find(|w| w.message.starts_with("this clause"))
+        .unwrap();
+    for (line, head) in [(4, "def exact({:a, :b})"), (7, "def guarded(:atom)")] {
+        assert!(
+            warnings
+                .checker
+                .iter()
+                .any(|w| w.line == line && w.column == Some(7) && w.message.contains(head))
+        );
+    }
     assert_eq!((warning.line, warning.column), (4, Some(7)));
     assert_eq!(
         warning.message,
@@ -189,5 +222,9 @@ end";
     actual.sort_unstable();
     let always = "this clause cannot match because a previous clause at line 4 always matches";
     let same = "this clause cannot match because a previous clause at line 9 matches the same pattern as this clause";
-    assert_eq!(actual, [(5, always), (6, always), (11, same)]);
+    let redundant = "the following clause is redundant:\n\n    :throw, _ ->\n\nprevious clauses have already matched on the following types:\n\n    :throw, term()\n    :exit, term()\n";
+    assert_eq!(
+        actual,
+        [(5, always), (6, always), (11, redundant), (11, same)]
+    );
 }

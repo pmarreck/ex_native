@@ -161,3 +161,52 @@ pub(super) fn raised(
         None => error,
     }
 }
+
+// An argument vector is a list of individual values, even when the
+// list itself would inspect as a charlist or keyword list.
+pub(super) fn emit_frame_arguments(rust: &mut String, representation: Representation<'_>) {
+    if super::arithmetic_operands(representation) {
+        rust.push_str(
+            r#"
+impl RuntimeError {
+    fn server_arithmetic_frame(&self, text: &mut String) {
+        if let Self::ArithmeticCall(name, operands) = self.source_error() {
+            let [left, right] = &operands.0;
+            text.push_str(&format!("\n    :erlang.{name}({left}, {right})"));
+        }
+    }
+}
+"#,
+        );
+    } else {
+        rust.push_str(
+            "\nimpl RuntimeError { fn server_arithmetic_frame(&self, _: &mut String) {} }\n",
+        );
+    }
+    rust.push_str("\nimpl MatchExceptionTerm {\n    fn frame_arguments(&self) -> Option<String> {\n        match *self {\n");
+    for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
+        match representation.shapes.list_element(ty) {
+            Some(Some(element)) => {
+                let item = super::case::value_text("_arg", element, representation);
+                writeln!(rust, "            Self::V{member}(ref args) => Some(inspect_sequence(\"(\", \")\", args.iter().map(|_arg| {item}))),").unwrap();
+            }
+            Some(None) => writeln!(
+                rust,
+                "            Self::V{member}(_) => Some(\"()\".to_owned()),"
+            )
+            .unwrap(),
+            None => writeln!(rust, "            Self::V{member}(_) => None,").unwrap(),
+        }
+    }
+    rust.push_str("        }\n    }\n}\n");
+}
+
+pub(super) fn emit_frame_labels(rust: &mut String, program: &super::Program) {
+    rust.push_str("fn server_frame_label(frame: &SourceFrame) -> &'static str {\n    match (frame.module, frame.file) {\n");
+    // The same pinned OTP release as the callback dispatch frames.
+    rust.push_str("        (\"gen_server\", \"gen_server.erl\") | (\"proc_lib\", \"proc_lib.erl\") => \"(stdlib 7.3.0.3) \",\n");
+    for (module, label) in &program.frame_applications {
+        writeln!(rust, "        ({module:?}, _) => {label:?},").unwrap();
+    }
+    rust.push_str("        _ => \"\",\n    }\n}\n");
+}

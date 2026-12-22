@@ -50,7 +50,7 @@ pub(in crate::emit) fn reply<'a>(
 
 pub(in crate::emit) fn request<'a>(
     request: &'a ServerRequest,
-    result: Type,
+    expr: &'a crate::analysis::TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
@@ -58,6 +58,7 @@ pub(in crate::emit) fn request<'a>(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
+    let result = expr.ty;
     let mailbox = representation.actor_message.expect("GenServer mailbox");
     rust.push_str("{ use actor_runtime::gen_server; ");
     if let Some(nodes) = request
@@ -208,6 +209,30 @@ pub(in crate::emit) fn request<'a>(
     } else {
         "_"
     };
+    if request.kind == RequestKind::Call
+        && let crate::analysis::FailureContext::Wrapped {
+            module, timeout, ..
+        } = call.context
+    {
+        let api = match (module, timeout) {
+            ("Elixir.GenServer", _) => "Elixir",
+            (_, false) => "Erlang2",
+            (_, true) => "Erlang3",
+        };
+        let frame = representation
+            .client_frames
+            .get(&crate::emit::actor_frames::site(expr))
+            .map_or_else(
+                || "None".to_owned(),
+                |origin| {
+                    format!(
+                        "Some(&{})",
+                        crate::emit::source_frame(origin, &expr.span, representation)
+                    )
+                },
+            );
+        write!(rust,"let _client = gen_server::waiting(_actor, {frame}, gen_server::CallApi::{api}, _wait.is_none()); ").unwrap();
+    }
     write!(rust, "let _outcome: gen_server::Call<{reply}, ActorExitReason> = gen_server::call(_actor, _server, _wait, |pid, reference| ActorMessage({packet}), gen_server::CallProtocol {{ down: {down}, select: |message, reference| {select} }}).await?; match _outcome {{ ").unwrap();
     if let Some(matches_stop) = &call.matches_stop {
         rust.push_str("gen_server::Call::Exit(_actual_reason) if ");

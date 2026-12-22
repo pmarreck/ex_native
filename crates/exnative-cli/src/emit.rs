@@ -14,6 +14,7 @@ mod etf;
 mod ets;
 mod ets_projection;
 mod exception;
+mod exit_text;
 mod file_handle;
 mod file_info;
 mod filelib_name;
@@ -141,6 +142,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "actor-saved-calls",
     "actor-status",
     "actor-location",
+    "actor-client-frames",
     "actor-ets",
     "actor-raw-file",
     "actor-group-leader",
@@ -181,6 +183,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
+    client_frames: &'a actor_frames::Frames<'a>,
     compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
     /// The frontend's directory, whose files a frame names relative to it.
     frontend_directory: Option<&'a str>,
@@ -353,6 +356,7 @@ pub fn package(
         .capabilities
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
+    let client_frames = actor_frames::clients(program);
     let posix_calendar = capabilities.contains_key("posix-calendar");
     let local_calendar = program.uses_local_calendar();
     let binary_jaro = capabilities.contains_key("binary-jaro");
@@ -654,6 +658,7 @@ pub fn package(
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
+        client_frames: &client_frames,
         compiled_frame_files: &compiled_frame_files,
         frontend_directory: program.frontend_directory.as_deref(),
         warning_callers: warning_callers.as_ref(),
@@ -1318,10 +1323,16 @@ pub fn package(
             );
         }
         emit_match_exception_terms(&mut rust, representation);
+        if program.reachability.capabilities.contains_key("gen-server") {
+            source_stack::emit_frame_arguments(&mut rust, representation);
+            source_stack::emit_frame_labels(&mut rust, program);
+            exit_text::emit_server(&mut rust, representation);
+        }
         let ty = program.transfer_type;
         let type_text = representation.rust_type(ty);
         let text = case::value_text("&self.0", ty, representation);
         let status = exit_status("&self.0", ty, representation);
+        exit_text::emit_transfer(&mut rust, representation);
         writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<Result<u8, String>> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
     }
     if scalar_inspection {
@@ -1723,6 +1734,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if program.reachability.capabilities.contains_key("gen-server") {
             rust.push_str("\npub mod gen_server {\n");
             rust.push_str(include_str!("runtime/gen_server.rs"));
+            rust.push_str(include_str!("runtime/server_client.rs"));
             rust.push_str("\n}\n");
         }
         rust.push_str("\n}\n");
@@ -1837,6 +1849,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
     let mut runtime_features = crate::runtime_alternatives::enabled_features(preference);
+    if capabilities.contains_key("gen-server") {
+        runtime_features.push("actor-client-frames");
+    }
     if representation.environment_controller {
         runtime_features.push("application-environment-controller");
     }
@@ -4118,7 +4133,7 @@ fn expression<'a>(
             "_payload.clone()"
         }),
         ExprKind::GenServerRequest(plan) => {
-            gen_server::request(plan, expr.ty, indices, rust, line, mappings, representation)
+            gen_server::request(plan, expr, indices, rust, line, mappings, representation)
         }
         ExprKind::GenServerInput(index) => write!(rust, "_server_arg{index}.clone()").unwrap(),
         ExprKind::GenServerFailure => rust.push_str("_server_failure"),
@@ -7707,6 +7722,7 @@ fn expression<'a>(
             default,
             domain,
             element,
+            possible,
         } => {
             rust.push_str("{ let _source = ");
             expression(list, indices, rust, line, mappings, representation);
@@ -7727,7 +7743,10 @@ fn expression<'a>(
                     list_iteration(rust, list.ty, domain, representation.shapes);
                 }
                 rust.push_str(" { ");
-                let visit = |ty| {
+                let visit = |index: usize, ty| {
+                    if possible.as_ref().is_some_and(|allowed| !allowed[index]) {
+                        return "{ debug_assert_ne!(_pair.0, _key); }".to_owned();
+                    }
                     let Some(Shape::Tuple(fields)) = representation.shapes.get(ty) else {
                         unreachable!("analyzed keyword tuple");
                     };
@@ -7740,13 +7759,24 @@ fn expression<'a>(
                 if let (Repr::Shape(id), Some(Shape::Union(items))) =
                     representation.shapes.layout(*element)
                 {
+                    if let Some(allowed) = possible {
+                        assert_eq!(allowed.len(), items.len());
+                    }
                     rust.push_str("match &_entry { ");
                     for (index, &item) in items.iter().enumerate() {
-                        write!(rust, "Shape{id}::V{index}(_pair) => {}, ", visit(item)).unwrap();
+                        write!(
+                            rust,
+                            "Shape{id}::V{index}(_pair) => {}, ",
+                            visit(index, item)
+                        )
+                        .unwrap();
                     }
                     rust.push_str("} ");
                 } else {
-                    write!(rust, "let _pair = _entry; {} ", visit(*element)).unwrap();
+                    if let Some(allowed) = possible {
+                        assert_eq!(allowed.len(), 1);
+                    }
+                    write!(rust, "let _pair = _entry; {} ", visit(0, *element)).unwrap();
                 }
                 rust.push_str("} ");
             }
@@ -8980,6 +9010,19 @@ fn expression<'a>(
                 .warning_callers
                 .map(|sites| time_warnings::caller(sites, expr));
             let boxed = representation.boxed_futures.contains(id);
+            let client = representation
+                .suspending
+                .contains(id)
+                .then(|| representation.client_frames.get(&actor_frames::site(expr)))
+                .flatten();
+            if let Some(origin) = client {
+                let frame = source_frame(origin, &expr.span, representation);
+                if boxed {
+                    write!(rust,"actor_runtime::gen_server::CALL_PATH.scope(actor_runtime::gen_server::parent(_actor, &{frame}), ").unwrap();
+                } else {
+                    write!(rust, "actor_runtime::gen_server::nested(_actor, &{frame}, ").unwrap();
+                }
+            }
             if boxed {
                 rust.push_str("Box::pin(");
             }
@@ -9019,6 +9062,9 @@ fn expression<'a>(
                 rust.push_str(caller);
             }
             if boxed {
+                rust.push(')');
+            }
+            if client.is_some() {
                 rust.push(')');
             }
             rust.push_str(if representation.suspending.contains(id) {
@@ -10740,7 +10786,8 @@ fn emit_actor_exit_reason(rust: &mut String, representation: Representation<'_>)
         "Some(self.0)".to_owned()
     };
     let text = case::value_text("&self.0", ty, representation);
-    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n    fn diagnostic(&self) -> String {{ self.atom_name().map(str::to_owned).unwrap_or_else(|| self.inspect()) }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason, ActorDictionary>;").unwrap();
+    let shutdown = supervisor::is_shutdown("&self.0", ty, representation);
+    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n    fn is_shutdown(&self) -> bool {{ {shutdown} }}\n    fn diagnostic(&self) -> String {{ self.atom_name().map(str::to_owned).unwrap_or_else(|| self.inspect()) }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason, ActorDictionary>;").unwrap();
     if let Some(failures) = representation.actor_failures {
         emit_actor_failures(rust, failures, representation);
     }

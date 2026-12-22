@@ -310,3 +310,47 @@ fn equal_list_storage_keeps_each_child_start_arity() {
     let unknown = shapes.union([joined, open]);
     assert!(shapes.start_targets(unknown).is_none());
 }
+
+#[test]
+fn inspection_checks_each_atom_domain_despite_shared_storage() {
+    let mut shapes = Shapes::default();
+    let name = shapes.atom("name");
+    let tag = shapes.atom("__struct__");
+    let module = shapes.atom("Elixir.Example");
+    let keys = shapes.union([name, module, Type::Integer]);
+    let tagged = shapes.union([keys, tag]);
+    let safe = shapes.map(Some((keys, module)));
+    let unsafe_map = shapes.map(Some((tagged, module)));
+    let unknown = shapes.map(Some((Type::ATOM, module)));
+    let numeric = shapes.map(Some((tagged, Type::Integer)));
+    assert!(shapes.same_repr(safe, unsafe_map));
+    let first = shapes.tuple(vec![safe]);
+    let second = shapes.tuple(vec![unsafe_map]);
+    let pairs = [
+        shapes.tuple(vec![first, second]),
+        shapes.tuple(vec![second, first]),
+    ];
+    let supported = |ty| shapes.inspect_layouts(ty, &mut Default::default(), false, &mut |_| false);
+    assert!(supported(safe));
+    assert!(supported(numeric));
+    assert!(!supported(unsafe_map));
+    assert!(!supported(unknown));
+    for pair in pairs {
+        assert!(!supported(pair));
+    }
+}
+
+#[test]
+fn a_pair_with_an_unknown_key_widens_only_its_own_snapshot_variant() {
+    let mut shapes = Shapes::default();
+    let number = shapes.tuple(vec![Type::ATOM, Type::Integer]);
+    let atom = shapes.tuple(vec![Type::ATOM, Type::ATOM]);
+    let snapshot = shapes.union_with_tags([(number, Some("count")), (atom, Some("handler"))]);
+    assert!(!shapes.may_have_tuple_tag(snapshot, number, "extra"));
+    for terms in [[number, snapshot], [snapshot, number]] {
+        let result = shapes.union(terms);
+        assert!(shapes.may_have_tuple_tag(result, number, "extra"));
+        assert!(!shapes.may_have_tuple_tag(result, atom, "extra"));
+        assert!(shapes.may_have_tuple_tag(result, atom, "handler"));
+    }
+}

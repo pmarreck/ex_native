@@ -17,11 +17,13 @@
 //! whose right side is `=`, which needs no parentheses; other nested
 //! operators, whose parentheses follow the formatter's rules, are not.
 
+mod literals;
 use exnative_syntax::term::{Integer, Term};
+use literals::string;
 
 use crate::meta::{atom, is_true, list, triple};
 
-use exnative_syntax::quoted_atoms::{alias_part, binary, identifier, string, unary};
+use exnative_syntax::quoted_atoms::{alias_part, binary, identifier, unary};
 pub use exnative_syntax::quoted_atoms::{inspect_atom, inspect_key, remote_name};
 
 /// `Macro.to_string/1` of `ast`, for the forms this prints. Elixir lays
@@ -278,9 +280,8 @@ fn arguments(args: &[Term]) -> Option<String> {
 }
 
 fn list_literal(items: &[Term]) -> Option<String> {
-    // The formatter may print a list of integers as a charlist sigil.
-    if !items.is_empty() && items.iter().all(|item| matches!(item, Term::Integer(_))) {
-        return None;
+    if let Some(sigil) = literals::charlist(items) {
+        return Some(sigil);
     }
     if keyword(items) {
         return Some(format!("[{}]", keyword_pairs(items)?));

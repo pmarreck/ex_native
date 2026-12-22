@@ -331,7 +331,7 @@ fn collect(
         }
         let form = &item;
         if let Some((head, _, _)) = triple(form)
-            && (matches!(atom(head), Some("use" | "|>"))
+            && (matches!(atom(head), Some("use" | "defdelegate" | "|>"))
                 || triple(head).is_some_and(|(dot, _, _)| atom(dot) == Some(".")))
             && let Some(result) = macro_expand::once(form, &e)?
         {

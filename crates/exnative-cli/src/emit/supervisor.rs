@@ -199,9 +199,8 @@ pub(super) fn signals(
         unreachable!("monitor notifications have tuple layouts");
     };
     let matches_down = monitor_message_matches("&message.0", message, fields[1], shapes);
-    let is_shutdown = is_shutdown("&reason.0", representation.actor_exit, representation);
     format!(
-        "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, take_stop: {take_stop}, matches_down: |message, _reference| {matches_down}, is_shutdown: |reason| {is_shutdown} }}"
+        "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, take_stop: {take_stop}, matches_down: |message, _reference| {matches_down}, is_shutdown: actor_runtime::ExitReason::is_shutdown }}"
     )
 }
 
@@ -442,7 +441,7 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
     }
 }
 
-fn is_shutdown(value: &str, ty: Type, representation: Representation<'_>) -> String {
+pub(super) fn is_shutdown(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match representation.shapes.layout(ty) {
         (Repr::Atom, _) => format!("matches!(*({value}), \"normal\" | \"shutdown\")"),
         (Repr::Shape(id), Some(Shape::Union(members))) => {

@@ -11,6 +11,7 @@ mod sources;
 mod startup_keyword;
 
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
+use crate::analysis::app_env::ReceiverSource;
 use crate::diagnostic::Diagnostic;
 use crate::wire::{Function, Project};
 use std::collections::BTreeSet;
@@ -54,7 +55,7 @@ impl Analyzer<'_> {
             ExprKind::EnvRead { cell, present, .. }
                 if matches!(present.kind, ExprKind::EnvValue) =>
             {
-                out.insert((*cell, None));
+                out.insert((*cell, ReceiverSource::Setting));
             }
             ExprKind::Tuple(fields)
                 if fields.len() == 3 && expr.first_tuple_atom() == Some("via") =>
@@ -78,8 +79,8 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::KeywordGet { .. } | ExprKind::Call(..) => {
-                if let Some((cell, key, atom)) = self.keyword_origin(expr) {
-                    out.insert((cell, Some((key, atom))));
+                if let Some(origin) = self.keyword_origin(expr) {
+                    out.insert(origin);
                 }
             }
             _ => (),
@@ -149,8 +150,10 @@ impl Analyzer<'_> {
                 continue;
             };
             let (keys, atom) = match &projection {
-                Some((name, atom)) => (vec![name.clone()], atom),
-                None => {
+                ReceiverSource::Fixed { key, atom } => (vec![key.clone()], atom),
+                #[cfg(feature = "independent")]
+                ReceiverSource::Startup { .. } => unreachable!("loader validation is deferred"),
+                ReceiverSource::Setting => {
                     let Some(TypedExpr {
                         kind: ExprKind::Atom(atom),
                         ..

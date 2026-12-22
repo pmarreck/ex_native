@@ -5,6 +5,7 @@ expander/cases/alias-bang.ex Elixir.Owner.Source
 expander/cases/alias-bang.ex Elixir.Owner.Target
 expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
+expander/cases/bad-map-size.ex Elixir.BadSize
 expander/cases/before-compile.ex Elixir.Client
 expander/cases/before-compile.ex Elixir.Finalize
 expander/cases/before-compile.ex Elixir.FirstHook
@@ -19,12 +20,16 @@ expander/cases/call-argument-variables.ex Elixir.ExpanderCase.CallArgumentVariab
 expander/cases/calls.ex Elixir.ExpanderCase.Calls
 expander/cases/calls.ex Elixir.ExpanderCase.Second
 expander/cases/captures.ex Elixir.ExpanderCase.Captures
+expander/cases/char-list.ex Elixir.CharListProbe
 expander/cases/comprehensions.ex Elixir.ExpanderCase.Comprehensions
+expander/cases/debug-value.ex Elixir.DebugValueProbe
 expander/cases/defaults.ex Elixir.ExpanderCase.Defaults
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Empty
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Item
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.Split
 expander/cases/defstruct.ex Elixir.ExpanderCase.Defstruct.User
+expander/cases/delegate.ex Elixir.DelegateProbe
+expander/cases/delegate.ex Elixir.DelegateWorker
 expander/cases/destructure.ex Elixir.DestructureProbe
 expander/cases/directives.ex Elixir.ExpanderDirectives
 expander/cases/directives.ex Elixir.ExpanderDirectivesTarget.Inner
@@ -142,6 +147,8 @@ expander/cases/top-level-alias.ex Elixir.ExpanderTopLevel.Nested.Child
 expander/cases/top-level-alias.ex Elixir.ExpanderTopLevelUser
 expander/cases/top-level-import.ex Elixir.ExpanderTopLevelImport
 expander/cases/try.ex Elixir.ExpanderCase.Try
+expander/cases/type-coverage.ex Elixir.TypeCoverage
+expander/cases/type-coverage.ex Elixir.TypeGuardOrder
 expander/cases/unquoted-name.ex Elixir.ExpanderCase.UnquotedName
 expander/cases/warnings-blocks.ex Elixir.ExpanderCase.WarningsBlocks
 expander/cases/warnings-deprecated.ex Elixir.ExpanderCase.WarningsDeprecated

@@ -1857,3 +1857,79 @@ the value of the assignment, excess values, short and empty lists,
 nil input and a nested tuple pattern. All 989 expanded modules and
 178 rejection diagnostics match the reference. Both targets match
 its output with one, two and four workers.
+
+The old spelling `to_char_list/1` expands through `Kernel.to_charlist/1`.
+Both unqualified and remote calls report the pinned deprecation message,
+once per old call. A direct compiler test checks their source positions
+and the absence of a warning on the new spelling. The expanded module
+and both executables agree with pinned Elixir, including the non-ASCII
+code point. The comparison now covers 990 matching modules.
+
+### Debugging a value
+
+Kernel.dbg/0, /1 and /2 expand from source. For a value report, keep
+the options before the expression and evaluate each once. Only the
+escaped copy goes through the quoted printer. The backend recognizes
+the matching hygienic bindings and Macro.__dbg__/3 call together. It
+prints the report and returns the original value. This also handles
+the binding() inserted by dbg/0.
+
+The native and actor probes compare the bytes of nested IO.inspect
+calls, a limited list, a UTF-8 string, a hidden location and a report
+with colors disabled. Pinned Elixir still emits control sequences by
+default on a pipe. The path in the heading is relative to the build
+directory when the input lives under it.
+
+This covers value reports inside functions. Module-level output,
+reports with intermediate steps such as pipelines and branches,
+computed option lists and custom syntax colors need more work.
+
+### Kernel macro inventory for the supported corpus
+
+The pinned Kernel has 76 macro name and arity pairs. The expander
+handles 18 declaration and attribute forms directly. The other 58
+expand from independently written source in the compile-time evaluator.
+A test compares the source exports and the explicit list of direct
+forms with the pinned inventory. A separate instrumented comparison
+observed all 58 source macros expanding successfully in the corpus.
+The instrumented build supplies no input to production builds.
+
+For defdelegate/2 the public head retains defaults. The forwarded call
+uses only the bound arguments, with the first occurrence of each option
+winning. Both targets exercise alias resolution, renamed calls, a
+qualified Kernel invocation and an Erlang destination. Missing and
+false targets, direct recursion and guards have pinned error messages.
+Computed options and the deprecated append_first option remain outside
+the supported forms.
+
+The comparison matched 993 expanded modules, including 62 across 21
+projects, and all 182 rejection messages. The inventory counts macro
+entry points. Additional argument shapes still need independent checks.
+
+### Type-based redundancy reports
+
+A previous clause can cover a type even when the Erlang pattern
+compiler gives no warning. Conversely, matching a literal integer
+does not cover its whole type. The Rust expander now tracks both
+facts separately. A type report and an unreachable-pattern report
+can occur at the same position. The comparison retains both.
+
+The pinned 1.20.5 checker visits definitions in descending name and
+arity order. It retains variable versions bound by open list patterns
+while checking guards on later definitions in the same module. The
+type-coverage fixture distinguishes a guard on such a version, a guard
+on a different argument and a definition checked before the list.
+This behavior affects diagnostics only.
+
+Enabling the full redundancy message in the oracle exposed 38 missing
+reports in six programs before the change. All now match by text,
+line, column, span and multiplicity. The comparison covers definitions,
+macros, case, receive, anonymous functions, catch and try-else, with
+variable provenance on guarded list lengths and shorthand catches.
+It matches 995 modules and all 182 rejection messages. The inventory
+now covers 135 of 198 diagnostic reasons. The remaining reasons are
+listed in tests/expander/unbuilt-diagnostics.txt.
+
+This covers the observed redundancy reports. It does not infer every
+guard, union or bitstring type. Exhausting the type of a case subject
+has its own diagnostic. The checker leaves that separate.

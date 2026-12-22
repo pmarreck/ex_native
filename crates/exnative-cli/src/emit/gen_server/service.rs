@@ -147,7 +147,8 @@ pub(super) fn run<'a>(
                 format!(r#"format!("Last message: {{}}", {text})"#)
             };
             let has_terminate = plan.terminate.is_some();
-            write!(rust, " {{ Ok(value) => {checked}, Err(error) => gen_server::Step::stop({failure}, {previous}) }}.with_message({has_terminate}, || {message}) }}, ").unwrap();
+            let from = if is_call { "Some(signal.1.0)" } else { "None" };
+            write!(rust, " {{ Ok(value) => {checked}, Err(error) => gen_server::Step::failure(error.server_banner(), {failure}, {previous}) }}.with_message({has_terminate}, {from}, || {message}) }}, ").unwrap();
         }
         rust.push_str("_ => { ");
         if let Some(receive) = &actions.received {
@@ -258,7 +259,7 @@ fn emit_event<'a>(
     };
     let failure = super::actor_exit_reason("error", representation);
     let has_terminate = plan.terminate.is_some();
-    write!(rust, " {{ Ok(value) => {checked}, Err(error) => gen_server::Step::stop({failure}, _server_arg1) }}.with_message({has_terminate}, || {message})").unwrap();
+    write!(rust, " {{ Ok(value) => {checked}, Err(error) => gen_server::Step::failure(error.server_banner(), {failure}, _server_arg1) }}.with_message({has_terminate}, None, || {message})").unwrap();
 }
 
 fn callback_next(
@@ -320,7 +321,10 @@ fn callback_result(
         outcome.bad_return,
         representation.actor_exit,
     );
-    let invalid = format!("gen_server::Step::stop(ActorExitReason({reason}), {previous})");
+    let text = crate::emit::case::value_text(&format!("&({value})"), returned, representation);
+    let invalid = format!(
+        r#"gen_server::Step::failure(format!("** (stop) bad return value: {{}}", {text}), ActorExitReason({reason}), {previous})"#
+    );
     let Some(Shape::Tuple(fields)) = shapes.get(returned) else {
         return invalid;
     };
@@ -409,7 +413,7 @@ fn callback_result(
                 alias_tag,
                 representation,
             );
-            write!(branches, "\"stop\" => gen_server::Step::Stop {{ reason: ActorExitReason({reason}), state: {state}, last_message: None, reply: Some(gen_server::FinalReply {{ target: {target}, response: ActorMessage({response}) }}) }}, ").unwrap();
+            write!(branches, "\"stop\" => gen_server::Step::Stop {{ reason: ActorExitReason({reason}), state: {state}, last_message: None, banner: None, reply: Some(gen_server::FinalReply {{ target: {target}, response: ActorMessage({response}) }}) }}, ").unwrap();
         } else {
             write!(
                 branches,

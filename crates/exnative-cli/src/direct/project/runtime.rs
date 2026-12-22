@@ -9,14 +9,13 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 
 const MODULE: &str = "ExNative.RuntimeConfig";
-const SKELETON: &str = r#"
-defmodule ExNative.RuntimeConfig do
-  def load, do: :__runtime_body__
-
+const COMBINE: &str = r#"
   defp combine(_, [], later), do: later
   defp combine(_, first, []), do: first
   defp combine(key, [first], [later]), do: [merge(key, first, later)]
 
+"#;
+const MERGE: &str = r#"
   defp merge(_key, original, replacement) do
     if Keyword.keyword?(original) and Keyword.keyword?(replacement) do
       Keyword.merge(original, replacement, &merge/3)
@@ -24,7 +23,6 @@ defmodule ExNative.RuntimeConfig do
       replacement
     end
   end
-end
 "#;
 
 fn call(name: &str, args: Vec<Term>) -> Term {
@@ -66,6 +64,7 @@ struct Script {
     locals: choices::Locals,
     boot: Vec<BootWrite>,
     imported: bool,
+    combines: bool,
     values: BTreeMap<(String, String), Term>,
     steps: Vec<Term>,
     next: usize,
@@ -195,32 +194,35 @@ impl Script {
 
     fn merge_write(&mut self, entry: (String, String), local: Term) {
         let merged = match self.values.remove(&entry) {
-            Some(old) => call("combine", vec![Term::atom(&entry.1), old, local]),
+            Some(old) => {
+                self.combines = true;
+                call("combine", vec![Term::atom(&entry.1), old, local])
+            }
             None => local,
         };
         self.values.insert(entry, merged);
     }
 
-    fn body(mut self, graph: &Graph) -> Term {
+    fn body(mut self) -> Term {
         for ((app, key), value) in std::mem::take(&mut self.values) {
-            if !graph.paths.contains_key(&app) && app != "elixir" {
-                continue;
-            }
             let staged = self.fresh(&Term::list(vec![]));
             self.steps.push(call("=", vec![staged.clone(), value]));
             let app = Term::atom(&app);
             let key = Term::atom(&key);
             let old = application("get_env", vec![app.clone(), key.clone()]);
+            // The write runs only for a nonempty staged singleton. Calling
+            // combine here would introduce its empty-update branch into
+            // the inferred result, including nil for a new setting.
             let merged = call(
-                "combine",
-                vec![key.clone(), Term::list(vec![old]), staged.clone()],
+                "merge",
+                vec![key.clone(), old, call("hd", vec![staged.clone()])],
             );
             let write = application(
                 "put_env",
                 vec![
                     app,
                     key,
-                    call("hd", vec![merged]),
+                    merged,
                     Term::keywords(vec![("persistent", Term::atom("true"))]),
                 ],
             );
@@ -295,9 +297,22 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
     refs.boot = std::mem::take(&mut script.boot).into();
     out.project.runtime_writes = refs.boot.clone();
     out.references.push(refs);
-    let (mut module, _) = parse(file, SKELETON)?;
     out.project.runtime_settings = Some(script.values.keys().cloned().collect());
-    let mut body = Some(script.body(graph));
+    script
+        .values
+        .retain(|(app, _), _| graph.paths.contains_key(app) || app == "elixir");
+    // Only emit private helpers used by this script. A single write
+    // per setting never has two pending updates to combine.
+    let combine = if script.combines { COMBINE } else { "" };
+    let merge = if script.combines || !script.values.is_empty() {
+        MERGE
+    } else {
+        ""
+    };
+    let skeleton =
+        format!("defmodule {MODULE} do\n  def load, do: :__runtime_body__\n{combine}{merge}end\n");
+    let (mut module, _) = parse(file, &skeleton)?;
+    let mut body = Some(script.body());
     insert(&mut module, &mut body);
     assert!(body.is_none(), "missing loader body");
     graph.units.push(Unit {

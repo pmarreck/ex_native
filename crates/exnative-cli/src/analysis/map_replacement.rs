@@ -236,7 +236,7 @@ impl Analyzer<'_> {
             return storage;
         };
         let Some(mut fields) = self.complete_map_fields(map) else {
-            return if atom != "__struct__" && self.shapes.excludes_struct_key(map) {
+            return if atom != "__struct__" && self.shapes.excludes_struct_tag(map) {
                 self.shapes.plain_map(storage)
             } else {
                 storage
@@ -260,8 +260,8 @@ impl Analyzer<'_> {
         let mut fields = BTreeMap::new();
         for map in [left, right] {
             let Some(known) = self.complete_map_fields(map) else {
-                return if self.shapes.excludes_struct_key(left)
-                    && self.shapes.excludes_struct_key(right)
+                return if self.shapes.excludes_struct_tag(left)
+                    && self.shapes.excludes_struct_tag(right)
                 {
                     self.shapes.plain_map(storage)
                 } else {
@@ -374,5 +374,39 @@ impl Analyzer<'_> {
                 .struct_type(module.to_owned(), updated, &declared),
             literal_index,
         })
+    }
+}
+
+impl Analyzer<'_> {
+    // The shared fold in proplists.to_map/1 widens ordinary atom data.
+    // At a particular call, keys can only come from atom entries and
+    // the first field of pairs. Other tuples can remove keys. Preserve
+    // the caller's key domain without specializing the fold or claiming
+    // that any individual property survives.
+    pub(super) fn property_map_result(&mut self, list: Type, result: Type) -> Option<Type> {
+        let element = self.shapes.list_element(list)??;
+        let keys = self
+            .shapes
+            .alternatives(&element)
+            .iter()
+            .map(|&item| match self.shapes.get(item) {
+                Some(Shape::Tuple(fields)) if fields.len() == 2 => Some(fields[0]),
+                _ if item.is_atom() => Some(item),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let key = self.shapes.union(keys);
+        let mut members = self.shapes.alternatives(&result).to_vec();
+        for member in &mut members {
+            match self.shapes.get(*member) {
+                Some(Shape::Map(None, _)) => {}
+                Some(Shape::Map(Some((old, value)), None)) if self.shapes.same_repr(*old, key) => {
+                    *member = self.shapes.map(Some((key, *value)));
+                }
+                _ => return None,
+            }
+        }
+        let narrowed = self.shapes.union(members);
+        self.shapes.same_repr(narrowed, result).then_some(narrowed)
     }
 }

@@ -39,6 +39,11 @@ impl Flow {
             }
         }
         let specialized = propagate(self.specialized);
+        // Only projects that actually read environment snapshots need
+        // to specialize a forwarded Keyword.get key for this analysis.
+        if !self.reads.iter().any(|p| p.name == "get_all_env") {
+            self.reads.retain(|p| p.module != "Elixir.Keyword");
+        }
         let reads = propagate(self.reads);
         for f in functions {
             if f.lifted {
