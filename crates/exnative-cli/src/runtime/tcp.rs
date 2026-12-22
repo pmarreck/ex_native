@@ -36,69 +36,20 @@ impl PartialEq for TcpSocket {
 impl Eq for TcpSocket {}
 
 struct Socket {
+    is_ipv6: bool,
     options: Mutex<SocketOptions>,
     port: u16,
     state: Mutex<State>,
     detached: Notify,
-}
-
-enum State {
-    Listening(Arc<TcpListener>),
-    Connected(Arc<Connection>),
-    Disconnected {
-        read_closed: bool,
-        write_closed: bool,
-    },
-    Closed,
-}
-
-#[derive(Clone, Copy)]
-enum Operation {
-    Accept,
-    Read,
-    Write,
-    Shutdown,
-    Port,
-}
-
-impl State {
-    fn is_live(&self) -> bool {
-        matches!(self, Self::Listening(_) | Self::Connected(_))
-    }
-
-    fn error(&mut self, operation: Operation) -> Option<TcpError> {
-        use Operation::{Accept, Port, Read, Shutdown, Write};
-        match (self, operation) {
-            (Self::Listening(_), Accept | Port)
-            | (Self::Connected(_), Port | Read | Write | Shutdown) => None,
-            (Self::Listening(_), Read | Write | Shutdown) => Some(TcpError::NotConnected),
-            (Self::Connected(_), Accept) | (Self::Closed, Port) => Some(TcpError::Invalid),
-            (Self::Disconnected { .. }, Port) => Some(TcpError::BadFileDescriptor),
-            (Self::Disconnected { .. }, Accept) => Some(TcpError::Invalid),
-            (
-                Self::Disconnected {
-                    read_closed,
-                    write_closed,
-                },
-                Read,
-            ) if *read_closed => {
-                *read_closed = false;
-                *write_closed = false;
-                Some(TcpError::Closed)
-            }
-            (Self::Disconnected { write_closed, .. }, Write) if *write_closed => {
-                *write_closed = false;
-                Some(TcpError::Closed)
-            }
-            (Self::Disconnected { .. }, Read | Write | Shutdown) => Some(TcpError::NotConnected),
-            (Self::Closed, Accept | Read | Write | Shutdown) => Some(TcpError::Closed),
-        }
-    }
+    #[cfg(feature = "active-sockets")]
+    delivery: Mutex<TcpDelivery>,
 }
 
 struct Connection {
     stream: TcpStream,
-    reader: AsyncMutex<ReadState>,
+    reader: Mutex<ReadState>,
+    /// The turn of the one process that may read.
+    reading: AsyncMutex<()>,
     writer: AsyncMutex<()>,
     /// Whether a read has found the end of what the peer sends.
     finished: AtomicBool,
@@ -117,9 +68,8 @@ impl TcpSocket {
         let (socket, options) = open(address, given)?;
         socket.bind(address)?;
         let listener = socket.listen(backlog.into())?;
-        let port = listener.local_addr()?.port();
         Ok(Self::new(
-            port,
+            listener.local_addr()?,
             options,
             State::Listening(Arc::new(listener)),
         ))
@@ -185,52 +135,56 @@ impl TcpSocket {
         // only one. A program that repeats such reads must let others run too.
         consume_budget().await;
         let connection = self.connection(Operation::Read)?;
+        if lock(&self.0.options).is_active() {
+            return Err(TcpError::Invalid);
+        }
         if length > MAX_RECV_LEN {
             return Err(TcpError::NoMemory);
         }
-        let mut reader = connection
-            .reader
+        let _turn = connection
+            .reading
             .try_lock()
             .map_err(|_| TcpError::Already)?;
-        reader.make_room(length, lock(&self.0.options).buffer());
-        self.while_open(
-            Operation::Read,
-            within(timeout, async {
-                if reader.eof {
-                    return Err(self.read_eof(&connection, &mut reader));
-                }
-                loop {
-                    if let Some(bytes) = reader.take_ready(length) {
-                        return Ok(bytes);
+        let mut ready = {
+            let mut reader = lock(&connection.reader);
+            reader.want(length, lock(&self.0.options).buffer());
+            reader.take_ready()
+        };
+        let read = || self.read_once(&connection, false);
+        let result = self
+            .while_open(
+                Operation::Read,
+                within(timeout, async {
+                    loop {
+                        let found = match ready.take() {
+                            Some(found) => Ok(Some(found)),
+                            None if immediate(timeout) => read(),
+                            None => connection.stream.async_io(Interest::READABLE, read).await,
+                        };
+                        let error = match found {
+                            Ok(Some(Found::Bytes(bytes))) => return Ok(bytes),
+                            Ok(Some(Found::More)) => continue,
+                            Ok(Some(Found::End)) => None,
+                            // Another process has made the socket active. As in
+                            // OTP, the owner gets the bytes, and this read waits.
+                            Ok(None) if immediate(timeout) => return Err(TcpError::Invalid),
+                            Ok(None) => std::future::pending().await,
+                            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                                return Err(TcpError::Timeout);
+                            }
+                            Err(error) => Some(error),
+                        };
+                        return Err(self.end_reads(&connection, error));
                     }
-                    let count = if immediate(timeout) {
-                        reader.read(&connection.stream, length)
-                    } else {
-                        connection
-                            .stream
-                            .async_io(Interest::READABLE, || {
-                                reader.read(&connection.stream, length)
-                            })
-                            .await
-                    };
-                    match count {
-                        Ok(0) => return Err(self.read_eof(&connection, &mut reader)),
-                        Ok(_) => {}
-                        Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
-                            ) =>
-                        {
-                            return Err(self.read_eof(&connection, &mut reader));
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-            }),
-        )
-        .await
+                }),
+            )
+            .await;
+        // OTP forgets the length when a timer runs out, but not if there is none.
+        if result == Err(TcpError::Timeout) && !immediate(timeout) {
+            lock(&connection.reader).wanted = 0;
+        }
+        result
     }
 
     /// With a timeout, the bytes of a send that takes longer still go out ahead
@@ -249,13 +203,7 @@ impl TcpSocket {
             return result;
         }
         if disconnects {
-            self.detach(
-                State::Disconnected {
-                    read_closed: false,
-                    write_closed: connection.finished.load(Ordering::Relaxed),
-                },
-                Operation::Write,
-            );
+            self.end_writes(&connection, TcpError::Closed, false);
         } else {
             // It keeps its turn among the writers.
             tokio::spawn(write);
@@ -277,25 +225,22 @@ impl TcpSocket {
                     connection.stream.try_write(bytes)
                 };
                 match sent {
-                    Ok(0) => return Err(self.disconnect_after_write(connection)),
+                    Ok(0) => return Err(self.end_writes(connection, TcpError::Closed, true)),
                     Ok(sent) => bytes = &bytes[sent..],
                     Err(error)
                         if matches!(
                             error.kind(),
                             ErrorKind::Interrupted | ErrorKind::WouldBlock
                         ) => {}
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            ErrorKind::BrokenPipe
-                                | ErrorKind::NotConnected
-                                | ErrorKind::ConnectionReset
-                                | ErrorKind::ConnectionAborted
-                        ) =>
-                    {
-                        return Err(self.disconnect_after_write(connection));
+                    // As in OTP, any error ends the connection, and only a
+                    // reset may be told from its end.
+                    Err(error) => {
+                        let error = match self.shown(error) {
+                            TcpError::ConnectionReset => TcpError::ConnectionReset,
+                            _ => TcpError::Closed,
+                        };
+                        return Err(self.end_writes(connection, error, true));
                     }
-                    Err(error) => return Err(error.into()),
                 }
             }
             Ok(())
@@ -329,6 +274,11 @@ impl TcpSocket {
         }
     }
 
+    #[cfg(feature = "active-sockets")]
+    pub fn is_ipv6(&self) -> bool {
+        self.0.is_ipv6
+    }
+
     pub fn sockname(&self) -> Result<SocketAddr, TcpError> {
         let mut state = lock(&self.0.state);
         match &*state {
@@ -348,28 +298,36 @@ impl TcpSocket {
     }
 
     pub fn close(&self) {
-        self.detach(State::Closed, Operation::Shutdown);
+        #[cfg(feature = "active-sockets")]
+        let mut delivery = lock(&self.0.delivery);
+        #[cfg(feature = "active-sockets")]
+        delivery.close();
+        let _ = self.detach(State::Closed, Operation::Shutdown);
     }
 
-    fn new(port: u16, options: SocketOptions, state: State) -> Self {
+    fn new(address: SocketAddr, options: SocketOptions, state: State) -> Self {
         Self(Arc::new(Socket {
+            is_ipv6: address.is_ipv6(),
             options: Mutex::new(options),
-            port,
+            port: address.port(),
             state: Mutex::new(state),
             detached: Notify::new(),
+            #[cfg(feature = "active-sockets")]
+            delivery: Mutex::default(),
         }))
     }
 
     fn connected(stream: TcpStream, options: SocketOptions) -> Result<Self, TcpError> {
-        let port = stream.local_addr()?.port();
+        let address = stream.local_addr()?;
         let connection = Connection {
             stream,
-            reader: AsyncMutex::default(),
+            reader: Mutex::default(),
+            reading: AsyncMutex::default(),
             writer: AsyncMutex::default(),
             finished: AtomicBool::new(false),
         };
         Ok(Self::new(
-            port,
+            address,
             options,
             State::Connected(Arc::new(connection)),
         ))
@@ -381,74 +339,6 @@ impl TcpSocket {
             State::Connected(connection) => Ok(connection.clone()),
             _ => Err(state.error(operation).unwrap_or(TcpError::Io)),
         }
-    }
-
-    fn read_eof(&self, connection: &Connection, reader: &mut ReadState) -> TcpError {
-        *reader = ReadState {
-            eof: true,
-            ..ReadState::default()
-        };
-        connection.finished.store(true, Ordering::Relaxed);
-        if lock(&self.0.options).exit_on_close {
-            self.detach(
-                State::Disconnected {
-                    read_closed: false,
-                    write_closed: true,
-                },
-                Operation::Read,
-            )
-        } else {
-            TcpError::Closed
-        }
-    }
-
-    /// If a read has found the end already, the next send reports it again.
-    fn disconnect_after_write(&self, connection: &Connection) -> TcpError {
-        self.detach(
-            State::Disconnected {
-                read_closed: true,
-                write_closed: connection.finished.load(Ordering::Relaxed),
-            },
-            Operation::Write,
-        )
-    }
-
-    fn detach(&self, next: State, operation: Operation) -> TcpError {
-        let previous = {
-            let mut state = lock(&self.0.state);
-            if matches!(*state, State::Closed) {
-                return TcpError::Closed;
-            }
-            if state.is_live() || matches!(next, State::Closed) {
-                mem::replace(&mut *state, next)
-            } else {
-                return state.error(operation).unwrap_or(TcpError::Io);
-            }
-        };
-        if let State::Connected(connection) = previous {
-            connection.disconnect();
-        }
-        self.0.detached.notify_waiters();
-        TcpError::Closed
-    }
-
-    async fn while_open<T>(
-        &self,
-        operation: Operation,
-        work: impl Future<Output = Result<T, TcpError>>,
-    ) -> Result<T, TcpError> {
-        let mut detached = pin!(self.0.detached.notified());
-        let mut work = pin!(work);
-        poll_fn(|context| {
-            // Register before checking the state so close cannot happen in
-            // between an open-state check and registration of this waker.
-            let _ = detached.as_mut().poll(context);
-            if let Some(error) = lock(&self.0.state).error(operation) {
-                return Poll::Ready(Err(error));
-            }
-            work.as_mut().poll(context)
-        })
-        .await
     }
 }
 

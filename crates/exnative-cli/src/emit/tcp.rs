@@ -1,6 +1,6 @@
 use super::{FunctionId, IpFamily, Mapping, Representation, Shape, Type, TypedExpr};
 use super::{TcpCall, TcpOperation};
-use super::{expression, inet, integer_option, iodata, references, socket_options};
+use super::{expression, inet, integer_option, iodata, references, socket_active, socket_options};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -67,9 +67,19 @@ pub(super) fn emit<'a>(
         }"#
         .replace('\n', " "),
         Port => "_tcp_arg0.port()".into(),
+        Give if representation.active_sockets => {
+            let messages = socket_active::constant(true);
+            format!("_actor.hand_over_tcp(_tcp_arg0, _tcp_arg1, {messages})")
+        }
         Give => "_actor.give_tcp(_tcp_arg0, _tcp_arg1)".into(),
         Close => {
-            rust.push_str("_tcp_arg0.close(); \"ok\" }");
+            if representation.active_sockets {
+                let messages = socket_active::constant(true);
+                write!(rust, "_actor.close_tcp(_tcp_arg0, {messages}); ").unwrap();
+            } else {
+                rust.push_str("_tcp_arg0.close(); ");
+            }
+            rust.push_str("\"ok\" }");
             return;
         }
     };
@@ -102,7 +112,12 @@ pub(super) fn emit<'a>(
         .convert(success, call.success, expression_type);
     write!(rust, "match {operation} {{ Ok(_value) => {{ ").unwrap();
     if call.operation.creates_socket() {
-        rust.push_str("_actor.retain_tcp(&_value); ");
+        if representation.active_sockets {
+            let messages = socket_active::constant(true);
+            write!(rust, "_actor.own_tcp(&_value, {messages}); ").unwrap();
+        } else {
+            rust.push_str("_actor.retain_tcp(&_value); ");
+        }
     }
     write!(rust, "{success} }}, Err(_error) => {error} }} }}").unwrap();
 }

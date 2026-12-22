@@ -1,6 +1,6 @@
-use super::{FunctionId, GivenOption, Mapping, OptionLiteral, Representation};
+use super::{Active, FunctionId, GivenOption, Mapping, OptionLiteral, Representation};
 use super::{Shape, SocketOption, SocketOptionsCall, Type};
-use super::{expression, inet, references};
+use super::{expression, inet, integer_option, references};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -36,7 +36,8 @@ pub(super) fn emit<'a>(
             let number = pair(&inet::integer("_number", representation), ty);
             write!(
                 arms,
-                "socket_runtime::OptionValue::Size(_number) => {number}, \
+                "socket_runtime::OptionValue::Active(socket_runtime::Active::Count(_number)) => {number}, \
+                 socket_runtime::OptionValue::Size(_number) => {number}, \
                  socket_runtime::OptionValue::Time(_number) if _number != -1 => {number}, "
             )
             .unwrap();
@@ -131,6 +132,10 @@ fn on_socket(
 pub(super) fn given(options: &[GivenOption]) -> String {
     let options = options.iter().map(|&(option, value)| {
         let value = match value {
+            OptionLiteral::Active(active) => match active {
+                Active::Count(count) => format!("Active(socket_runtime::Active::Count({count}))"),
+                active => format!("Active(socket_runtime::Active::{active:?})"),
+            },
             OptionLiteral::Flag(flag) => format!("Flag({flag})"),
             OptionLiteral::Time(time) => format!("Time({time})"),
             OptionLiteral::Size(size) => format!("Size({size})"),
@@ -156,8 +161,21 @@ fn value(
     let none = "None::<socket_runtime::OptionValue>";
     references::variants(value, ty, "_option", representation.shapes, |value, ty| {
         match option {
-            // The compiler takes no other value than the one they have.
-            SocketOption::Active | SocketOption::Mode => some("Flag(false)"),
+            // The compiler takes no other value than the one it has.
+            SocketOption::Mode => some("Atom(\"binary\")"),
+            SocketOption::Active if ty.is_integer() => {
+                let count = integer_option(&format!("(*({value}))"), "i16", representation);
+                format!(
+                    "({count}).map(|_count| \
+                     socket_runtime::OptionValue::Active(socket_runtime::Active::Count(_count)))"
+                )
+            }
+            SocketOption::Active if ty.is_atom() => format!(
+                "(match *({value}) {{ \"false\" => Some(socket_runtime::Active::Passive), \
+                 \"true\" => Some(socket_runtime::Active::Always), \
+                 \"once\" => Some(socket_runtime::Active::Once), \
+                 _ => None }}).map(socket_runtime::OptionValue::Active)"
+            ),
             SocketOption::SendTimeout if ty.is_integer() => {
                 let is_negative = is_negative(value, representation);
                 let time = low_bits(value, representation);
@@ -185,6 +203,7 @@ fn value(
             | SocketOption::ReuseAddress
             | SocketOption::SendTimeoutClose
             | SocketOption::ExitOnClose
+            | SocketOption::ShowReset
                 if ty.is_atom() =>
             {
                 format!("{}.map(socket_runtime::OptionValue::Flag)", flag(value))

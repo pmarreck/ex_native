@@ -3,32 +3,44 @@ use super::socket_runtime::{OwnedSocket, Sockets};
 
 #[cfg(any(feature = "tcp", feature = "udp"))]
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
-    #[cfg(feature = "tcp")]
+    #[cfg(all(feature = "tcp", not(feature = "active-sockets")))]
     pub fn retain_tcp(&self, socket: &super::tcp_runtime::TcpSocket) {
         self.retain_socket(socket, |record| &mut record.tcp);
     }
 
-    #[cfg(feature = "udp")]
+    #[cfg(all(feature = "udp", not(feature = "active-sockets")))]
     pub fn retain_udp(&self, socket: &super::udp_runtime::UdpSocket) {
         self.retain_socket(socket, |record| &mut record.udp);
     }
 
-    #[cfg(feature = "tcp")]
+    #[cfg(all(feature = "tcp", not(feature = "active-sockets")))]
     pub fn give_tcp(
         &self,
         socket: &super::tcp_runtime::TcpSocket,
         target: ActorId,
     ) -> Result<(), &'static str> {
-        self.give_socket(socket, target, |record| &mut record.tcp)
+        self.give_socket(
+            socket,
+            target,
+            |record| &mut record.tcp,
+            |_| Some(()),
+            |(), _| {},
+        )
     }
 
-    #[cfg(feature = "udp")]
+    #[cfg(all(feature = "udp", not(feature = "active-sockets")))]
     pub fn give_udp(
         &self,
         socket: &super::udp_runtime::UdpSocket,
         target: ActorId,
     ) -> Result<(), &'static str> {
-        self.give_socket(socket, target, |record| &mut record.udp)
+        self.give_socket(
+            socket,
+            target,
+            |record| &mut record.udp,
+            |_| Some(()),
+            |(), _| {},
+        )
     }
 
     fn retain_socket<S: OwnedSocket>(
@@ -42,12 +54,17 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     /// Makes another process the owner of a socket. As in OTP, any process may
-    /// name its present owner, and only the owner may name another one.
-    fn give_socket<S: OwnedSocket>(
+    /// name its present owner, and only the owner may name another one. `leave`
+    /// ends what the socket does for its owner, given the endpoint of the next
+    /// one if that is alive. If it returns None, the socket stays. `enter` goes
+    /// on with the result for the next owner.
+    fn give_socket<S: OwnedSocket, T>(
         &self,
         socket: &S,
         target: ActorId,
         sockets: fn(&mut ProcessRecord<M, R>) -> &mut Sockets<S>,
+        leave: impl FnOnce(Option<&Pid<M>>) -> Option<T>,
+        enter: impl FnOnce(T, &Pid<M>),
     ) -> Result<(), &'static str> {
         if socket.is_closed() {
             return Err("closed");
@@ -62,14 +79,22 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             return Ok(());
         }
         let giver = tasks.endpoints.get_mut(&self.pid().process).map(sockets);
-        let giver = giver.filter(|sockets| sockets.contains(socket));
-        let giver = giver.ok_or("not_owner")?;
-        if !is_alive {
-            return Err("badarg");
+        if !giver.is_some_and(|sockets| sockets.contains(socket)) {
+            return Err("not_owner");
         }
-        giver.remove(socket);
-        let receiver = tasks.endpoints.get_mut(&target.process).map(sockets);
-        receiver.ok_or("badarg")?.insert(socket.clone());
+        let receiver = tasks.endpoints.get(&target.process);
+        let receiver = receiver.filter(|_| is_alive).map(|record| &record.endpoint);
+        let Some(left) = leave(receiver) else {
+            return Ok(());
+        };
+        let receiver = receiver.cloned().ok_or("badarg")?;
+        if let Some(giver) = tasks.endpoints.get_mut(&self.pid().process) {
+            sockets(giver).remove(socket);
+        }
+        if let Some(target) = tasks.endpoints.get_mut(&target.process) {
+            sockets(target).insert(socket.clone());
+        }
+        enter(left, &receiver);
         Ok(())
     }
 }

@@ -73,4 +73,12 @@ impl OwnedSocket for TcpSocket {
         };
         operation(&mut lock(&self.0.options), system.as_ref())
     }
+
+    #[cfg(feature = "active-sockets")]
+    fn change_options<T>(
+        &self,
+        operation: impl FnOnce(&mut SocketOptions, Option<&SockRef<'_>>) -> T,
+    ) -> T {
+        self.change_active(operation)
+    }
 }

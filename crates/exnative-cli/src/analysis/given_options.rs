@@ -1,6 +1,6 @@
 //! The literal options that a call makes a socket with.
 use super::tcp::IpFamily;
-use super::{Analyzer, ExprKind, SocketOption, TypedExpr, Unary};
+use super::{Active, Analyzer, ExprKind, SocketOption, TypedExpr, Unary, socket_active};
 use crate::diagnostic::Diagnostic;
 
 /// What OTP does without a :backlog option.
@@ -8,6 +8,7 @@ pub(super) const DEFAULT_BACKLOG: u16 = 5;
 
 /// The options that OTP lets listen and connect calls take.
 const TCP: &[SocketOption] = &[
+    SocketOption::Active,
     SocketOption::Buffer,
     SocketOption::ExitOnClose,
     SocketOption::KeepAlive,
@@ -18,11 +19,13 @@ const TCP: &[SocketOption] = &[
     SocketOption::SendBuffer,
     SocketOption::SendTimeout,
     SocketOption::SendTimeoutClose,
+    SocketOption::ShowReset,
 ];
 
 /// A value, with the 32 bits that OTP keeps of a number.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OptionLiteral {
+    Active(Active),
     Flag(bool),
     /// Milliseconds, with -1 for :infinity.
     Time(i32),
@@ -35,8 +38,15 @@ pub enum OptionLiteral {
 pub type GivenOption = (SocketOption, OptionLiteral);
 
 /// The options that change a new socket, each of them once.
-#[derive(Default)]
 pub struct GivenOptions(pub Vec<GivenOption>);
+
+/// As in OTP, a socket is active unless the program says otherwise.
+impl Default for GivenOptions {
+    fn default() -> Self {
+        let active = OptionLiteral::Active(Active::Always);
+        Self(vec![(SocketOption::Active, active)])
+    }
+}
 
 /// What the options of a listen or connect call say.
 pub(super) struct TcpOptions {
@@ -67,13 +77,15 @@ impl GivenOptions {
 impl OptionLiteral {
     fn of(option: SocketOption, value: &ExprKind) -> Option<Self> {
         match option {
-            // These have only one value yet.
-            SocketOption::Active | SocketOption::Mode => None,
+            // It has only one value yet.
+            SocketOption::Mode => None,
+            SocketOption::Active => socket_active::literal(value).map(Self::Active),
             SocketOption::NoDelay
             | SocketOption::KeepAlive
             | SocketOption::ReuseAddress
             | SocketOption::SendTimeoutClose
-            | SocketOption::ExitOnClose => flag(value).map(Self::Flag),
+            | SocketOption::ExitOnClose
+            | SocketOption::ShowReset => flag(value).map(Self::Flag),
             SocketOption::SendTimeout => match value {
                 ExprKind::Atom(value) if value == "infinity" => Some(Self::Time(-1)),
                 _ => match low_bits(value)? {
@@ -157,7 +169,7 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
                 format!(
-                    "TCP currently requires passive binary raw options. Listen accepts an {family} :ip option and a literal integer :backlog. Both calls accept a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr or :send_timeout_close, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity."
+                    "TCP currently requires binary raw options. Listen accepts an {family} :ip option and a literal integer :backlog. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity."
                 ),
                 &expression.span,
             )
@@ -166,7 +178,6 @@ impl Analyzer<'_> {
             return Err(invalid());
         };
         let mut binary = false;
-        let mut passive = false;
         let mut options = GivenOptions::default();
         let mut given_backlog = DEFAULT_BACKLOG;
         let mut ip = None;
@@ -180,8 +191,6 @@ impl Analyzer<'_> {
                         return Err(invalid());
                     };
                     match (key.as_str(), &value.kind) {
-                        ("active", ExprKind::Atom(value)) if value == "false" => passive = true,
-                        ("active", _) => return Err(self.active_socket(&value.span)),
                         ("mode", ExprKind::Atom(value)) if value == "binary" => binary = true,
                         ("packet", ExprKind::Atom(value)) if value == "raw" => {}
                         ("packet", ExprKind::Integer(0)) => {}
@@ -198,7 +207,7 @@ impl Analyzer<'_> {
                 _ => return Err(invalid()),
             }
         }
-        if !binary || !passive {
+        if !binary {
             return Err(invalid());
         }
         Ok(TcpOptions {

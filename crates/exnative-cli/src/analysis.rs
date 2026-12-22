@@ -88,6 +88,7 @@ mod file_handle;
 mod given_options;
 mod inet;
 mod inet_text;
+mod socket_active;
 mod socket_options;
 mod tail;
 mod tcp;
@@ -156,6 +157,7 @@ pub use pattern::{
     FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
     MatchFailure, MatchStep, StructFieldAccess,
 };
+pub use socket_active::{Active, SocketMessages};
 pub use socket_options::{SocketOption, SocketOptionsAdapter, SocketOptionsCall};
 pub use supervisor::{
     ChildId, ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
@@ -6333,13 +6335,22 @@ fn lower_functions<'a>(
                     } => {
                         messages.extend([(settings.down, None), (settings.exit, None)]);
                     }
+                    ExprKind::ActorMonitor {
+                        message,
+                        options: None,
+                        ..
+                    }
+                    | ExprKind::ActorSpawn {
+                        signal: Some(SpawnSignal::Down(message)),
+                        ..
+                    } => messages.insert_down(*message),
                     ExprKind::ActorMonitor { message, .. }
                     | ExprKind::ActorLink {
                         message: Some(message),
                         ..
                     }
                     | ExprKind::ActorSpawn {
-                        signal: Some(SpawnSignal::Down(message) | SpawnSignal::Exit(message)),
+                        signal: Some(SpawnSignal::Exit(message)),
                         ..
                     } => {
                         messages.insert((*message, None));
@@ -6351,11 +6362,13 @@ fn lower_functions<'a>(
                         messages.insert((*message, None));
                     }
                     ExprKind::SupervisorStart(plan) => {
-                        messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
+                        messages.insert((plan.exit_message, None));
+                        messages.insert_down(plan.down_message);
                         reasons.extend(plan.start_errors.iter());
                     }
                     ExprKind::ApplicationStart(plan) => {
-                        messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
+                        messages.insert((plan.exit_message, None));
+                        messages.insert_down(plan.down_message);
                         reasons.extend(plan.start_errors.iter());
                     }
                     ExprKind::GenServerReply(reply) => {
@@ -6368,7 +6381,7 @@ fn lower_functions<'a>(
                     ExprKind::GenServerRequest(request) => {
                         messages.insert((request.message, Some(request.kind.tag().into())));
                         if let Some(call) = &request.call {
-                            messages.insert((call.down, None));
+                            messages.insert_down(call.down);
                             messages.extend(call.replies.iter().map(|&reply| (reply, None)));
                         }
                     }
@@ -6380,7 +6393,10 @@ fn lower_functions<'a>(
                     ExprKind::Transfer(TransferKind::Exit, reason, _) => {
                         reasons.insert(reason.ty);
                     }
-                    _ => {}
+                    kind => {
+                        let sent = socket_active::sent_by(kind).iter();
+                        messages.extend(sent.flat_map(|messages| messages.tagged()));
+                    }
                 });
             }
             for (kind, reply) in packet_replies {
@@ -12440,12 +12456,12 @@ impl Analyzer<'_> {
                 if options.is_some() || named_subject.is_some() {
                     self.record_capability("process-aliases", adapter.name());
                 }
-                let tag = if let Some(options) = &options {
-                    self.monitor_tag_type(options.ty)
+                let message = if let Some(options) = &options {
+                    let tag = self.monitor_tag_type(options.ty);
+                    self.observe_tagged_monitor_message(object, reference, tag)
                 } else {
-                    Type::ATOM
+                    self.observe_monitor_message(object, reference)
                 };
-                let message = self.observe_tagged_monitor_message(object, reference, tag);
                 (
                     reference,
                     ExprKind::ActorMonitor {
@@ -14696,16 +14712,21 @@ impl Analyzer<'_> {
         )
     }
     fn observe_monitor_message(&mut self, pid: Type, reference: Type) -> Type {
-        self.observe_tagged_monitor_message(pid, reference, Type::ATOM)
+        let message = self.monitor_message(pid, reference, Type::ATOM);
+        self.observed_messages.insert_down(message);
+        message
     }
 
     fn observe_tagged_monitor_message(&mut self, pid: Type, reference: Type, tag: Type) -> Type {
-        let reason = self.provisional_actor_exit();
-        let message = self
-            .shapes
-            .tuple(vec![tag, reference, Type::ATOM, pid, reason]);
+        let message = self.monitor_message(pid, reference, tag);
         self.observed_messages.insert((message, None));
         message
+    }
+
+    fn monitor_message(&mut self, pid: Type, reference: Type, tag: Type) -> Type {
+        let reason = self.provisional_actor_exit();
+        self.shapes
+            .tuple(vec![tag, reference, Type::ATOM, pid, reason])
     }
 
     fn monitor_tag_type(&mut self, options: Type) -> Type {

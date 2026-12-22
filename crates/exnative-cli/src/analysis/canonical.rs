@@ -49,19 +49,36 @@ impl IntoIterator for CanonicalTypes {
 // Preserve distinct observations of the same tuple with different tags.
 // An untagged observation must still reach union_with_tags and clear facts.
 #[derive(Default)]
-pub(super) struct Messages(BTreeSet<(TypeKey, Option<String>)>);
+pub(super) struct Messages {
+    seen: BTreeSet<(TypeKey, Option<String>)>,
+    /// The layouts of :DOWN messages of monitors that name no other tag.
+    downs: BTreeSet<TypeKey>,
+}
 
 impl Messages {
     pub(super) fn insert(&mut self, (ty, tag): (Type, Option<String>)) {
-        self.0.insert((ty.canonical_key(), tag));
+        self.seen.insert((ty.canonical_key(), tag));
+    }
+
+    pub(super) fn insert_down(&mut self, ty: Type) {
+        self.downs.insert(ty.canonical_key());
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.seen.is_empty() && self.downs.is_empty()
     }
 
+    /// A :DOWN message has as many elements as the packet of an active UDP
+    /// socket, {:udp, socket, address, port, data}. Where there are such
+    /// packets, a pattern for them must not match it. Other programs keep the
+    /// layouts that they have without this fact.
     pub(super) fn tagged(&self) -> impl Iterator<Item = (Type, Option<&str>)> {
-        self.0.iter().map(|(ty, tag)| (ty.ty(), tag.as_deref()))
+        let seen = self.seen.iter().map(|(ty, tag)| (*ty, tag.as_deref()));
+        let has_packets = seen.clone().any(|(_, tag)| tag == Some("udp"));
+        let down = has_packets.then_some("DOWN");
+        let downs = self.downs.iter().map(|ty| (*ty, down));
+        let messages: BTreeSet<_> = seen.chain(downs).collect();
+        messages.into_iter().map(|(ty, tag)| (ty.ty(), tag))
     }
 }
 
@@ -155,6 +172,26 @@ mod tests {
         }
         let unrelated = shapes.tuple(vec![Type::Integer, Type::Float]);
         assert!(!shapes.same_repr(left[0], unrelated));
+    }
+
+    #[test]
+    fn down_messages_differ_from_packets() {
+        let mut shapes = Shapes::default();
+        let down = shapes.tuple(vec![Type::ATOM, Type::Integer]);
+        let packet = shapes.tuple(vec![Type::ATOM, Type::Binary]);
+        let mut messages = Messages::default();
+        messages.insert_down(down);
+        messages.insert((packet, Some("other".to_owned())));
+        let mailbox = shapes.union_with_tags(messages.tagged());
+        assert!(shapes.may_have_tuple_tag(mailbox, down, "udp"));
+        messages.insert((packet, Some("udp".to_owned())));
+        let mailbox = shapes.union_with_tags(messages.tagged());
+        assert!(shapes.may_have_tuple_tag(mailbox, down, "DOWN"));
+        assert!(!shapes.may_have_tuple_tag(mailbox, down, "udp"));
+        // A monitor whose tag is not known clears it.
+        messages.insert((down, None));
+        let mailbox = shapes.union_with_tags(messages.tagged());
+        assert!(shapes.may_have_tuple_tag(mailbox, down, "udp"));
     }
 
     #[test]

@@ -2661,12 +2661,22 @@ networking	instructions	15930230	16416294	env EXN_WORKER_THREADS=4 exnative-appl
 networking	instructions	3172091288	3171686855	elixir -r networking/socket-endings.ex -e NativeSocketEndings.main()
 networking	instructions	112695714	116305800	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	116955187	119182121	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3302815551	3302874691	elixir -r networking/active-tcp.ex -e NativeActiveTcp.main()
+networking	instructions	204742701	206081602	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	225885110	226117060	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3200341027	3199774867	elixir -r networking/active-owner.ex -e NativeActiveOwner.main()
+networking	instructions	16554848	16809408	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	17235354	17486846	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3347135573	3346546063	elixir -r networking/active-udp.ex -e NativeActiveUdp.main()
+networking	instructions	180432720	181196607	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	199979132	201552247	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2575378172	2576612584	elixir -r networking/inet-text.ex -e NativeInetText.main()
 networking	instructions	37304005	39990011	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	37962362	40639777	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	31560601	34736460	exnative-application-0.0.0
 networking	instructions	2887686749	2887684367	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 networking	instructions	3304383560	3304606517	exn emit-rust networking/inet-dns.ex --actor --entry NativeInetDns.lookup_only/0 --out-dir lookup
+networking	instructions	3183132309	3183135362	exn emit-rust networking/passive-tcp.ex --actor --entry NativePassiveTcp.main/0 --out-dir passive
 networking	instructions	3311898675	3311810262	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.parse_only/0 --out-dir parse
 networking	instructions	3310047002	3310020686	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.format_only/0 --out-dir format
 networking	instructions	2312696174	2312707868	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
@@ -2682,10 +2692,10 @@ networking	instructions	3184004152	3184050749	exn check networking/inet-dns.ex -
 networking	instructions	3183879069	3184087394	exn check networking/inet-dns.ex --actor --entry NativeInetDns.not_a_socket/0 --diagnostics json
 networking	instructions	3184126339	3184112227	exn check networking/inet-dns.ex --actor --entry NativeInetDns.bad_timeout/0 --diagnostics json
 networking	instructions	3144898441	3144793715	exn check networking/host-names.ex --actor --entry NativeHostNames.undecided_family/0 --diagnostics json
-networking	instructions	3059877630	3059877284	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.active_later/0 --diagnostics json
-networking	instructions	3059709139	3059677221	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.active_listener/0 --diagnostics json
-networking	instructions	3059688549	3059691209	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.active_client/0 --diagnostics json
-networking	instructions	3059673294	3059673204	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.active_datagrams/0 --diagnostics json
+networking	instructions	3126311443	3126316369	exn check networking/active-tcp.ex --actor --entry NativeActiveTcp.unknown_mode/0 --diagnostics json
+networking	instructions	3126321509	3126448517	exn check networking/active-tcp.ex --actor --entry NativeActiveTcp.large_count/0 --diagnostics json
+networking	instructions	3315125336	3315119124	exn check networking/active-udp.ex --actor --entry NativeActiveUdp.unknown_mode/0 --diagnostics json
+networking	instructions	3315117528	3315117869	exn check networking/active-udp.ex --actor --entry NativeActiveUdp.small_count/0 --diagnostics json
 networking	instructions	3059712921	3059695001	exn check networking/socket-options.ex --actor --entry NativeSocketOptions.negative_timeout/0 --diagnostics json
 networking	instructions	2995543359	2995543574	exn check networking/socket-buffers.ex --actor --entry NativeSocketBuffers.backlog_name/0 --diagnostics json
 networking	instructions	2995538096	2995537953	exn check networking/socket-buffers.ex --actor --entry NativeSocketBuffers.backlog_client/0 --diagnostics json

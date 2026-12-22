@@ -1,5 +1,6 @@
 use super::given_options::{DEFAULT_BACKLOG, GivenOptions};
-use super::{Adapter, Analyzer, ExprKind, RaiseOrigin, Shape, TransferKind, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, RaiseOrigin, Shape, SocketMessages, TransferKind};
+use super::{Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -102,6 +103,9 @@ pub struct TcpCall {
     /// The family of the addresses that a connect call looks up, when its host
     /// may be a name.
     pub lookup: Option<IpFamily>,
+    /// What the new socket sends its owner. As a listener does not say so, nor
+    /// does a call that accepts from it.
+    pub messages: Option<SocketMessages>,
     pub success: Type,
     pub error: Option<Type>,
 }
@@ -138,7 +142,8 @@ impl Analyzer<'_> {
         self.record_capability("actor-context", adapter.name);
         let operation = adapter.operation;
         let full_adapter = Adapter::Tcp(adapter);
-        let mut options = GivenOptions::default();
+        let mut options = GivenOptions(Vec::new());
+        let mut messages = None;
         let mut backlog = DEFAULT_BACKLOG;
         let (mut named, mut address) = (None, None);
         let mut may_be_name = false;
@@ -212,6 +217,7 @@ impl Analyzer<'_> {
         let success = match operation {
             Listen | Connect => {
                 let socket = self.shapes.tcp_socket(family == IpFamily::Inet6);
+                messages = self.messages_of_new(&options, socket, adapter.name);
                 self.shapes.tuple(vec![Type::ATOM, socket])
             }
             // An accepted socket has the family of its listener.
@@ -237,6 +243,7 @@ impl Analyzer<'_> {
                 exits,
                 mismatched,
                 lookup: may_be_name.then_some(family),
+                messages,
                 success,
                 error,
             }),

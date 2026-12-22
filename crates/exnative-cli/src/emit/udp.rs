@@ -1,6 +1,6 @@
 use super::{FunctionId, IpFamily, Mapping, Representation, Shape, Type, TypedExpr};
 use super::{UdpCall, UdpOperation};
-use super::{expression, inet, integer_option, references, socket_options, tcp};
+use super::{expression, inet, integer_option, references, socket_active, socket_options, tcp};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -55,8 +55,14 @@ pub(super) fn emit<'a>(
         Port => "_udp_socket.port()".into(),
         Give => {
             let failure = exit.expect("a closed socket makes the call fail");
+            let give = if representation.active_sockets {
+                let messages = socket_active::constant(false);
+                format!("hand_over_udp(_udp_socket, _udp_arg1, {messages})")
+            } else {
+                "give_udp(_udp_socket, _udp_arg1)".into()
+            };
             format!(
-                "match _actor.give_udp(_udp_socket, _udp_arg1) {{ \
+                "match _actor.{give} {{ \
                  Err(\"closed\") => {{ {failure} }}, _given => _given }}"
             )
         }
@@ -101,7 +107,12 @@ pub(super) fn emit<'a>(
         .convert(&success, call.success, expression_type);
     write!(rust, "match {operation} {{ Ok(_value) => {{ ").unwrap();
     if call.operation == Open {
-        rust.push_str("_actor.retain_udp(&_value); ");
+        if representation.active_sockets {
+            let messages = socket_active::constant(false);
+            write!(rust, "_actor.own_udp(&_value, {messages}); ").unwrap();
+        } else {
+            rust.push_str("_actor.retain_udp(&_value); ");
+        }
     }
     write!(rust, "{success} }}, Err(_error) => {error} }} }}").unwrap();
 }

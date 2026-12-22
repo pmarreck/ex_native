@@ -37,6 +37,9 @@ compare socket-owner NativeSocketOwner.main
 compare socket-options NativeSocketOptions.main
 compare socket-buffers NativeSocketBuffers.main
 compare socket-endings NativeSocketEndings.main
+compare active-tcp NativeActiveTcp.main
+compare active-owner NativeActiveOwner.main
+compare active-udp NativeActiveUdp.main
 compare inet-text NativeInetText.main
 # The calls that do no I/O need no actors.
 inet_text=$(jq -er '."inet-text-native".executable' "$paths") || exit
@@ -82,6 +85,15 @@ run 0 exn emit-rust "$sources/inet-dns.ex" --actor --entry NativeInetDns.lookup_
 jq -e '.dependencies == ["tokio"] and (.capabilities | has("tcp") or has("udp") | not)' \
     lookup/reachability.json >/dev/null || die 'looking up a host changed actor dependencies'
 
+# Only a program that makes a socket active has the code and the messages.
+run 0 exn emit-rust "$sources/passive-tcp.ex" --actor --entry NativePassiveTcp.main/0 --out-dir passive
+jq -e '.capabilities | has("tcp") and (has("active-sockets") | not)' passive/reachability.json >/dev/null ||
+    die 'passive TCP has the capability of active sockets'
+if grep -Eq 'SocketMessages|TcpEvent|"tcp_closed"' passive/src/main.rs ||
+    grep -Eq '^default = .*"active-sockets"' passive/Cargo.toml; then
+    die 'unreached code of active sockets reached a passive package'
+fi
+
 for text in parse format; do
     run 0 exn emit-rust "$sources/inet-text.ex" --native --entry "NativeInetText.${text}_only/0" --out-dir "$text"
     jq -e '.dependencies == []' "$text/reachability.json" >/dev/null || die "inet $text calls added dependencies"
@@ -95,19 +107,20 @@ run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main
 last_diagnostic EXN-TARGET 'gen_tcp.listen/2 requires the actor target; build with --actor'
 run 1 exn check "$sources/passive-udp.ex" --native --entry NativePassiveUdp.main/0 --diagnostics json
 last_diagnostic EXN-TARGET 'gen_udp.open/2 requires the actor target; build with --actor'
-tcp_options='TCP currently requires passive binary raw options. Listen accepts an IPv4 :ip option and a literal integer :backlog. Both calls accept a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr or :send_timeout_close, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity.'
+tcp_options='TCP currently requires binary raw options. Listen accepts an IPv4 :ip option and a literal integer :backlog. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity.'
+udp_options='UDP currently requires a literal :binary option with an optional IPv4 :ip, an optional literal :active of true, false, :once or an integer from -32768 to 32767, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf'
 run 1 exn check "$sources/reuseaddr-tcp.ex" --actor --entry NativeTcpReuseaddr.not_boolean/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED "$tcp_options"
 run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.not_boolean/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'TCP currently requires passive binary raw options. Listen accepts an IPv6 :ip option and a literal integer :backlog. Both calls accept a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr or :send_timeout_close, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity.'
+    'TCP currently requires binary raw options. Listen accepts an IPv6 :ip option and a literal integer :backlog. Both calls accept a literal :active of true, false, :once or an integer from -32768 to 32767, a literal boolean :exit_on_close, :keepalive, :nodelay, :reuseaddr, :send_timeout_close or :show_econnreset, a literal integer :buffer, :recbuf or :sndbuf, a literal :linger with a boolean and seconds, and a literal :send_timeout in milliseconds or :infinity.'
 run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.host_name/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected an IPv6 address as an eight-integer tuple'
 run 1 exn check "$sources/ipv6-tcp.ex" --actor --entry NativeTcpIpv6.host_name_without_family/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
 run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.not_boolean/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'UDP currently requires literal :binary and active: false options with an optional IPv6 :ip, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf'
+    'UDP currently requires a literal :binary option with an optional IPv6 :ip, an optional literal :active of true, false, :once or an integer from -32768 to 32767, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf'
 run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.host_name/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
 run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.host_name_from_ipv6/0 --diagnostics json
@@ -120,10 +133,13 @@ run 1 exn check "$sources/inet-dns.ex" --actor --entry NativeInetDns.bad_timeout
 last_diagnostic EXN-TYPE 'expected a socket timeout in milliseconds or :infinity'
 run 1 exn check "$sources/host-names.ex" --actor --entry NativeHostNames.undecided_family/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
-for entry in active_later active_listener active_client active_datagrams; do
-    run 1 exn check "$sources/socket-options.ex" --actor --entry "NativeSocketOptions.$entry/0" --diagnostics json
-    last_diagnostic EXN-ACTOR-UNSUPPORTED \
-        'active sockets, which send their data to the owner as messages, are not supported yet; use active: false and read with gen_tcp.recv/2,3 or gen_udp.recv/2,3'
+for entry in unknown_mode large_count; do
+    run 1 exn check "$sources/active-tcp.ex" --actor --entry "NativeActiveTcp.$entry/0" --diagnostics json
+    last_diagnostic EXN-ACTOR-UNSUPPORTED "$tcp_options"
+done
+for entry in unknown_mode small_count; do
+    run 1 exn check "$sources/active-udp.ex" --actor --entry "NativeActiveUdp.$entry/0" --diagnostics json
+    last_diagnostic EXN-ACTOR-UNSUPPORTED "$udp_options"
 done
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.negative_timeout/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED "$tcp_options"
@@ -133,19 +149,18 @@ for entry in backlog_name backlog_client linger_number size_name; do
 done
 for entry in linger_packets exit_packets; do
     run 1 exn check "$sources/socket-buffers.ex" --actor --entry "NativeSocketBuffers.$entry/0" --diagnostics json
-    last_diagnostic EXN-ACTOR-UNSUPPORTED \
-        'UDP currently requires literal :binary and active: false options with an optional IPv4 :ip, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf'
+    last_diagnostic EXN-ACTOR-UNSUPPORTED "$udp_options"
 done
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.set_priority/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'inet.setopts/2 requires a literal list of options, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close and :sndbuf'
+    'inet.setopts/2 requires a literal list of options, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf'
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.get_priority/0 --diagnostics json
 last_diagnostic EXN-ACTOR-UNSUPPORTED \
-    'inet.getopts/2 requires a literal list of option names, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close and :sndbuf'
+    'inet.getopts/2 requires a literal list of option names, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf'
 run 1 exn check "$sources/socket-options.ex" --actor --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
 run 1 exn check "$sources/socket-options.ex" --native --entry NativeSocketOptions.not_a_socket/0 --diagnostics json
 last_diagnostic EXN-TARGET 'inet.getopts/2 requires the actor target; build with --actor'
 run 1 exn check "$sources/socket-owner.ex" --actor --entry NativeSocketOwner.not_a_pid/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected a local PID'
-printf 'Passive TCP and UDP, socket owners and options, host names and addresses as text over IPv4 and IPv6 matched pinned Elixir with one and four actor workers\n'
+printf 'Passive and active TCP and UDP, socket owners and options, host names and addresses as text over IPv4 and IPv6 matched pinned Elixir with one and four actor workers\n'

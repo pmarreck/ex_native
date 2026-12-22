@@ -1,11 +1,13 @@
+use super::TypedExpr;
 use super::given_options::GivenOptions;
 use super::tcp::{IpFamily, split_exit};
-use super::{Adapter, Analyzer, ExprKind, MatchFailure, SocketOption, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, MatchFailure, SocketMessages, SocketOption, Type};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 
 /// The options that OTP lets gen_udp.open/2 take.
 const UDP: &[SocketOption] = &[
+    SocketOption::Active,
     SocketOption::Buffer,
     SocketOption::ReceiveBuffer,
     SocketOption::ReuseAddress,
@@ -67,6 +69,8 @@ pub struct UdpCall {
     pub mismatched: bool,
     /// Set when the host to send to may be a name.
     pub lookup: bool,
+    /// What the new socket sends its owner.
+    pub messages: Option<SocketMessages>,
     pub success: Type,
     pub error: Option<Type>,
 }
@@ -97,7 +101,8 @@ impl Analyzer<'_> {
                 self.reject("EXN-TYPE", "expected a local UDP socket", &args[0].span)
             })?,
         };
-        let mut options = GivenOptions::default();
+        let mut options = GivenOptions(Vec::new());
+        let mut messages = None;
         let mut mismatched = false;
         let mut exits = false;
         let mut lookup = false;
@@ -114,7 +119,9 @@ impl Analyzer<'_> {
                 let family;
                 (family, mismatched) = IpFamily::settle(named, address);
                 exits = mismatched || family == IpFamily::Inet6;
-                Some(self.shapes.udp_socket(family == IpFamily::Inet6))
+                let socket = self.shapes.udp_socket(family == IpFamily::Inet6);
+                messages = self.messages_of_new(&options, socket, adapter.name);
+                Some(socket)
             }
             Port => Some(Type::Integer),
             Send => {
@@ -176,6 +183,7 @@ impl Analyzer<'_> {
                 exits,
                 mismatched,
                 lookup,
+                messages,
                 success,
                 error,
             }),
@@ -285,7 +293,7 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
                 format!(
-                    "UDP currently requires literal :binary and active: false options with an optional {family} :ip, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf"
+                    "UDP currently requires a literal :binary option with an optional {family} :ip, an optional literal :active of true, false, :once or an integer from -32768 to 32767, an optional literal boolean :reuseaddr and optional literal integers :buffer, :recbuf and :sndbuf"
                 ),
                 &expression.span,
             )
@@ -294,7 +302,6 @@ impl Analyzer<'_> {
             return Err(invalid());
         };
         let mut binary = false;
-        let mut passive = false;
         let mut options = GivenOptions::default();
         let mut ip = None;
         for item in items {
@@ -307,8 +314,6 @@ impl Analyzer<'_> {
                         return Err(invalid());
                     };
                     match (key.as_str(), &value.kind) {
-                        ("active", ExprKind::Atom(value)) if value == "false" => passive = true,
-                        ("active", _) => return Err(self.active_socket(&value.span)),
                         ("mode", ExprKind::Atom(value)) if value == "binary" => binary = true,
                         ("ip", _) if ip.is_none() => {
                             let family = self.require_ip(&value, named)?;
@@ -320,7 +325,7 @@ impl Analyzer<'_> {
                 _ => return Err(invalid()),
             }
         }
-        if !binary || !passive {
+        if !binary {
             return Err(invalid());
         }
         Ok((ip, options))

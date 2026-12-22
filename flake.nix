@@ -8600,6 +8600,19 @@
           cargoVendor = bigintVendor;
           ryu = floatShort;
         };
+        active-tcp = applicationTargetWith "actor" networkFixtures "active-tcp" "NativeActiveTcp.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        active-owner = applicationTargetWith "actor" networkFixtures "active-owner" "NativeActiveOwner.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        active-udp = applicationTargetWith "actor" networkFixtures "active-udp" "NativeActiveUdp.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
         inet-text = applicationTargetWith "actor" networkFixtures "inet-text" "NativeInetText.main/0" {
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;

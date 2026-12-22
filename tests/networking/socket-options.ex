@@ -28,12 +28,6 @@ defmodule NativeSocketOptions do
     send_timeout_close()
   end
 
-  # Diagnosed for an active mode.
-  def active_later(socket), do: :inet.setopts(socket, nodelay: true, active: :once)
-  def active_later, do: active_later(datagram_socket())
-  def active_listener, do: :gen_tcp.listen(0, [:binary, active: true])
-  def active_client, do: :gen_tcp.connect(@ip, 1, [:binary, active: 10])
-  def active_datagrams, do: :gen_udp.open(0, [:binary, active: :once])
   # Diagnosed for the options.
   def negative_timeout, do: :gen_tcp.listen(0, [:binary, active: false, send_timeout: -1])
   def set_priority, do: :inet.setopts(datagram_socket(), priority: 1)

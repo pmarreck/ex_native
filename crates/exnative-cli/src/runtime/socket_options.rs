@@ -17,11 +17,24 @@ pub enum OptionName {
     Buffer,
     Linger,
     ExitOnClose,
+    ShowReset,
+}
+
+/// Whether a socket sends what it receives to its owner, and how much of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Active {
+    /// The program reads.
+    Passive,
+    Always,
+    Once,
+    /// As a value to set, a number of messages to add to those that are left.
+    Count(i16),
 }
 
 /// A value, with the 32 bits that OTP keeps of a number.
 #[derive(Clone, Copy)]
 pub enum OptionValue {
+    Active(Active),
     Atom(&'static str),
     Flag(bool),
     /// Milliseconds, with -1 for :infinity.
@@ -40,7 +53,12 @@ impl OptionValue {
             Self::Flag(true) => "true",
             Self::Flag(false) => "false",
             Self::Time(_) => "infinity",
-            Self::Size(_) | Self::Linger(..) => unreachable!("validated option value"),
+            Self::Active(Active::Passive) => "false",
+            Self::Active(Active::Always) => "true",
+            Self::Active(Active::Once) => "once",
+            Self::Active(Active::Count(_)) | Self::Size(_) | Self::Linger(..) => {
+                unreachable!("validated option value")
+            }
         }
     }
 }
@@ -60,6 +78,7 @@ impl OptionName {
             Self::Buffer => "buffer",
             Self::Linger => "linger",
             Self::ExitOnClose => "exit_on_close",
+            Self::ShowReset => "show_econnreset",
         }
     }
 }
@@ -81,7 +100,8 @@ pub fn get(
 
 /// OTP refuses all of the options for one that is invalid. It sets the last one
 /// first, so the first of several values for an option stays. The call succeeds
-/// even if the system refuses an option.
+/// even if the system refuses an option. Only a count of messages that is too
+/// large fails, which leaves the options before it unset.
 pub fn set<const N: usize>(
     socket: &impl OwnedSocket,
     values: [Option<(OptionName, OptionValue)>; N],
@@ -89,12 +109,13 @@ pub fn set<const N: usize>(
     if socket.is_closed() || values.iter().any(Option::is_none) {
         return Err("einval");
     }
-    socket.with_options(|options, system| {
-        for (name, value) in values.into_iter().rev().flatten() {
-            options.set(name, value, system);
-        }
-    });
-    Ok(())
+    socket.change_options(|options, system| {
+        let mut values = values.into_iter().rev().flatten();
+        values
+            .all(|(name, value)| options.set(name, value, system))
+            .then_some(())
+            .ok_or("einval")
+    })
 }
 
 // The size of the buffer that the pinned OTP drivers read into.
@@ -105,7 +126,15 @@ const MAX_PACKET_BUFFER: i32 = 64 * 1024;
 /// The options that OTP itself keeps for a socket. The system keeps the others.
 #[derive(Clone, Copy, Debug)]
 pub struct SocketOptions {
+    pub active: Active,
+    /// How often a count of messages reached zero without a message, which the
+    /// owner is still to be told.
+    pub spent: u32,
+    /// Whether the program has made the socket active, even if it was already.
+    pub was_activated: bool,
     pub exit_on_close: bool,
+    /// Whether to tell a reset of the connection from its end.
+    pub show_reset: bool,
     /// In milliseconds, with -1 for :infinity.
     send_timeout: i32,
     send_timeout_close: bool,
@@ -128,7 +157,11 @@ impl SocketOptions {
         system: &SockRef<'_>,
     ) -> Self {
         let mut options = Self {
+            active: Active::Passive,
+            spent: 0,
+            was_activated: false,
             exit_on_close: true,
+            show_reset: false,
             send_timeout: -1,
             send_timeout_close: false,
             buffer: DEFAULT_BUFFER,
@@ -151,6 +184,10 @@ impl SocketOptions {
         }
     }
 
+    pub fn is_active(&self) -> bool {
+        self.active != Active::Passive
+    }
+
     pub fn buffer(&self) -> usize {
         usize::try_from(self.buffer).unwrap_or(1)
     }
@@ -170,11 +207,16 @@ impl SocketOptions {
         let flag = |value: io::Result<bool>| value.ok().map(OptionValue::Flag);
         let size = |value: io::Result<usize>| value.ok().map(|size| OptionValue::Size(size as i32));
         match name {
-            OptionName::Active => Some(OptionValue::Flag(false)),
+            OptionName::Active => Some(OptionValue::Active(self.active)),
             OptionName::Mode => Some(OptionValue::Atom("binary")),
             OptionName::ExitOnClose => Some(OptionValue::Flag(self.exit_on_close)),
             OptionName::Buffer => Some(OptionValue::Size(self.buffer)),
-            OptionName::SendTimeout | OptionName::SendTimeoutClose if self.has_packets => None,
+            OptionName::SendTimeout | OptionName::SendTimeoutClose | OptionName::ShowReset
+                if self.has_packets =>
+            {
+                None
+            }
+            OptionName::ShowReset => Some(OptionValue::Flag(self.show_reset)),
             OptionName::SendTimeout => Some(OptionValue::Time(self.send_timeout)),
             OptionName::SendTimeoutClose => Some(OptionValue::Flag(self.send_timeout_close)),
             OptionName::NoDelay => flag(system?.tcp_nodelay()),
@@ -189,9 +231,16 @@ impl SocketOptions {
         }
     }
 
-    /// OTP ignores a refusal of the system.
-    pub fn set(&mut self, name: OptionName, value: OptionValue, system: Option<&SockRef<'_>>) {
+    /// OTP ignores a refusal of the system. Returns false for a count of
+    /// messages that is too large.
+    pub fn set(
+        &mut self,
+        name: OptionName,
+        value: OptionValue,
+        system: Option<&SockRef<'_>>,
+    ) -> bool {
         match value {
+            OptionValue::Active(active) => return self.set_active(active),
             OptionValue::Atom(_) => {}
             OptionValue::Time(timeout) => self.send_timeout = timeout,
             OptionValue::Flag(flag) => self.set_flag(name, flag, system),
@@ -202,11 +251,42 @@ impl SocketOptions {
                 }
             }
         }
+        true
+    }
+
+    fn set_active(&mut self, active: Active) -> bool {
+        self.active = match (active, self.active) {
+            (Active::Count(more), Active::Count(left)) => match left.checked_add(more) {
+                Some(count) => Active::Count(count),
+                None => return false,
+            },
+            (active, _) => active,
+        };
+        if matches!(self.active, Active::Count(..=0)) {
+            self.active = Active::Passive;
+            self.spent += 1;
+        }
+        self.was_activated |= self.is_active();
+        true
+    }
+
+    /// Counts a message to the owner. Returns whether the socket stays active,
+    /// and whether the owner must be told that a count has reached zero.
+    pub fn count_message(&mut self) -> (bool, bool) {
+        let (active, is_spent) = match self.active {
+            Active::Count(..=1) => (Active::Passive, true),
+            Active::Count(left) => (Active::Count(left - 1), false),
+            Active::Always => (Active::Always, false),
+            Active::Once | Active::Passive => (Active::Passive, false),
+        };
+        self.active = active;
+        (self.is_active(), is_spent)
     }
 
     fn set_flag(&mut self, name: OptionName, flag: bool, system: Option<&SockRef<'_>>) {
         match (name, system) {
             (OptionName::ExitOnClose, _) => self.exit_on_close = flag,
+            (OptionName::ShowReset, _) => self.show_reset = flag,
             (OptionName::SendTimeoutClose, _) => self.send_timeout_close = flag,
             (OptionName::NoDelay, Some(system)) => drop(system.set_tcp_nodelay(flag)),
             (OptionName::KeepAlive, Some(system)) => drop(system.set_keepalive(flag)),

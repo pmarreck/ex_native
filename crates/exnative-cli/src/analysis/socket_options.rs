@@ -1,5 +1,5 @@
 //! The options of open sockets.
-use super::{Analyzer, ExprKind, Type, TypedExpr};
+use super::{Analyzer, ExprKind, SocketMessages, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 /// An option that a program can set and read.
@@ -17,6 +17,7 @@ pub enum SocketOption {
     Buffer,
     Linger,
     ExitOnClose,
+    ShowReset,
 }
 
 impl SocketOption {
@@ -34,6 +35,7 @@ impl SocketOption {
             "buffer" => Self::Buffer,
             "linger" => Self::Linger,
             "exit_on_close" => Self::ExitOnClose,
+            "show_econnreset" => Self::ShowReset,
             _ => return None,
         })
     }
@@ -79,7 +81,6 @@ const UNSUPPORTED: &[&str] = &[
     "recvttl",
     "reuseport",
     "reuseport_lb",
-    "show_econnreset",
     "tclass",
     "tos",
     "ttl",
@@ -121,6 +122,8 @@ pub struct SocketOptionsCall {
     /// The options to set or read, or None if one has a name that OTP does not
     /// know.
     pub options: Option<Vec<SocketOption>>,
+    /// What a socket that the call makes active sends its owner.
+    pub messages: Vec<SocketMessages>,
     /// Set by a call that reads them.
     pub found: Option<FoundOptions>,
     pub error: Type,
@@ -148,7 +151,7 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
                 format!(
-                    "{} requires a {list}, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close and :sndbuf",
+                    "{} requires a {list}, which may be :active, :buffer, :exit_on_close, :keepalive, :linger, :mode, :nodelay, :recbuf, :reuseaddr, :send_timeout, :send_timeout_close, :show_econnreset and :sndbuf",
                     adapter.name
                 ),
                 span,
@@ -157,6 +160,8 @@ impl Analyzer<'_> {
         let ExprKind::List { items, tail: None } = options.kind else {
             return Err(invalid(&options.span));
         };
+        let socket_type = socket.ty;
+        let mut activates = false;
         let mut args = vec![socket];
         let mut names = Some(Vec::new());
         for item in items {
@@ -179,9 +184,8 @@ impl Analyzer<'_> {
             }
             if let Some(value) = value {
                 match (option, &value.kind) {
-                    (Some(SocketOption::Active), ExprKind::Atom(value)) if value == "false" => {}
                     (Some(SocketOption::Active), _) => {
-                        return Err(self.active_socket(&value.span));
+                        activates |= self.may_activate(&value);
                     }
                     (Some(SocketOption::Mode), ExprKind::Atom(value)) if value == "binary" => {}
                     (Some(SocketOption::Mode), _) => return Err(invalid(&span)),
@@ -194,6 +198,11 @@ impl Analyzer<'_> {
                 names
             });
         }
+        let messages = if activates {
+            self.messages_of_changed(socket_type, adapter.name)
+        } else {
+            Vec::new()
+        };
         let error = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
         let found = (!adapter.sets).then(|| self.found_options(names.as_deref()));
         let (success, tag) = match &found {
@@ -206,6 +215,7 @@ impl Analyzer<'_> {
         let call = SocketOptionsCall {
             args,
             options: names,
+            messages,
             found,
             error,
         };
@@ -215,12 +225,12 @@ impl Analyzer<'_> {
     /// The type of a keyword list with these options, as if the program had
     /// written it.
     fn found_options(&mut self, names: Option<&[SocketOption]>) -> FoundOptions {
-        use SocketOption::{Buffer, Linger, ReceiveBuffer, SendBuffer, SendTimeout};
+        use SocketOption::{Active, Buffer, Linger, ReceiveBuffer, SendBuffer, SendTimeout};
         let names = names.unwrap_or_default();
         let has = |kinds: &[SocketOption]| names.iter().any(|name| kinds.contains(name));
         let only_numbers = |name| matches!(name, Buffer | Linger | ReceiveBuffer | SendBuffer);
         let linger = has(&[Linger]);
-        let integer = has(&[Buffer, ReceiveBuffer, SendBuffer, SendTimeout]);
+        let integer = has(&[Active, Buffer, ReceiveBuffer, SendBuffer, SendTimeout]);
         let atom = names.is_empty() || !names.iter().copied().all(only_numbers);
         let atom = atom.then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));
         let integer = integer.then(|| self.shapes.tuple(vec![Type::ATOM, Type::Integer]));
@@ -238,13 +248,5 @@ impl Analyzer<'_> {
             integer,
             linger,
         }
-    }
-
-    pub(super) fn active_socket(&self, span: &Span) -> Diagnostic {
-        self.reject(
-            "EXN-ACTOR-UNSUPPORTED",
-            "active sockets, which send their data to the owner as messages, are not supported yet; use active: false and read with gen_tcp.recv/2,3 or gen_udp.recv/2,3",
-            span,
-        )
     }
 }

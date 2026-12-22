@@ -150,9 +150,11 @@ struct Socket {
     // as inet does, and serialize writes so all writers can make progress.
     reader: AsyncMutex<()>,
     writer: AsyncMutex<()>,
+    #[cfg(feature = "active-sockets")]
+    delivery: Mutex<UdpDelivery>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum Direction {
     Read,
     Write,
@@ -257,6 +259,8 @@ impl UdpSocket {
             closed: Notify::new(),
             reader: AsyncMutex::new(()),
             writer: AsyncMutex::new(()),
+            #[cfg(feature = "active-sockets")]
+            delivery: Mutex::default(),
         })))
     }
 
@@ -266,6 +270,11 @@ impl UdpSocket {
         } else {
             Err(UdpError::Invalid)
         }
+    }
+
+    #[cfg(feature = "active-sockets")]
+    pub fn is_ipv6(&self) -> bool {
+        self.0.ipv6
     }
 
     pub fn sockname(&self) -> Result<SocketAddr, UdpError> {
@@ -284,6 +293,10 @@ impl UdpSocket {
     }
 
     pub fn close(&self) {
+        #[cfg(feature = "active-sockets")]
+        let mut delivery = lock(&self.0.delivery);
+        #[cfg(feature = "active-sockets")]
+        delivery.close();
         let mut socket = lock(&self.0.fd);
         let Some(fd) = socket.take() else {
             return;
@@ -337,37 +350,45 @@ impl UdpSocket {
         if !self.is_open() {
             return Err(UdpError::Closed);
         }
-        if u32::try_from(length).is_err()
+        if self.is_active()
+            || u32::try_from(length).is_err()
             || timeout.is_some_and(|duration| duration > MAX_FINITE_TIMEOUT)
         {
             return Err(UdpError::Invalid);
         }
         let _reader = self.0.reader.try_lock().map_err(|_| UdpError::Already)?;
-        // The pinned inet driver ignores the requested length for UDP. The
-        // system receive call determines what happens beyond its buffer, which
-        // has the size that the socket has when a packet is there.
-        self.io(Direction::Read, timeout, |socket| {
-            let size = lock(&self.0.options).buffer().min(MAX_BUFFER_SIZE);
-            let mut small = [0; SMALL_BUFFER_SIZE];
-            let mut large = Vec::new();
-            let buffer = if size <= SMALL_BUFFER_SIZE {
-                &mut small[..size]
-            } else {
-                large.resize(size, 0);
-                &mut large[..]
-            };
-            let (count, source) = socket.recv_from(buffer)?;
-            let mut data = Vec::new();
-            data.try_reserve_exact(count)
-                .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
-            data.extend_from_slice(&buffer[..count]);
-            Ok((source, data))
-        })
-        .await
+        // The pinned inet driver ignores the requested length for UDP.
+        self.io(Direction::Read, timeout, |socket| self.receive(socket))
+            .await
+    }
+
+    /// Takes a packet from the system, whose receive call determines what
+    /// happens to one that is longer than the buffer. That has the size that the
+    /// socket has when the packet is there.
+    fn receive(&self, socket: &StdUdpSocket) -> io::Result<(SocketAddr, Vec<u8>)> {
+        let size = lock(&self.0.options).buffer().min(MAX_BUFFER_SIZE);
+        let mut small = [0; SMALL_BUFFER_SIZE];
+        let mut large = Vec::new();
+        let buffer = if size <= SMALL_BUFFER_SIZE {
+            &mut small[..size]
+        } else {
+            large.resize(size, 0);
+            &mut large[..]
+        };
+        let (count, source) = socket.recv_from(buffer)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(count)
+            .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
+        data.extend_from_slice(&buffer[..count]);
+        Ok((source, data))
     }
 
     pub fn is_open(&self) -> bool {
         lock(&self.0.fd).is_some()
+    }
+
+    fn is_active(&self) -> bool {
+        lock(&self.0.options).is_active()
     }
 
     async fn io<T>(
@@ -398,6 +419,11 @@ impl UdpSocket {
             }
             let fd = lock(&self.0.fd);
             let fd = fd.as_ref().ok_or(UdpError::Closed)?;
+            // Another process may have made the socket active since. As in OTP,
+            // the owner gets the packets, and this read waits.
+            if direction == Direction::Read && self.is_active() {
+                return Poll::Pending;
+            }
             fd.poll_io(context, direction, &operation)
                 .map(|result| result.map_err(UdpError::from))
         });
@@ -430,6 +456,14 @@ impl OwnedSocket for UdpSocket {
         let fd = lock(&self.0.fd);
         let system = fd.as_ref().map(|fd| SockRef::from(fd.socket()));
         operation(&mut lock(&self.0.options), system.as_ref())
+    }
+
+    #[cfg(feature = "active-sockets")]
+    fn change_options<T>(
+        &self,
+        operation: impl FnOnce(&mut SocketOptions, Option<&SockRef<'_>>) -> T,
+    ) -> T {
+        self.change_active(operation)
     }
 }
 

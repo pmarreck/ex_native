@@ -51,6 +51,7 @@ mod raw_grapheme;
 mod references;
 mod regex_raw;
 mod resource;
+mod socket_active;
 mod socket_options;
 mod source_map;
 mod source_stack;
@@ -74,6 +75,12 @@ mod window;
 use crate::analysis::UnitSource;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
+    Active, ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout,
+    GivenOption, InetCall, InetOperation, InetTextCall, InetTextOperation, IpFamily, MathLibrary,
+    OptionLiteral, RawErrorKind, SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp,
+    UdpCall, UdpOperation,
+};
+use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, ChardataMode, Clock, CollectionArm,
     CollectorValue, DotFieldAccess, DotFieldFailure, EtfPayload, ExprKind, Filename, ForDomain,
     FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd,
@@ -82,11 +89,6 @@ use crate::analysis::{
     RegexRun, RescueMessage, SpawnSignal, StringCaseMode, StringCaseTransform, StringMatch, Target,
     TcpCall, TcpOperation, TransferKind, TrimOp, Type, TypedExpr, actor_division_name,
     cond_failure_span, puts_types,
-};
-use crate::analysis::{
-    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, GivenOption,
-    InetCall, InetOperation, InetTextCall, InetTextOperation, IpFamily, MathLibrary, OptionLiteral,
-    RawErrorKind, SocketOption, SocketOptionsCall, SystemEnvOp, UdpCall, UdpOperation,
 };
 use crate::command_line::ApplicationProfile;
 use crate::compare::Comparison;
@@ -139,6 +141,7 @@ const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features
 pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "tcp",
     "udp",
+    "active-sockets",
     "actor-aliases",
     "actor-global",
     "application-environment-controller",
@@ -177,6 +180,7 @@ struct Representation<'a> {
     track_function: bool,
     reading_process_dictionary: bool,
     hibernation: bool,
+    active_sockets: bool,
     record_calls: bool,
     application_start: bool,
     application_lifecycle: bool,
@@ -525,6 +529,7 @@ pub fn package(
             )
         })
         .collect();
+    let socket_messages = program.socket_messages();
     let representation = Representation {
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         map_order,
@@ -655,6 +660,7 @@ pub fn package(
         track_function: capabilities.contains_key("actor-location"),
         reading_process_dictionary: false,
         hibernation: capabilities.contains_key("actor-hibernate"),
+        active_sockets: !socket_messages.is_empty(),
         record_calls: program
             .reachability
             .adapters
@@ -1701,14 +1707,21 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str("\nmod socket_runtime {\n");
             rust.push_str(include_str!("runtime/socket_owner.rs"));
             rust.push_str(include_str!("runtime/socket_options.rs"));
+            if representation.active_sockets {
+                rust.push_str(include_str!("runtime/socket_active.rs"));
+            }
             rust.push_str("\n}\n");
         }
         if program.uses_tcp() {
             rust.push_str("\nmod tcp_runtime {\n");
             rust.push_str(include_str!("runtime/tcp.rs"));
             rust.push_str(include_str!("runtime/tcp_error.rs"));
+            rust.push_str(include_str!("runtime/tcp_state.rs"));
             rust.push_str(include_str!("runtime/tcp_read.rs"));
             rust.push_str(include_str!("runtime/tcp_options.rs"));
+            if representation.active_sockets {
+                rust.push_str(include_str!("runtime/tcp_active.rs"));
+            }
             if capabilities.contains_key("tcp-host-connect") {
                 rust.push_str(include_str!("runtime/tcp_host.rs"));
             }
@@ -1717,6 +1730,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if program.uses_udp() {
             rust.push_str("\nmod udp_runtime {\n");
             rust.push_str(include_str!("runtime/udp.rs"));
+            if representation.active_sockets {
+                rust.push_str(include_str!("runtime/udp_active.rs"));
+            }
             rust.push_str("\n}\n");
         }
         if capabilities.contains_key("host-lookup") {
@@ -1735,6 +1751,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         rust.push_str(include_str!("runtime/actor.rs"));
         if program.uses_network() {
             rust.push_str(include_str!("runtime/actor_sockets.rs"));
+        }
+        if representation.active_sockets {
+            rust.push_str(include_str!("runtime/actor_active_sockets.rs"));
         }
         if capabilities.contains_key("actor-global") {
             rust.push_str(include_str!("runtime/global_names.rs"));
@@ -1836,6 +1855,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 .actor_message
                 .map_or(Cow::Borrowed("()"), |ty| representation.rust_type(ty));
             writeln!(rust, "#[derive(Clone)]\nstruct ActorMessage({layout});").unwrap();
+            if representation.active_sockets {
+                let messages = socket_active::emit(program, &socket_messages, representation);
+                rust.push_str(&messages);
+            }
             emit_actor_exit_reason(&mut rust, representation);
             let reason = actor_exit_reason("error", representation);
             format!(
@@ -1916,6 +1939,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if representation.track_function {
         runtime_features.push("actor-location");
+    }
+    if representation.active_sockets {
+        runtime_features.push("active-sockets");
     }
     if capabilities.contains_key("actor-status") {
         runtime_features.push("actor-status");

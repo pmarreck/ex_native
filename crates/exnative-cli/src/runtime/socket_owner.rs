@@ -14,6 +14,13 @@ pub trait OwnedSocket: Clone {
         &self,
         operation: impl FnOnce(&mut SocketOptions, Option<&SockRef<'_>>) -> T,
     ) -> T;
+    /// The same for an operation that may change whether the socket is active.
+    fn change_options<T>(
+        &self,
+        operation: impl FnOnce(&mut SocketOptions, Option<&SockRef<'_>>) -> T,
+    ) -> T {
+        self.with_options(operation)
+    }
 }
 
 /// The open sockets of a process, which close when it exits.
