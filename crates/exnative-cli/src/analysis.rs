@@ -3165,6 +3165,8 @@ pub struct Program {
     pub transfer_type: Type,
     pub atom_words: atom_words::Domains,
     pub atom_inspections: BTreeMap<String, String>,
+    #[cfg(feature = "independent")]
+    pub local_dispatch: app_env::LocalDispatch,
     pub application_env: Vec<EnvCell>,
     pub application_lifecycle: Vec<app_env::ApplicationLifecycle>,
 }
@@ -5908,6 +5910,8 @@ pub fn analyze(
         transfer_type,
         atom_words: BTreeMap::new(),
         atom_inspections,
+        #[cfg(feature = "independent")]
+        local_dispatch: analyzer.env.local_dispatch,
         application_env: analyzer.env.cells,
         application_lifecycle,
     };
@@ -13139,9 +13143,11 @@ impl Analyzer<'_> {
                 }
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                if let (ExprKind::Atom(name), [Some((domain, storage))]) =
-                    (&key.kind, entries.as_slice())
-                    && let Some(field) = self.known_map_field(&map, name)
+                if let [Some((domain, storage))] = entries.as_slice()
+                    && let Some(field) = match &key.kind {
+                        ExprKind::Atom(name) => self.known_map_field(&map, name),
+                        _ => self.computed_map_field(map.ty, key.ty),
+                    }
                 {
                     self.record_capability("known-map-field", adapter.name());
                     // This field can be absent after maps:take or maps:remove.

@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct Calls<'a> {
     sites: BTreeMap<&'a str, Vec<(&'a Term, &'a [Term])>>,
+    module: &'a str,
+    qualified: BTreeMap<&'a str, Vec<(&'a Term, &'a [Term])>>,
     // Default wrappers constrain operands but do not prove which float
     // literals were supplied at explicit calls.
     defaults: BTreeMap<&'a str, Vec<(&'a Term, &'a [Term])>>,
@@ -32,8 +34,11 @@ fn float(term: &Term) -> bool {
 }
 
 impl<'a> Calls<'a> {
-    pub(super) fn collect(definitions: &'a [Term]) -> Self {
-        let mut calls = Self::default();
+    pub(super) fn collect(module: &'a str, definitions: &'a [Term]) -> Self {
+        let mut calls = Self {
+            module,
+            ..Self::default()
+        };
         for definition in definitions {
             if let [_, _, _, clauses] = super::tuple(definition) {
                 calls.visit(clauses)
@@ -56,6 +61,17 @@ impl<'a> Calls<'a> {
             } else {
                 self.sites.entry(name).or_default().push((meta, args));
             }
+        } else if let Some((op, meta, args)) = triple(term)
+            && let Some((dot, _, target)) = triple(op)
+            && atom(dot) == Some(".")
+            && let Some([module, Term::Atom(name)]) = list(target)
+            && atom(module) == Some(self.module)
+            && let Some(args) = list(args)
+            && !args.is_empty()
+        {
+            // Match the expanded module atom. Another module can export
+            // the same name and arity with an unrelated argument domain.
+            self.qualified.entry(name).or_default().push((meta, args));
         }
         match term {
             Term::Tuple(items) => {
@@ -122,7 +138,7 @@ impl<'a> Calls<'a> {
     }
 }
 
-// A direct private helper has a single callee. Work backwards from
+// A direct helper has a single callee. Work backwards from
 // arithmetic operations, carrying only parameters used as operands.
 // A recursive cycle has no arithmetic root and contributes no facts.
 struct Requirement<'a> {
@@ -135,9 +151,8 @@ fn requirements(functions: &[Function]) -> BTreeMap<usize, Requirement<'_>> {
     let mut callers: BTreeMap<_, Vec<usize>> = BTreeMap::new();
     let mut pending = Vec::new();
     for (index, f) in functions.iter().enumerate() {
-        if f.public {
-            continue;
-        }
+        // Calls in the same module have the same argument constraints
+        // even when the helper is also exported.
         let Some(Implementation::Direct { body, .. }) = &f.implementation else {
             continue;
         };
@@ -233,7 +248,17 @@ impl Calls<'_> {
         let function_name = function.name.as_str();
         let explicit = self.sites.get(function_name).into_iter().flatten();
         let defaults = self.defaults.get(function_name).into_iter().flatten();
-        for (meta, values) in explicit.chain(defaults) {
+        let qualified = self
+            .qualified
+            .get(function_name)
+            .filter(|_| function.public)
+            .into_iter()
+            .flatten();
+        for ((meta, values), remote) in explicit
+            .chain(defaults)
+            .map(|site| (site, false))
+            .chain(qualified.map(|site| (site, true)))
+        {
             if values.len() != function.arity {
                 continue;
             }
@@ -258,6 +283,11 @@ impl Calls<'_> {
             {
                 let span = super::location(meta, &function.span);
                 let expected = if integers { "an integer" } else { "a number" };
+                let prefix = if remote {
+                    format!("{}.", function.module)
+                } else {
+                    String::new()
+                };
                 let context = if exnative_expander::meta::is_true(meta, "default") {
                     " as default arguments"
                 } else {
@@ -266,7 +296,7 @@ impl Calls<'_> {
                 let mut warning = super::Diagnostic::error(
                     "EXN-SOURCE",
                     format!(
-                        "incompatible types given{context} to {}/{}: {name} requires {expected} operand",
+                        "incompatible types given{context} to {prefix}{}/{}: {name} requires {expected} operand",
                         function.name, function.arity
                     ),
                 )
@@ -325,6 +355,70 @@ end"#;
         .collect();
     let message = "incompatible types given to outer/2: div requires an integer operand";
     assert_eq!(warnings, [(4, message), (5, message)]);
+}
+
+#[test]
+fn arithmetic_warnings_cross_public_helpers_in_the_same_module() {
+    let source = r#"defmodule Exported do
+  def main do
+    outer(1, "unused")
+    outer("bad", 2)
+    outer("different arity")
+  end
+  def outer(x, ignored), do: step(ignored, x)
+  def step(_ignored, n), do: quotient(n, 2)
+  def quotient(a, b), do: div(a, b)
+  def outer(x), do: x
+end"#;
+    let program = super::lower("exported.ex", source, Some(Default::default())).unwrap();
+    let warnings: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .map(|w| (w.span.as_ref().unwrap().line, w.message.as_str()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [(
+            4,
+            "incompatible types given to outer/2: div requires an integer operand"
+        )]
+    );
+}
+
+#[test]
+fn qualified_arithmetic_warnings_match_the_expanded_module() {
+    let source = r#"defmodule Exported do
+  def main do
+    __MODULE__.outer("bad", 2)
+    Exported.outer(42, "valid")
+    Other.outer("ok", 2)
+    Exported.outer("other arity")
+  end
+  def outer(x, _), do: div(x, 2)
+  def outer(x), do: x
+end
+defmodule Other do
+  def outer(x, _), do: x
+end"#;
+    let program = super::lower("qualified.ex", source, Some(Default::default())).unwrap();
+    let warnings: Vec<_> = program
+        .warnings
+        .iter()
+        .filter(|w| w.code == "EXN-SOURCE")
+        .map(|w| {
+            let span = w.span.as_ref().unwrap();
+            (span.line, span.column, w.message.as_str())
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [(
+            3,
+            16,
+            "incompatible types given to Exported.outer/2: div requires an integer operand"
+        )]
+    );
 }
 
 #[test]

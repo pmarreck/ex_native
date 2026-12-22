@@ -74,6 +74,23 @@ impl<'a> Trace<'a, '_> {
                 && let Some(fields) = super::sequence::List::map(entries)
             {
                 self.lists.insert((cell, site), fields);
+            } else if let Some(TypedExpr {
+                kind: ExprKind::MapPut { map, key, .. },
+                ..
+            }) = self.literal(actual)
+                && let ExprKind::Atom(name) = &key.kind
+            {
+                // A successful fetch of this same setting forwards all
+                // other fields. A default or a read from another setting
+                // could instead introduce an unrelated value.
+                let inherited = self.literal(map).is_some_and(|input|
+                    super::calls::direct_getter(input)==Some(cell)
+                    && matches!(&input.kind, ExprKind::EnvRead { absent, .. }
+                        if absent.as_deref().is_none_or(|fallback|matches!(fallback.kind,ExprKind::Raise(..)))));
+                self.lists.insert(
+                    (cell, site),
+                    super::sequence::List::map_put(name.clone(), inherited),
+                );
             }
             self.record(
                 cell,
@@ -107,12 +124,13 @@ impl<'a> Trace<'a, '_> {
         true
     }
 }
-pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Paths {
+pub(super) fn include(program: &mut Program, project: &Project, paths: Paths) -> Paths {
     let cells = &program.application_env;
     let shapes = &program.shapes;
     let mut startup = BTreeMap::new();
     let mut paths = paths.with_application_writes(cells, shapes, &mut startup);
-    if !cells.iter().any(|cell| cell.written_by_application) {
+    let written = cells.iter().any(|cell| cell.written_by_application);
+    if !written && program.local_dispatch.uses.is_empty() {
         return paths;
     }
     for function in program.functions.values() {
@@ -127,6 +145,43 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
         .values()
         .flat_map(|s| s.writes.iter().cloned())
         .collect();
+    let usage = if written {
+        super::sequence::usage(program, &summaries, &writes)
+    } else {
+        Default::default()
+    };
+    let dispatch = &mut program.local_dispatch;
+    if written || !dispatch.uses.is_empty() {
+        for summary in summaries.values() {
+            for (source, (owner, site)) in summary.receivers.keys() {
+                if let Source::Stored(_, Some(origin)) = source
+                    && (dispatch
+                        .uses
+                        .get(&((*owner).clone(), (*site).to_owned()))
+                        .is_some_and(|names| names.contains(&origin.name))
+                        || origin.map_default.as_ref().is_some_and(|lookup| {
+                            let cell = lookup.cell;
+                            lookup.keys.as_ref().map_or_else(
+                                || cells[cell].written_by_application,
+                                |keys| {
+                                    keys.iter().any(|key| {
+                                        usage.can_remove(cell, key, lookup.read)
+                                            || startup_field(&cells[cell], key, shapes)
+                                                == Some(false)
+                                    })
+                                },
+                            )
+                        }))
+                {
+                    dispatch.origins.insert(*origin.clone());
+                }
+            }
+        }
+    }
+    if !written {
+        return paths;
+    }
+
     let mut dynamic = Vec::new();
     let mut duplicates = Vec::new();
     let mut copied = BTreeSet::new();
@@ -140,8 +195,23 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
                 .insert(source.clone());
         }
     }
-    let usage = super::sequence::usage(program, &summaries, &writes);
-    paths.replace_defaults(usage.replacements(&writes, &copied, &paths));
+
+    let mut restored = BTreeSet::new();
+    paths.replace_defaults(usage.replacements(&writes, &copied, &paths, &mut restored));
+    paths.replace_defaults(usage.inserted.clone());
+    program.local_dispatch.origins.retain(|origin| {
+        !origin.map_default.as_ref().is_some_and(|lookup| {
+            // The default is dead only if every possible key is present.
+            let cell = lookup.cell;
+            lookup.keys.as_ref().is_some_and(|keys| {
+                keys.iter().all(|key| {
+                    (!usage.can_remove(cell, key, lookup.read)
+                        && startup_field(&cells[cell], key, shapes) == Some(true))
+                        || usage.always_inserts(cell, key)
+                })
+            })
+        })
+    });
     for cell in 0..cells.len() {
         let Some((sites, keep_startup)) = usage.list_sites(cell) else {
             continue;
@@ -212,7 +282,11 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
                 // Without an initial field keep both endpoints as witnesses.
                 // All copies can precede the first write. In that
                 // case a later literal cannot supply any copied field.
+                // A map update copies other fields. When the replacement
+                // proof excluded all copies of this field, honor the
+                // actual reads between writes to that same field.
                 if (!copied.contains(cell)
+                    || paths.replaced.contains(&(*cell, names.clone()))
                     || usage
                         .list_sites(*cell)
                         .is_some_and(|(sites, _)| sites.is_empty()))
@@ -267,7 +341,7 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
                         Key::Parameter(_) => false,
                     })
                 {
-                    if !copied.contains(&cell)
+                    if (!copied.contains(&cell) || usage.inserted.contains(&(cell, names.clone())))
                         && (!usage.reads(cell, site, names)
                             || !usage.selects(cell, site, names, leaf))
                     {
@@ -301,6 +375,24 @@ pub(super) fn include(program: &Program, project: &Project, paths: Paths) -> Pat
     for (cell, names, ty, _) in duplicates {
         if !paths.has_field(cell, &names) {
             paths.written_value(cell, names, ty, shapes, &mut Vec::new());
+        }
+    }
+    if !restored.is_empty() {
+        let startup = Paths::from_cells(cells).hydrate(cells, project.runtime_writes.iter());
+        paths.restore_fields(startup, &restored);
+    }
+    // A field created only by stores after the last read has no
+    // receiver row. The caller default alone can supply its result.
+    for (cell, names) in usage.inserted {
+        if let [key] = names.as_slice()
+            && !paths.has_field(cell, &names)
+        {
+            for ((_, _, name), proof) in &mut program.application_env[cell].deferred_server_modules
+            {
+                if key == name {
+                    proof.verified = true;
+                }
+            }
         }
     }
     paths
@@ -356,4 +448,51 @@ pub(super) fn duplicates(
             .filter(duplicate)
             .map(|v| v.on_side(Side::Last)),
     );
+}
+
+// Keep the default's effects. Only its contribution to the receiver
+// can be discarded after checking every write that reaches this read.
+pub(super) fn map_defaults(
+    values: Sources,
+    roots: &Sources,
+    keys: Option<&BTreeSet<String>>,
+) -> Sources {
+    let Some(Source::Cell(cell, None, path, Some(read))) =
+        roots.first().filter(|_| roots.len() == 1)
+    else {
+        return values;
+    };
+    if keys.is_some_and(BTreeSet::is_empty) || !path.is_empty() {
+        return values;
+    }
+    values
+        .into_iter()
+        .map(|mut source| {
+            if let Source::Stored(_, Some(origin)) = &mut source {
+                origin.record_map_default(*cell, keys, *read);
+            }
+            source
+        })
+        .collect()
+}
+
+// An apply/3 receiver can come from a default even when the value
+// inserted at a dynamic key is numeric. Check field presence separately
+// from which values would be safe to specialize as callback modules.
+fn startup_field(
+    entry: &crate::analysis::EnvCell,
+    key: &str,
+    shapes: &crate::shapes::Shapes,
+) -> Option<bool> {
+    if !entry
+        .keyword_assignments
+        .as_ref()
+        .is_some_and(|w| w.updates_same_map)
+    {
+        return None;
+    }
+    let crate::shapes::Shape::Map(_, Some(fields)) = shapes.get(entry.initial.as_ref()?.ty)? else {
+        return None;
+    };
+    Some(fields.contains_key(key))
 }

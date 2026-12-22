@@ -140,6 +140,7 @@ impl Flow {
     pub(in crate::direct) fn argument_sites(&self) -> ArgumentSites {
         ArgumentSites {
             atoms: self.source.literals.clone(),
+            branches: self.source.branches.clone(),
             lists: self.source.lists.clone(),
         }
     }
@@ -150,6 +151,7 @@ impl Flow {
 #[derive(Default)]
 pub(in crate::direct) struct ArgumentSites {
     atoms: BTreeMap<Argument, Position>,
+    branches: BTreeMap<Argument, Vec<Position>>,
     lists: BTreeMap<Argument, ListSites>,
 }
 
@@ -160,17 +162,19 @@ impl ArgumentSites {
         &self,
         meta: &Term,
         value: &mut crate::wire::Expr,
-        refs: &References,
+        refs: &mut References,
     ) {
-        if let Some(site) = position(meta).filter(|_| !is_true(meta, "generated"))
-            && let Some(fields) = self.lists.get(&Argument {
-                site,
-                name: "=".into(),
-                arity: 2,
-                index: 1,
-            })
-        {
-            fields.locate(value, refs);
+        if let Some(site) = position(meta).filter(|_| !is_true(meta, "generated")) {
+            self.locate_value(
+                &Argument {
+                    site,
+                    name: "=".into(),
+                    arity: 2,
+                    index: 1,
+                },
+                value,
+                refs,
+            );
         }
     }
 
@@ -179,7 +183,7 @@ impl ArgumentSites {
         meta: &Term,
         name: &str,
         args: &mut [crate::wire::Expr],
-        refs: &References,
+        refs: &mut References,
     ) {
         let Some(site) = position(meta).filter(|_| !is_true(meta, "generated")) else {
             return;
@@ -192,10 +196,50 @@ impl ArgumentSites {
                 arity,
                 index,
             };
-            if let Some(&alias) = self.atoms.get(&key) {
+            self.locate_value(&key, arg, refs);
+        }
+    }
+
+    fn locate_value(&self, key: &Argument, arg: &mut crate::wire::Expr, refs: &mut References) {
+        use crate::wire::Node;
+        if let Some(&alias) = self.atoms.get(key) {
+            if key.name == "=" {
+                if let Node::Atom { value, .. } = &arg.node
+                    && alias_at(alias, value, refs)
+                {
+                    refs.result_sites
+                        .insert(alias, (arg.span.line as usize, arg.span.column as usize));
+                }
+            } else {
                 locate_atom(alias, arg, refs);
-            } else if let Some(fields) = self.lists.get(&key) {
+            }
+        } else if let Some(fields) = self.lists.get(key) {
+            if key.name != "=" || matches!(arg.node, Node::List { .. }) {
                 fields.locate(arg, refs);
+            }
+        } else if let Node::Case { clauses, .. } = &mut arg.node
+            && let Some(sites) = self.branches.get(key)
+            && clauses.len() == sites.len()
+        {
+            // An expanded if can reverse its branches. Match all returned
+            // atoms to distinct source aliases without moving diagnostics.
+            // The subject and guards never supply a result.
+            let mut remaining = sites.clone();
+            let mut matched = Vec::new();
+            for clause in clauses.iter() {
+                let Node::Atom { value, .. } = &clause.body.node else {
+                    return;
+                };
+                let Some(index) = remaining.iter().position(|pos| alias_at(*pos, value, refs))
+                else {
+                    return;
+                };
+                matched.push(remaining.swap_remove(index));
+            }
+            for (clause, alias) in clauses.iter().zip(matched) {
+                let span = &clause.body.span;
+                refs.result_sites
+                    .insert(alias, (span.line as usize, span.column as usize));
             }
         }
     }

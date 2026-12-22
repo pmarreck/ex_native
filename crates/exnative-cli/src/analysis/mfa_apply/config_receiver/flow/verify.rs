@@ -13,10 +13,15 @@ impl Program {
         project: &Project,
         definitions: &[Function],
     ) -> Result<(), Diagnostic> {
-        if !self
-            .application_env
-            .iter()
-            .any(|cell| matches!(cell.name, EnvKey::Application(..)))
+        #[cfg(feature = "independent")]
+        let local = !self.local_dispatch.uses.is_empty();
+        #[cfg(not(feature = "independent"))]
+        let local = false;
+        if !local
+            && !self
+                .application_env
+                .iter()
+                .any(|cell| matches!(cell.name, EnvKey::Application(..)))
         {
             return Ok(());
         }

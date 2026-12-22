@@ -1278,12 +1278,20 @@ from module code in evaluation order as EXN-FRONTEND-OUTPUT. This
 informational diagnostic leaves stdout available for command results
 and does not increase the count for --warnings-as-errors.
 
-For a private function consisting of one arithmetic operation, the
-compiler warns at a call whose literal argument is incompatible with
-the operation. It checks which parameters the operation uses. The
-analyzer can still report a separate warning at an operand inside the
-helper. This check does not infer argument restrictions across chains
-of helper calls.
+The independent compiler follows direct calls within a module from
+an arithmetic operation back to its callers. Public and private
+helpers can reorder the operands. Only a literal passed to a parameter
+that reaches the operation can trigger this warning. The analyzer
+can also report a separate warning at the operation itself.
+
+An independent check against pinned Elixir 1.20.5 inspected the ExCk
+signatures of four exported functions. A two-argument division helper
+requires two integers. Forwarding the second parameter to that helper
+requires an integer there. Swapping the arguments one call earlier
+moves the requirement to the first parameter. The one-argument
+overload accepts any term. Both compilers warned at the same call
+and accepted the corrected program. The Rust compiler derives these
+requirements from source without loading ExCk.
 
 The reachability command has the source occurrence table in addition
 to the emitted program graph. The CLI checks validate the table and
@@ -1924,3 +1932,12 @@ covers the supported source corpus. The explicit Mix compiler remains
 available for projects with unsupported build steps. Further work on
 module selection, Logger and individual library APIs continues
 separately.
+
+### Qualified arithmetic calls
+
+When the expanded receiver names the current module, check an
+exported callee using the same argument positions as a local call.
+A call on another module with the same name and arity must remain
+independent. The pinned Elixir 1.20.5 comparison checks a qualified
+call at column 16, signed floats, valid integers, and an unrelated
+module. The Rust regression checks the overload separately.

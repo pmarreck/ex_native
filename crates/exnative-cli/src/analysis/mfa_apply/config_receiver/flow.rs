@@ -390,6 +390,29 @@ impl<'a> Trace<'a, '_> {
                     .as_deref()
                     .map(|e| self.visit(e, vars, subjects))
                     .unwrap_or_default();
+                #[cfg(feature = "independent")]
+                if self.writes.is_some()
+                    && !values.is_empty()
+                    && matches!(expr.kind, ExprKind::KeywordGet { .. })
+                    && let Some(names) = self.shapes.exact_atoms(key.ty)
+                    && !names.is_empty()
+                {
+                    // The fallback is evaluated even if its value cannot
+                    // be the result. Preserve all effects of visiting it.
+                    let mut present = std::collections::BTreeSet::new();
+                    self.definite(self.literal(input).unwrap_or(input), &mut present);
+                    if names.is_subset(&present) {
+                        values.clear();
+                    }
+                }
+                #[cfg(feature = "independent")]
+                if matches!(expr.kind, ExprKind::MapGet { .. })
+                    && !values.is_empty()
+                    && self.writes.is_some()
+                    && key.ty.is_atom()
+                {
+                    values = writes::map_defaults(values, &roots, self.shapes.exact_atoms(key.ty));
+                }
                 values.extend(lookup(&roots, &keys, self.paths));
                 values
             }

@@ -9,6 +9,14 @@ impl<'a> Trace<'a, '_> {
     pub(super) fn literal(&self, expr: &'a TypedExpr) -> Option<&'a TypedExpr> {
         match &expr.kind {
             ExprKind::Map(_) | ExprKind::List { .. } => Some(expr),
+            #[cfg(feature = "independent")]
+            ExprKind::MapPut { .. } | ExprKind::EnvRead { .. } => Some(expr),
+            #[cfg(feature = "independent")]
+            ExprKind::Call(id, _)
+                if self.functions.get(id).is_some_and(|f| f.native_keyword_put) =>
+            {
+                Some(expr)
+            }
             ExprKind::Variable(version) => self.literals.get(version).copied(),
             ExprKind::Tuple(_) if self.captures.contains_key(&std::ptr::from_ref(expr)) => {
                 Some(expr)
@@ -32,6 +40,7 @@ impl<'a> Trace<'a, '_> {
                     Source::Literal(name) => Source::Stored(
                         expr.ty.canonical_key(),
                         Some(Box::new(crate::analysis::app_env::WrittenAtom {
+                            map_default: None,
                             name,
                             file: expr.span.file.clone(),
                             line: expr.span.line as usize,

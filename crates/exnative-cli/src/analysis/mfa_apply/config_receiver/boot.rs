@@ -97,7 +97,8 @@ impl Analyzer<'_> {
                 ReceiverSource::Setting => Vec::new(),
                 ReceiverSource::Written { .. }
                 | ReceiverSource::Computed { .. }
-                | ReceiverSource::KeywordDefault(_) => continue,
+                | ReceiverSource::MapCandidates(..)
+                | ReceiverSource::LookupDefault(_) => continue,
                 ReceiverSource::Fixed { key, .. } | ReceiverSource::Startup { key, .. } => {
                     vec![key]
                 }

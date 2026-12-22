@@ -16,6 +16,11 @@ pub(crate) struct KeywordNames {
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct KeywordAssignment {
     pub guaranteed: BTreeMap<String, KeywordNames>,
+    // Some only when every assignment puts an atom back into a map
+    // from this setting. A None key can match any atom field.
+    pub map_insertions: Option<BTreeMap<Option<String>, KeywordNames>>,
+    // Presence also matters when the inserted value is not an atom.
+    pub updates_same_map: bool,
     // A computed fetch! can see a key present in only one assignment.
     // None means a list could introduce keys we cannot enumerate.
     pub possible: Option<BTreeMap<String, KeywordNames>>,

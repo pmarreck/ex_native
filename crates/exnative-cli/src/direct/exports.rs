@@ -51,6 +51,7 @@ impl ErlangAttributes {
 
 #[derive(Default)]
 struct Public {
+    library: bool,
     erlang: Option<Rc<ErlangAttributes>>,
     default_exception: bool,
     functions: Vec<(String, usize)>,
@@ -119,6 +120,16 @@ impl Exports {
         self.0.contains_key(module)
     }
 
+    pub(super) fn shadows_library(&self, module: &str) -> bool {
+        self.0
+            .get(module)
+            .is_some_and(|entry| entry.as_ref().is_none_or(|public| !public.library))
+    }
+
+    pub(super) fn record_library(&mut self, module: &ExpandedModule) {
+        self.insert(module, None, true);
+    }
+
     pub(super) fn record(&mut self, module: &ExpandedModule) {
         self.record_source(module, None);
     }
@@ -128,11 +139,21 @@ impl Exports {
         module: &ExpandedModule,
         attributes: Option<Rc<ErlangAttributes>>,
     ) {
+        self.insert(module, attributes, false);
+    }
+
+    fn insert(
+        &mut self,
+        module: &ExpandedModule,
+        attributes: Option<Rc<ErlangAttributes>>,
+        library: bool,
+    ) {
         // An incomplete expansion still shadows the library. Leave queries
         // unresolved in that case. A known empty export list is different.
         self.0.insert(
             module.name.clone(),
             Public::read(module).map(|mut public| {
+                public.library = library;
                 public.erlang = attributes;
                 Rc::new(public)
             }),

@@ -9,6 +9,12 @@ impl Proof<'_> {
         mut normal: Demand,
         handlers: &Demand,
     ) -> Option<Demand> {
+        // If no failure path can observe the setting before replacing
+        // it, only normal execution can carry a write to a later read.
+        // Still visit every read in the protected body in program order.
+        if *handlers == Demand::default() {
+            return self.visit(expr, normal);
+        }
         match &expr.kind {
             ExprKind::Block(items) => {
                 for item in items.iter().rev() {

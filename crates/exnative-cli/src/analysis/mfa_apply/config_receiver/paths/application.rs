@@ -156,6 +156,28 @@ impl Paths {
 }
 
 impl Paths {
+    // The initial application-write join precedes the backwards pass.
+    // Undo both the type and origin contributions of unreachable stores.
+    pub(in super::super) fn restore_fields(
+        &mut self,
+        startup: Self,
+        fields: &std::collections::BTreeSet<(usize, Vec<String>)>,
+    ) {
+        let mut originals = std::collections::BTreeMap::new();
+        for leaf in startup.leaves {
+            let key = (leaf.cell, leaf.keys.clone());
+            if fields.contains(&key) {
+                self.origins.remove(&key);
+                originals.insert(key, leaf);
+            }
+        }
+        for current in &mut self.leaves {
+            if let Some(original) = originals.remove(&(current.cell, current.keys.clone())) {
+                *current = original;
+            }
+        }
+    }
+
     pub(in super::super) fn replace_defaults(
         &mut self,
         fields: std::collections::BTreeSet<(usize, Vec<String>)>,

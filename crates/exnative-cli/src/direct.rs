@@ -11,6 +11,7 @@ mod enumerable;
 mod explain;
 mod exports;
 pub(crate) use explain::{explain, source_aliases};
+mod call_types;
 mod expressions;
 mod float_frames;
 mod function;
@@ -85,6 +86,9 @@ pub(crate) struct References {
     // conflate distinct atoms. A macro may generate calls at the same site.
     calls: BTreeSet<(usize, usize, String)>,
     receivers: BTreeSet<(usize, usize, String)>,
+    // Conditional results can share their enclosing case's diagnostic
+    // location. Retain each alias separately from that source map.
+    result_sites: std::collections::BTreeMap<(usize, usize), (usize, usize)>,
     start_tuples: std::collections::BTreeMap<(usize, usize), (usize, usize)>,
     structs: BTreeSet<(usize, usize, String)>,
 }
@@ -136,7 +140,7 @@ pub(crate) fn compile(path: &Path, actor: bool) -> Result<Compilation, Failure> 
     let (lib, modules) = library::compile()?;
     let mut exports = exports::Exports::default();
     for (_, module) in modules.values() {
-        exports.record(module);
+        exports.record_library(module);
     }
     let mut result = if path.is_dir() {
         project::compile(path, &lib, exports)?
@@ -320,7 +324,7 @@ fn translate(
             .ok_or("missing definitions")?;
         let mut signatures = specs::collect(specs, file, definitions)?;
         refs.module.clone_from(&module.name);
-        let float_calls = float_frames::Calls::collect(definitions);
+        let float_calls = float_frames::Calls::collect(&module.name, definitions);
         refs.reserved.clear();
         for entry in definitions {
             if let Some(signature) = tuple(entry).first()
@@ -403,6 +407,7 @@ fn translate(
             refs.finish_origins();
             functions.push(function);
         }
+        diagnostics.append(&mut refs.call_warnings);
         float_calls.warnings(&functions[first_function..], &mut diagnostics);
         functions.append(&mut refs.lifted);
         if let std::borrow::Cow::Owned(key) = refs.exports.module_id(&module.name) {
@@ -434,6 +439,7 @@ fn translate(
 
 #[derive(Default)]
 struct Lowering {
+    call_warnings: Vec<Diagnostic>,
     argument_sites: receivers::ArgumentSites,
     exports: exports::Exports,
     literal_atoms: BTreeSet<String>,

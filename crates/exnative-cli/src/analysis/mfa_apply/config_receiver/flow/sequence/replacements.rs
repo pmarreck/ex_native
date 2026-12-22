@@ -1,4 +1,4 @@
-use super::{BTreeMap, BTreeSet, List, Side, Site, Source, Usage, Writes};
+use super::{BTreeMap, BTreeSet, Side, Site, Source, Usage, Writes};
 impl Usage {
     // Replace a field only when no read can precede the first write,
     // and a concrete value is known at every reaching write site.
@@ -9,6 +9,7 @@ impl Usage {
         writes: &Writes,
         copied: &BTreeSet<usize>,
         paths: &super::super::Paths,
+        restored: &mut BTreeSet<(usize, Vec<String>)>,
     ) -> BTreeSet<(usize, Vec<String>)> {
         use super::super::super::sources::Key;
         // Copying one field protects that field from pruning. It
@@ -17,9 +18,20 @@ impl Usage {
             copied.contains(&cell)
                 && writes
                     .iter()
-                    .any(|(_, value, _)| match value.copied_root() {
+                    .any(|(target, value, site)| match value.copied_root() {
                         Some(Source::Cell(i, _, keys, _)) if cell == *i => {
                             let fields = value.copied_fields();
+                            // The read of this particular snapshot already
+                            // participates in the backward demand analysis.
+                            if *target == cell
+                                && fields.is_some()
+                                && self
+                                    .lists
+                                    .get(&(cell, site.store))
+                                    .is_some_and(|list| list.forwards(key))
+                            {
+                                return false;
+                            }
                             keys.first()
                                 .or(fields.as_ref())
                                 .is_none_or(|field| field.unresolved() || field.may_read(key))
@@ -115,13 +127,30 @@ impl Usage {
                     && !protects(cell, key)
                     && let Some(sites) = self.reaching.get(&cell)
                 {
+                    // A saved copy can predate an intervening assignment.
+                    // If every reaching write forwards this field unchanged,
+                    // only the original read contributes to the result.
+                    if !sites.is_empty()
+                        && self.startup.get(&cell).is_some_and(|seen| seen.reads(key))
+                        && sites.iter().all(|site| {
+                            self.lists
+                                .get(&(cell, *site))
+                                .is_some_and(|list| list.forwards(key))
+                        })
+                    {
+                        restored.insert((cell, keys));
+                        continue;
+                    }
                     for site in sites {
                         // A complete list either supplies the selected
                         // field itself or removes it. The dynamic write pass
                         // still validates its value for every candidate key.
                         if forwarded.contains(&(cell, *site))
                             || computed.contains(&(cell, *site))
-                            || self.lists.get(&(cell, *site)).is_some_and(List::complete)
+                            || self
+                                .lists
+                                .get(&(cell, *site))
+                                .is_some_and(|list| list.complete() || list.forwards(key))
                             || self
                                 .lists
                                 .get(&(cell, *site))

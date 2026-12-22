@@ -16,11 +16,41 @@ pub enum EnvKey {
 
 #[cfg(feature = "independent")]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MapDefault {
+    pub cell: usize,
+    // None means an unrestricted atom key. A finite map can always miss it.
+    pub keys: Option<BTreeSet<String>>,
+    // Compare identities only during this pass over an immutable graph.
+    // Two lowered fetches can share a source span or a synthetic id.
+    pub read: usize,
+}
+
+#[cfg(feature = "independent")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WrittenAtom {
+    // Set only on this use of an atom as a lookup default. Other uses
+    // of the same source occurrence remain independent.
+    pub map_default: Option<MapDefault>,
     pub name: String,
     pub file: String,
     pub line: usize,
     pub column: usize,
+}
+
+#[cfg(feature = "independent")]
+impl WrittenAtom {
+    pub(in crate::analysis) fn record_map_default(
+        &mut self,
+        cell: usize,
+        keys: Option<&BTreeSet<String>>,
+        read: *const TypedExpr,
+    ) {
+        self.map_default = Some(MapDefault {
+            cell,
+            keys: keys.cloned(),
+            read: read.addr(),
+        });
+    }
 }
 
 /// Each dispatch needs its own evidence, even when several expressions
@@ -74,7 +104,11 @@ pub(in crate::analysis) enum ReceiverSource {
     Setting,
     // This alias is a caller-provided argument, not a configured field.
     #[cfg(feature = "independent")]
-    KeywordDefault(WrittenAtom),
+    LookupDefault(WrittenAtom),
+    // Only a direct read of a new field can propose branches.
+    // Final receiver verification checks every reaching write.
+    #[cfg(feature = "independent")]
+    MapCandidates(String, Option<BTreeSet<String>>),
     Fixed {
         key: String,
         atom: String,

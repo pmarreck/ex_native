@@ -222,7 +222,7 @@ impl Analyzer<'_> {
         {
             return Some(BTreeMap::new());
         }
-        self.shared_map_fields(&members)
+        self.shared_map_fields(&members, None)
     }
 
     pub(super) fn inserted_fields_layout(
@@ -252,7 +252,10 @@ impl Analyzer<'_> {
             };
             return self.shapes.map_literal(*entries, Some(fields), false);
         };
-        let Some(mut fields) = self.complete_map_fields(map) else {
+        // Map.put overwrites this key on every input. The presence
+        // and previous type of that field can differ across variants.
+        let members = self.shapes.alternatives(&map).to_vec();
+        let Some(mut fields) = self.shared_map_fields(&members, Some(&atom)) else {
             return if atom != "__struct__" && self.shapes.excludes_struct_tag(map) {
                 self.shapes.plain_map(storage)
             } else {
@@ -298,24 +301,35 @@ impl Analyzer<'_> {
         value: Type,
     ) -> Type {
         let members = self.shapes.alternatives(&map).to_vec();
-        let known = self.shared_map_fields(&members);
+        let known = self.shared_map_fields(&members, None);
         let distinct_float_keys = members
             .iter()
             .all(|member| self.shapes.has_distinct_float_keys(*member));
         self.replaced_map_layout(entries, known, distinct_float_keys, key, value)
     }
 
-    fn shared_map_fields(&mut self, members: &[Type]) -> Option<BTreeMap<String, Type>> {
-        let (&first, rest) = members.split_first()?;
-        let Some(Shape::Map(_, Some(mut shared))) = self.shapes.get(first).cloned() else {
-            return None;
+    fn shared_map_fields(
+        &mut self,
+        members: &[Type],
+        overwritten: Option<&str>,
+    ) -> Option<BTreeMap<String, Type>> {
+        let fields = |shapes: &crate::shapes::Shapes, member| {
+            let mut result = match shapes.get(member)? {
+                Shape::Map(_, Some(fields)) => fields.clone(),
+                Shape::Map(None, _) if overwritten.is_some() => BTreeMap::new(),
+                _ => return None,
+            };
+            if let Some(key) = overwritten {
+                result.remove(key);
+            }
+            Some(result)
         };
+        let (&first, rest) = members.split_first()?;
+        let mut shared = fields(&self.shapes, first)?;
         // A strict update preserves the keys of every successful input. A fold
         // can widen its accumulator to several layouts of that same key set.
         for &member in rest {
-            let Some(Shape::Map(_, Some(fields))) = self.shapes.get(member).cloned() else {
-                return None;
-            };
+            let fields = fields(&self.shapes, member)?;
             if shared.keys().ne(fields.keys()) {
                 return None;
             }

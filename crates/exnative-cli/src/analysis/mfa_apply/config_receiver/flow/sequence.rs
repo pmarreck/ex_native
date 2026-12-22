@@ -24,6 +24,8 @@ struct Demand {
     every: bool,
     // Only reads before the first write can observe startup fields.
     fields: BTreeSet<Selection>,
+    // Distinguish lookups on snapshots taken on either side of a store.
+    snapshots: BTreeSet<usize>,
     unknown: bool,
 }
 impl Demand {
@@ -33,6 +35,7 @@ impl Demand {
         every: false,
         unknown: true,
         fields: BTreeSet::new(),
+        snapshots: BTreeSet::new(),
     };
     fn reads(&self, field: &str) -> bool {
         self.unknown || self.fields.iter().any(|key| key.may_read(field))
@@ -44,6 +47,7 @@ impl Demand {
         self.every |= other.every;
         self.unknown |= other.unknown;
         self.fields.extend(other.fields);
+        self.snapshots.extend(other.snapshots);
     }
 }
 
@@ -55,6 +59,7 @@ pub(super) struct Usage {
     // caller, including arguments without a traceable source.
     inputs: BTreeMap<Site, BTreeSet<(Site, Option<Site>)>>,
     reaching: BTreeMap<usize, BTreeSet<Site>>,
+    pub(super) inserted: BTreeSet<(usize, Vec<String>)>,
     lists: Lists,
     iterated: BTreeSet<usize>,
     startup: BTreeMap<usize, Demand>,

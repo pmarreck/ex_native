@@ -24,8 +24,19 @@ pub(super) fn merge(current: &mut KeywordAssignment, mut incoming: KeywordAssign
         changed |= names.include(extra);
         true
     });
-    if let Some(known) = &mut current.possible {
-        if let Some(fields) = incoming.possible {
+    changed |= current.updates_same_map && !incoming.updates_same_map;
+    current.updates_same_map &= incoming.updates_same_map;
+    changed |= merge_names(&mut current.possible, incoming.possible);
+    changed | merge_names(&mut current.map_insertions, incoming.map_insertions)
+}
+
+fn merge_names<K: Ord>(
+    current: &mut Option<std::collections::BTreeMap<K, KeywordNames>>,
+    incoming: Option<std::collections::BTreeMap<K, KeywordNames>>,
+) -> bool {
+    let mut changed = false;
+    if let Some(known) = current {
+        if let Some(fields) = incoming {
             for (key, value) in fields {
                 if let Some(existing) = known.get_mut(&key) {
                     changed |= existing.include(value);
@@ -35,7 +46,7 @@ pub(super) fn merge(current: &mut KeywordAssignment, mut incoming: KeywordAssign
                 }
             }
         } else {
-            current.possible = None;
+            *current = None;
             changed = true;
         }
     }
@@ -54,10 +65,13 @@ impl KeywordNames {
 
 impl Analyzer<'_> {
     pub(super) fn remember_fields(&mut self, cell: usize, value: &TypedExpr) {
-        if self.target != Target::Actor {
+        if self.target != Target::Actor && self.initial_map(cell).is_none() {
             return;
         }
-        let mut fields = self.keyword_fields(value).unwrap_or_default();
+        let mut fields = self
+            .map_write(cell, value)
+            .or_else(|| self.keyword_fields(value))
+            .unwrap_or_default();
         // Putting a different field back into the same setting preserves
         // the original key. Other assignments are joined below and can
         // invalidate the guarantee or add alternate names. Keep a loader
@@ -82,6 +96,16 @@ impl Analyzer<'_> {
             previous.non_atoms.remove(name);
             fields.guaranteed.extend(previous.guaranteed);
             fields.non_atoms.extend(previous.non_atoms);
+        }
+        // A later insertion can affect a saved getter without
+        // changing the storage layout. Recheck newly added keys.
+        if fields.map_insertions.as_ref().is_some_and(|updates| {
+            updates.keys().any(|key| {
+                key.as_ref()
+                    .is_none_or(|key| !fields.guaranteed.contains_key(key))
+            })
+        }) {
+            self.env.cells[cell].keyword_read = true;
         }
         let assignments = &mut self.env.cells[cell].keyword_assignments;
         if let Some(current) = assignments {
@@ -184,13 +208,16 @@ impl Analyzer<'_> {
             return None;
         }
         let (list, key) = self.keyword_input(expr)?;
-        let cell = self.written_cell(list)?;
+        let cell = self.written_field(list, Some(key))?;
         self.field_choices(cell, key)?;
         Some((cell, key.clone()))
     }
 
-    pub(in crate::analysis) fn keyword_snapshot(&self, list: &TypedExpr) -> Option<usize> {
-        if self.target != Target::Actor {
+    pub(in crate::analysis) fn keyword_snapshot(
+        &self,
+        list: &TypedExpr,
+    ) -> Option<(usize, BTreeSet<String>)> {
+        if self.target != Target::Actor && !self.map_snapshot_type(list.ty) {
             return None;
         }
         if let ExprKind::Variable(version) = list.kind {
@@ -200,10 +227,23 @@ impl Analyzer<'_> {
                 .read_parameters
                 .keyword_snapshots
                 .get(&version)
-                .copied();
+                .cloned();
+        }
+        if let ExprKind::Call(id, args) = &list.kind
+            && self.lowered.get(id).is_some_and(|f| f.native_keyword_put)
+            && let [input, key, _] = args.as_slice()
+            && let ExprKind::Atom(name) = &key.kind
+        {
+            let (cell, mut replaced) = self.keyword_snapshot(input)?;
+            replaced.insert(name.clone());
+            return Some((cell, replaced));
         }
         let cell = self.direct_keyword_cell(list)?;
-        self.shapes.is_list_domain(list.ty).then_some(cell)
+        (self.shapes.is_list_domain(list.ty)
+            // A write can widen a literal map to a union of maps.
+            // The read still identifies the same configuration cell.
+            || self.map_snapshot_type(list.ty))
+        .then_some((cell, BTreeSet::new()))
     }
 
     fn direct_keyword_cell(&self, list: &TypedExpr) -> Option<usize> {
@@ -226,9 +266,19 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn written_cell(&self, list: &TypedExpr) -> Option<usize> {
-        let cell = self
-            .direct_keyword_cell(list)
-            .or_else(|| self.keyword_snapshot(list))?;
+        self.written_field(list, None)
+    }
+
+    fn written_field(&self, list: &TypedExpr, key: Option<&str>) -> Option<usize> {
+        let cell = if let Some(cell) = self.direct_keyword_cell(list) {
+            cell
+        } else {
+            let (cell, replaced) = self.keyword_snapshot(list)?;
+            if !replaced.is_empty() && key.is_none_or(|name| replaced.contains(name)) {
+                return None;
+            }
+            cell
+        };
         let entry = &self.env.cells[cell];
         let EnvKey::Application(app, setting) = &entry.name else {
             return None;
@@ -252,12 +302,14 @@ impl Analyzer<'_> {
 
     // Keep bounded alternatives available even when a different write
     // is unbounded. Only the final receiver analysis may rule it out.
-    fn field_choices(&self, cell: usize, key: &str) -> Option<KeywordNames> {
+    pub(super) fn field_choices(&self, cell: usize, key: &str) -> Option<KeywordNames> {
         let entry = &self.env.cells[cell];
         let EnvKey::Application(app, setting) = &entry.name else {
             return None;
         };
-        let mut names = if self
+        let mut names = if let Some(names) = self.map_choices(cell, key) {
+            names
+        } else if self
             .project
             .runtime_writes
             .iter()
@@ -338,7 +390,14 @@ impl Analyzer<'_> {
         for (cell, origin) in cells {
             // A later application write can invalidate a startup projection
             // on the next pass, including when the list layout is mixed.
-            if let ReceiverSource::KeywordDefault(site) = origin {
+            if let ReceiverSource::MapCandidates(key, branches) = origin {
+                if providers.is_none() {
+                    providers =
+                        Some(self.check_inserted_branches(cell, key, branches, expr, failure)?);
+                }
+                continue;
+            }
+            if let ReceiverSource::LookupDefault(site) = origin {
                 // On the first pass later assignments may be unknown.
                 // Recheck whether they all supply the requested key.
                 self.env.cells[cell].keyword_read = true;
@@ -443,5 +502,51 @@ impl Analyzer<'_> {
             return Err(self.reject("EXN-CONFIG-MODULE", message, &expr.span));
         }
         Ok(providers)
+    }
+}
+
+impl Analyzer<'_> {
+    // Use the selected field only at the dispatch site. The expression
+    // itself still evaluates with the shared helper's full return layout.
+    pub(in crate::analysis) fn local_keyword_modules(
+        &self,
+        value: &TypedExpr,
+    ) -> Option<BTreeSet<String>> {
+        if self.target != Target::Actor {
+            return None;
+        }
+        if let ExprKind::Variable(version) = value.kind {
+            return self
+                .stack
+                .last()?
+                .read_parameters
+                .local_modules
+                .get(&version)
+                .cloned();
+        }
+        if let ExprKind::MapGetRequired { map, .. } = &value.kind
+            && matches!(map.kind, ExprKind::MapPut { .. })
+        {
+            return self.shapes.exact_atoms(value.ty).cloned();
+        }
+        if let Some(names) = self.optional_map_modules(value) {
+            return Some(names);
+        }
+        let (list, key) = self.keyword_operands(value)?;
+        let keys = self
+            .read_key_choices(key)
+            .or_else(|| self.shapes.exact_atoms(key.ty).cloned())?;
+        let fields = self.keyword_fields(list)?;
+        // Each possible key must select a known atom. In particular a
+        // numeric sibling can never be dropped from a computed choice.
+        let mut modules = BTreeSet::new();
+        for name in keys {
+            let choices = fields.guaranteed.get(&name)?;
+            if choices.unknown || choices.atoms.is_empty() {
+                return None;
+            }
+            modules.extend(choices.atoms.iter().cloned());
+        }
+        (!modules.is_empty()).then_some(modules)
     }
 }

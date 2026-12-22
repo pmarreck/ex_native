@@ -142,7 +142,12 @@ impl Analyzer<'_> {
         #[cfg(feature = "independent")]
         let snapshot = self.keyword_snapshot(value);
         #[cfg(feature = "independent")]
-        let has_fields = keywords.is_some() || snapshot.is_some();
+        let local = self.local_keyword_modules(value);
+        #[cfg(feature = "independent")]
+        let update = self.map_update(value);
+        #[cfg(feature = "independent")]
+        let has_fields =
+            keywords.is_some() || snapshot.is_some() || local.is_some() || update.is_some();
         #[cfg(not(feature = "independent"))]
         let has_fields = false;
         if self.env.cells.is_empty() && !has_fields {
@@ -161,11 +166,17 @@ impl Analyzer<'_> {
             params.remove(version);
             #[cfg(feature = "independent")]
             if index == 0 && steps.is_empty() {
+                if let Some(update) = update {
+                    params.map_updates.insert(version, update);
+                }
                 if let Some(fields) = &keywords {
                     params.keyword_fields.insert(version, fields.clone());
                 }
-                if let Some(cell) = snapshot {
-                    params.keyword_snapshots.insert(version, cell);
+                if let Some(names) = &local {
+                    params.local_modules.insert(version, names.clone());
+                }
+                if let Some(cell) = &snapshot {
+                    params.keyword_snapshots.insert(version, cell.clone());
                 }
             }
             if !sources.is_empty() {
@@ -494,7 +505,20 @@ impl Analyzer<'_> {
 
     fn fixed_keyword(&self, expr: &TypedExpr) -> Option<(usize, String, String)> {
         let (list, key) = self.keyword_input(expr)?;
-        let source = self.pair_list(list)?;
+        let source = self.pair_list(list);
+        #[cfg(feature = "independent")]
+        let source = source.or_else(|| {
+            let (cell, replaced) = self.keyword_snapshot(list)?;
+            if replaced.is_empty() || replaced.contains(key) {
+                return None;
+            }
+            Some(PairSource {
+                cell,
+                offset: 0,
+                end: self.fixed_pairs(cell)?.len(),
+            })
+        });
+        let source = source?;
         let entries = self.fixed_pairs(source.cell)?;
         for pair in entries.get(source.offset..source.end)? {
             let ExprKind::Tuple(fields) = &pair.kind else {

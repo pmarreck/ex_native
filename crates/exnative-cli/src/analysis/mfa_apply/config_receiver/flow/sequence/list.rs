@@ -8,8 +8,17 @@ use std::collections::BTreeSet;
 #[derive(Clone)]
 pub(in super::super) struct List {
     pub(super) single: bool,
+    // A map update proves only the key it inserts. The rest of the
+    // map can have an open layout.
+    pub(super) map_put: Option<MapPut>,
     pub(super) names: Option<BTreeSet<String>>,
     rows: Option<Vec<Row>>,
+}
+
+#[derive(Clone)]
+pub(super) struct MapPut {
+    key: String,
+    inherited: bool,
 }
 
 #[derive(Clone)]
@@ -63,6 +72,7 @@ impl List {
             });
         Self {
             single: items.len() == 1,
+            map_put: None,
             names,
             rows,
         }
@@ -83,9 +93,24 @@ impl List {
             .collect::<Option<_>>()?;
         Some(Self {
             single: false,
+            map_put: None,
             names: Some(names),
             rows: None,
         })
+    }
+
+    pub(super) fn forwards(&self, name: &str) -> bool {
+        self.map_put
+            .as_ref()
+            .is_some_and(|put| put.inherited && put.key != name)
+    }
+    pub(in super::super) fn map_put(key: String, inherited: bool) -> Self {
+        Self {
+            single: false,
+            map_put: Some(MapPut { key, inherited }),
+            names: None,
+            rows: None,
+        }
     }
 
     pub(super) fn complete(&self) -> bool {
@@ -98,5 +123,43 @@ impl List {
         let supplies = |row: &Row| matches!(row, Row::Computed(source) if source == value);
         (demand.first && rows.iter().take_while(visible).any(supplies))
             || (demand.last && rows.iter().rev().take_while(visible).any(supplies))
+    }
+}
+
+impl super::Usage {
+    // A literal replacement or deletion can expose a lookup default
+    // even if the startup value and all field updates preserved the key.
+    pub(in super::super) fn can_remove(&self, cell: usize, key: &str, read: usize) -> bool {
+        self.reaching.get(&cell).is_some_and(|sites| {
+            sites.iter().any(|site| {
+                self.demand
+                    .get(&(cell, *site))
+                    .is_some_and(|d| d.snapshots.contains(&read) && d.reads(key))
+                    && self
+                        .lists
+                        .get(&(cell, *site))
+                        .and_then(|list| list.names.as_ref())
+                        .is_some_and(|names| !names.contains(key))
+            })
+        })
+    }
+
+    // Replacing a startup field alone does not prove presence. A
+    // replacement may omit it, whereas a Map.put establishes the key.
+    pub(in super::super) fn always_inserts(&self, cell: usize, key: &str) -> bool {
+        // Even if every store supplies the key, a conditional path
+        // may read the startup map without performing any store.
+        self.startup
+            .get(&cell)
+            .is_some_and(|before| !before.reads(key))
+            && self.reaching.get(&cell).is_some_and(|sites| {
+                !sites.is_empty()
+                    && sites.iter().all(|site| {
+                        self.lists.get(&(cell, *site)).is_some_and(|list| {
+                            list.map_put.as_ref().is_some_and(|put| put.key == key)
+                                || list.names.as_ref().is_some_and(|names| names.contains(key))
+                        })
+                    })
+            })
     }
 }

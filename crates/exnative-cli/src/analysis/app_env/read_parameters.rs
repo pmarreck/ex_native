@@ -17,6 +17,16 @@ pub(in crate::analysis) struct PairSource {
 }
 pub(in crate::analysis) type PairSources = BTreeMap<Option<String>, PairSource>;
 
+// Preserve a saved Map.put until the store is known. Its complete
+// storage layout alone cannot tell which field the key can replace.
+#[cfg(feature = "independent")]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) struct MapUpdate {
+    pub(in crate::analysis) cell: usize,
+    pub(in crate::analysis) key: crate::shapes::TypeKey,
+    pub(in crate::analysis) value: crate::shapes::TypeKey,
+}
+
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::analysis) struct ReadParameters {
     // Preserve the source setting across helpers that must select a
@@ -30,16 +40,27 @@ pub(in crate::analysis) struct ReadParameters {
     // an atom. Retain only facts about whole, immutable lists.
     #[cfg(feature = "independent")]
     pub(in crate::analysis) keyword_fields: BTreeMap<u32, crate::wire::KeywordAssignment>,
-    /// An immutable whole-list read can outlive a write to its cell.
     #[cfg(feature = "independent")]
-    pub(in crate::analysis) keyword_snapshots: BTreeMap<u32, usize>,
+    pub(in crate::analysis) map_updates: BTreeMap<u32, MapUpdate>,
+    /// A list can outlive a write to its cell. A local Keyword.put
+    /// preserves the snapshot for fields outside the replaced keys.
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) keyword_snapshots: BTreeMap<u32, (usize, BTreeSet<String>)>,
+    // A key selected from an immutable local list may have a much
+    // narrower set of atoms than the list's element layout.
+    #[cfg(feature = "independent")]
+    pub(in crate::analysis) local_modules: BTreeMap<u32, BTreeSet<String>>,
     bindings: BTreeMap<u32, (usize, BTreeSet<String>)>,
 }
 
 impl ReadParameters {
     pub(in crate::analysis) fn is_empty(&self) -> bool {
         #[cfg(feature = "independent")]
-        if !self.keyword_fields.is_empty() || !self.keyword_snapshots.is_empty() {
+        if !self.keyword_fields.is_empty()
+            || !self.keyword_snapshots.is_empty()
+            || !self.map_updates.is_empty()
+            || !self.local_modules.is_empty()
+        {
             return false;
         }
         self.receiver_cells.is_empty()
@@ -53,6 +74,10 @@ impl ReadParameters {
         self.keyword_fields.remove(&target);
         #[cfg(feature = "independent")]
         self.keyword_snapshots.remove(&target);
+        #[cfg(feature = "independent")]
+        self.map_updates.remove(&target);
+        #[cfg(feature = "independent")]
+        self.local_modules.remove(&target);
         self.bindings.remove(&target);
         self.receiver_cells.remove(&target);
         self.pair_fields.remove(&target);
@@ -65,8 +90,16 @@ impl ReadParameters {
             self.keyword_fields.insert(target, fields.clone());
         }
         #[cfg(feature = "independent")]
+        if let Some(&update) = previous.map_updates.get(&source) {
+            self.map_updates.insert(target, update);
+        }
+        #[cfg(feature = "independent")]
         if let Some(cell) = previous.keyword_snapshots.get(&source) {
-            self.keyword_snapshots.insert(target, *cell);
+            self.keyword_snapshots.insert(target, cell.clone());
+        }
+        #[cfg(feature = "independent")]
+        if let Some(names) = previous.local_modules.get(&source) {
+            self.local_modules.insert(target, names.clone());
         }
         if let Some(cells) = previous.receiver_cells.get(&source) {
             self.receiver_cells.insert(target, cells.clone());
@@ -106,7 +139,7 @@ impl Analyzer<'_> {
         let mut parameters = ReadParameters::default();
         let mut groups = BTreeMap::new();
         #[cfg(feature = "independent")]
-        let writes = !function.write_params.is_empty();
+        let writes = !function.write_params.is_empty() || !function.module_params.is_empty();
         #[cfg(not(feature = "independent"))]
         let writes = false;
         if !writes && function.read_params.is_empty() && self.env.cells.is_empty() {
@@ -132,6 +165,18 @@ impl Analyzer<'_> {
                 && let Some(fields) = self.keyword_fields(input)
             {
                 parameters.keyword_fields.insert(version, fields);
+            }
+            #[cfg(feature = "independent")]
+            if function.write_params.contains(&index)
+                && let Some(update) = self.map_update(input)
+            {
+                parameters.map_updates.insert(version, update);
+            }
+            #[cfg(feature = "independent")]
+            if function.module_params.contains(&index)
+                && let Some(names) = self.local_keyword_modules(input)
+            {
+                parameters.local_modules.insert(version, names);
             }
             if !self.env.cells.is_empty() {
                 if function.registration_params.contains(&index)

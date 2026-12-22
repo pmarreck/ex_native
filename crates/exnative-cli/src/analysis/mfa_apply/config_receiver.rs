@@ -13,6 +13,8 @@ mod sources;
 mod startup_keyword;
 #[cfg(feature = "independent")]
 mod written_keyword;
+#[cfg(feature = "independent")]
+mod written_map;
 
 use super::super::{Analyzer, ExprKind, FunctionId, TypedExpr};
 use crate::analysis::app_env::ReceiverSource;
@@ -109,6 +111,11 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Case { clauses, .. } => {
+                #[cfg(feature = "independent")]
+                if let Some(origin) = self.map_origin(expr) {
+                    out.insert(origin);
+                    return;
+                }
                 for clause in clauses {
                     let mut branch = BTreeSet::new();
                     self.module_cells(&clause.body, &mut branch);
@@ -132,7 +139,10 @@ impl Analyzer<'_> {
                                 atom,
                                 direct: false,
                             },
-                            ReceiverSource::Setting | ReceiverSource::KeywordDefault(_) => source,
+                            ReceiverSource::Setting | ReceiverSource::LookupDefault(_) => source,
+                            ReceiverSource::MapCandidates(key, _) => {
+                                ReceiverSource::MapCandidates(key, None)
+                            }
                         };
                         out.insert((cell, source));
                     }
@@ -163,6 +173,10 @@ impl Analyzer<'_> {
                 {
                     out.extend(cells.iter().cloned());
                 }
+            }
+            #[cfg(feature = "independent")]
+            ExprKind::MapGet { .. } | ExprKind::MapGetRequired { .. } => {
+                out.extend(self.map_origin(expr));
             }
             ExprKind::KeywordGet { .. } | ExprKind::Call(..) => {
                 #[cfg(feature = "independent")]
@@ -206,7 +220,7 @@ impl Analyzer<'_> {
                     ));
                 } else if let Some(selection) = self.computed_startup(expr) {
                     if selection.can_default {
-                        out.extend(self.keyword_default(expr));
+                        out.extend(self.lookup_default(expr));
                     }
                     out.extend(selection.keys.into_iter().map(|key| {
                         (
@@ -228,7 +242,7 @@ impl Analyzer<'_> {
                 } else {
                     // A fixed or computed projection above proves the field
                     // exists. A remaining get can return its default.
-                    out.extend(self.keyword_default(expr));
+                    out.extend(self.lookup_default(expr));
                 }
             }
             _ => (),
@@ -236,7 +250,7 @@ impl Analyzer<'_> {
     }
 
     #[cfg(feature = "independent")]
-    fn keyword_default(&self, expr: &TypedExpr) -> Option<(usize, ReceiverSource)> {
+    fn lookup_default(&self, expr: &TypedExpr) -> Option<(usize, ReceiverSource)> {
         let ExprKind::KeywordGet {
             list,
             default: Some(value),
@@ -245,15 +259,20 @@ impl Analyzer<'_> {
         else {
             return None;
         };
-        let ExprKind::Atom(name) = &value.kind else {
-            return None;
-        };
         let cell = self
             .written_cell(list)
             .or_else(|| self.startup_cell(list))?;
+        Self::default_origin(cell, value)
+    }
+    #[cfg(feature = "independent")]
+    fn default_origin(cell: usize, value: &TypedExpr) -> Option<(usize, ReceiverSource)> {
+        let ExprKind::Atom(name) = &value.kind else {
+            return None;
+        };
         Some((
             cell,
-            ReceiverSource::KeywordDefault(crate::analysis::app_env::WrittenAtom {
+            ReceiverSource::LookupDefault(crate::analysis::app_env::WrittenAtom {
+                map_default: None,
                 name: name.clone(),
                 file: value.span.file.clone(),
                 line: value.span.line as usize,
@@ -329,7 +348,8 @@ impl Analyzer<'_> {
                 #[cfg(feature = "independent")]
                 ReceiverSource::Written { .. }
                 | ReceiverSource::Computed { .. }
-                | ReceiverSource::KeywordDefault(_) => continue,
+                | ReceiverSource::MapCandidates(..)
+                | ReceiverSource::LookupDefault(_) => continue,
                 #[cfg(feature = "independent")]
                 ReceiverSource::Startup { .. } => unreachable!("loader validation is deferred"),
                 ReceiverSource::Setting => {

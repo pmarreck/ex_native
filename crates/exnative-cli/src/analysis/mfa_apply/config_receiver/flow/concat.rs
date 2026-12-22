@@ -48,7 +48,7 @@ impl<'a> Trace<'a, '_> {
 
     // A parameter may supply the value. Only literal keys are guaranteed.
     // Follow a single return path and stop at recursion or a branch.
-    fn definite(&self, mut expr: &'a TypedExpr, keys: &mut BTreeSet<String>) {
+    pub(super) fn definite(&self, mut expr: &'a TypedExpr, keys: &mut BTreeSet<String>) {
         let mut seen = BTreeSet::new();
         loop {
             match &expr.kind {
@@ -65,6 +65,16 @@ impl<'a> Trace<'a, '_> {
                 }
                 ExprKind::Block(items) if !items.is_empty() => expr = items.last().unwrap(),
                 ExprKind::Case { clauses, .. } if clauses.len() == 1 => expr = &clauses[0].body,
+                ExprKind::Call(id, args)
+                    if self.functions.get(id).is_some_and(|f| f.native_keyword_put) =>
+                {
+                    if let [_, key, _] = args.as_slice()
+                        && let ExprKind::Atom(name) = &key.kind
+                    {
+                        keys.insert(name.clone());
+                    }
+                    return;
+                }
                 ExprKind::Call(id, _) if seen.insert(id.clone()) => {
                     let Some(function) = self.functions.get(id) else {
                         return;

@@ -305,7 +305,15 @@ pub(super) fn expression(
                                 };
                                 return Ok(Expr { id, span, node });
                             }
-                            super::remote::call(module, name, args, &id, &span, refs)?
+                            let remote = super::remote::call(module, name, args, &id, &span, refs)?;
+                            if let Some(warning) =
+                                super::call_types::map_argument(module, &remote, &span)
+                                && !refs.exports.shadows_library(module)
+                                && !exnative_expander::meta::is_true(meta, "generated")
+                            {
+                                refs.call_warnings.push(warning);
+                            }
+                            remote
                         }
                         Some([target, Term::Atom(name)]) => {
                             let args = refs.operands(args, &id, &span)?;
@@ -344,11 +352,12 @@ pub(super) fn expression(
     if let Some((_, meta, _)) = triple(term) {
         match &mut node {
             Node::Call { name, args, .. } => {
-                refs.argument_sites.locate(meta, name, args, &refs.report)
-            }
-            Node::Assignment { value, .. } if matches!(value.node, Node::List { .. }) => {
                 refs.argument_sites
-                    .locate_assignment(meta, value, &refs.report);
+                    .locate(meta, name, args, &mut refs.report)
+            }
+            Node::Assignment { value, .. } => {
+                refs.argument_sites
+                    .locate_assignment(meta, value, &mut refs.report);
             }
             _ => {}
         }

@@ -17,6 +17,7 @@ pub(crate) fn source_aliases(program: &Program, files: &[References]) -> Vec<ser
         .application_env
         .iter()
         .flat_map(|cell| &cell.written_receivers)
+        .chain(&program.local_dispatch.origins)
         .map(|atom| {
             (
                 atom.file.as_str(),
@@ -74,8 +75,19 @@ pub(crate) fn source_aliases(program: &Program, files: &[References]) -> Vec<ser
                         fact.column,
                         module.as_str(),
                     )) || refs
-                        .receivers
-                        .contains(&(fact.line, fact.column, module.clone()))
+                        .result_sites
+                        .get(&(fact.line, fact.column))
+                        .is_some_and(|&(line, column)| {
+                            written.contains(&(
+                                refs.source.files[fact.file].as_str(),
+                                line,
+                                column,
+                                module.as_str(),
+                            ))
+                        })
+                        || refs
+                            .receivers
+                            .contains(&(fact.line, fact.column, module.clone()))
                         || refs
                             .start_tuples
                             .get(&(fact.line, fact.column))

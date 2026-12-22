@@ -2153,3 +2153,241 @@ the source location of the default argument. Pinned Elixir 1.20.5
 and the independent frontend selected the same location for a bad
 divisor in a direct helper, a forwarding helper and an unused
 default. A valid integer divisor produced no such warning.
+
+### Selecting a local callback
+
+The actor compiler keeps the possible atoms for a guaranteed keyword
+field through local bindings and helper arguments. Only dispatch uses
+this information. A helper returning a mixed list still has the layout
+of the full list. A saved value survives a later replacement.
+
+Match each expanded branch result to its original alias before recording
+the receiver. An equal label, a hidden duplicate and an unused fallback
+remain data. The checks compare the exact source sites and the states
+observed with GenServer.start and :gen_server.start against pinned Mix.
+
+### Computed keys in local lists
+
+A finite choice of keys can supply a callback when every key is
+present and every selected value has a finite set of atom names.
+The test rejects a choice that includes a number. Both outcomes
+of the valid choice print the eager fallback and start the server
+selected by the key. The native actor checks use one, two and four
+workers and compare with pinned Elixir 1.20.5. After an update,
+two different positions can supply the same module atom.
+
+### Local updates that preserve configured callbacks
+
+A local Keyword.put can change retries while keeping the original
+callback. Track the source cell and the set of replaced keys together
+through bindings and arguments. Check a retained key against the same
+application assignments as a direct read. A replaced key can only
+select the local value.
+
+The actor test covers both the original and an updated setting, two
+successive local replacements and equal names in separate branches.
+A saved list still refers to a missing original module even after
+a later application write. A computed module with unrestricted input
+also fails at the callback path. The valid outputs matched pinned
+Elixir at one, two and four workers.
+
+### Required map lookups with computed keys
+
+Map.fetch!/2, :maps.get/2 and :erlang.map_get/2 raise if the key is
+missing. When every possible key is known, only fields that can be
+returned contribute to the result type. Keep the full map layout for
+storage and for exceptions. A numeric field unrelated to the choice
+does not prevent a callback from running. A choice that includes the
+numeric field cannot be used as a module.
+
+The actor checks run both outcomes against pinned Elixir 1.20.5 and
+exercise a rescued KeyError. They check each source occurrence,
+including an equal alias used as a label, and reject an absent module
+at the selected key while permitting the same value as ordinary data.
+
+### Replacing a callback with Map.put
+
+Record a literal map update as proof of the inserted key only. If the
+input is the map read directly or that read has just one use in the
+update, the old field cannot supply the later callback. Keep the
+original field when the input also serves another lookup. Track uses
+in the existing function traversal.
+
+The checks replace a missing callback through both inline and bound
+reads. They reject the missing module if a saved map still supplies it
+or the write only updates a label. Both callbacks in the saved case
+produce the same state as pinned Elixir with one, two and four workers.
+
+### Saved updates and computed map lookups
+
+When a map update passes through a variable, resolve the binding
+before deciding which field it replaces. Carry exact callback choices
+through local lookups of an updated map. A computed Map.get selects
+the possible fields and still evaluates its fallback.
+
+All seven tested paths agree with pinned Elixir 1.20.5. The actor
+checks cover a missing original callback, a local update, and both
+choices of a computed lookup with a numeric sibling. Each runs with
+one, two and four workers and checks the selected source occurrences.
+
+### A runtime key in a map assignment
+
+A map read from a setting can acquire a wider storage layout when the
+application stores a modified copy. Preserve its origin through a union
+of map layouts. For each initially known atom field, join its original
+values with possible replacements from writes to the same setting.
+An unknown key can replace any of them. This proof does not assert
+that the resulting map contains only those keys.
+
+The tests select the original or new callback by changing the key,
+retain both aliases when reading a saved copy, and reject the missing
+original module if it can still reach dispatch. Unrestricted callbacks
+report the selected configuration path. A numeric replacement or a
+read of the unrelated numeric field cannot supply a module.
+
+### Successive map writes and saved callbacks
+
+Use the fields read between stores when deciding whether a module
+can reach a call. Putting a label into a map from the same setting
+forwards the other fields. A map saved before the first write can
+restore the original callback. A read of a different setting or one
+with a default cannot establish this relation.
+
+The actor checks cover both a missing intermediate callback and an
+unrestricted one followed by a definite replacement. They also read
+the intermediate value through a saved map, retain both source
+locations when both values reach a call, and check the state after
+restoring an earlier map with a modified label.
+
+### Computed updates held in variables
+
+Keep the original setting and the key and value types of a Map.put
+through a binding or an argument to a writer. Use these facts only
+when storing back into the same setting. Complete map layouts can merge
+a callback with a numeric field and lose the distinction.
+
+Direct and forwarded forms check both outcomes of the runtime key,
+the original and inserted aliases, a missing original callback and
+an unbounded value. A finite key provides a separate control. The
+actor outputs agree with pinned Elixir 1.20.5.
+
+### Required and optional lookup origins
+
+Check each possible key of a required map lookup against the same
+application assignments as a literal key. Optional lookups can take
+the same path if the selected fields start present and the writes
+preserve them. An unrestricted module written to the callback reports
+the setting and field. The same write to an unrelated label does not
+affect dispatch.
+
+On an immutable configured map, a literal fallback supplies a module
+only if a selected key can be missing. The argument is still evaluated.
+The Erlang three-argument lookup binds its operands in source order
+before passing the key and map to the common lookup. Resolve these
+bindings for the report without changing execution order. Actor tests
+exercise both key outcomes and check the exact alias locations for
+Map.get and :maps.get, with pinned Elixir 1.20.5 as the reference.
+
+A whole-map assignment can remove a previously present callback key.
+For a finite lookup, inspect the selected fields of each possible map.
+A missing field can select the caller's default, including a value
+saved in a variable. An unrelated field can still hold a number or a
+module-shaped atom without becoming a callback candidate.
+
+The actor checks distinguish a missing configured module from a
+missing initializer supplied by the caller. A write to a sibling
+preserves the configuration error. A replacement that drops the key
+lets both Map.get/3 and :maps.get/3 use their defaults. An undefined
+initializer then returns the GenServer startup error observed with
+pinned Elixir 1.20.5.
+
+### Callback keys added after startup
+
+Map.put replaces its field on every successful input. Join the other
+fields if they have the same keys, even if some inputs already contain
+the inserted field. A required lookup can see a write before analysis
+has finished joining the environment layouts. Include that write in
+the candidate set and check the full layout on the next pass.
+
+An unrestricted atom at a selected field reports the application
+setting and key even when the initial map had no such key. A missing
+module and a number have distinct diagnostics. The tests compare
+Map.fetch!, Map.get and :maps.get against pinned Elixir 1.20.5.
+The source report excludes the default only when every reaching write
+supplies the field and no read can still see the old value. Both
+outcomes of a conditional insertion keep their source locations.
+
+### Runtime insertions and saved maps
+
+An update to a map from the same setting can supply a field absent
+at startup. Keep named insertions and insertions with an unknown atom
+key separate. A lookup must include all matching values and, when the
+key may be absent, the caller's default. A numeric field or an unrelated
+input map cannot establish this proof.
+
+For fields absent at startup, the backwards pass can discard stores
+after the last read if every reaching store has a concrete value in
+the trace. A saved map keeps the writes that preceded its read, even
+when dispatch happens later. Check the startup path separately before
+excluding any fallback. The tests exercise repeated reads on both
+sides of a write, missing initializers, and computed insertions that
+either hit or miss the selected key. They compare the output against
+pinned Elixir and check each selected source location.
+
+### Unrestricted values and new callback fields
+
+A new field can receive an unrestricted atom before a definite
+replacement, or after its last read. At a direct lookup, propose
+the finite branches including a possible caller default. Verify
+the choices against the stores that can actually supply that field.
+When every store follows the last read, only the default can apply.
+A saved map that retains the unrestricted atom still fails with
+EXN-CONFIG-MODULE and the path of the new field.
+
+The tests check a late assignment after both a literal lookup and a
+computed insertion, a replacement, a separate field, and a saved read.
+The runnable cases compare the selected aliases and actor output for
+one, two and four workers against pinned Elixir 1.20.5.
+
+### New map fields at apply/3
+
+Native and actor calls share the same history of inserts into a
+configured map. A write after a read cannot change a saved snapshot.
+The output and the receiver aliases agree on both targets for a
+missing module stored after a read and an unrestricted name stored
+after dispatch. Reversing the order of the missing module and the
+read produces the full configuration diagnostic.
+
+Presence is separate from the type of a module. Inserting a number
+at a runtime key can still leave the fallback reachable. If the
+lookup returns that number, apply/3 raises ArgumentError. The tests
+exercise both outcomes and check the fallback alias against a control
+where the numeric key is always present.
+
+A rescue that never observes the setting preserves the ordinary
+sequence of writes on success. When a failure can expose an earlier
+write in the rescue or after recovery, both targets still diagnose
+the missing module at that write. Pinned Elixir attempts to call it
+in both cases and raises UndefinedFunctionError.
+
+### Lookup through a finite set of map keys
+
+A lookup can choose between an initial field and one inserted by
+a write, or between two fields absent at startup. Keep the fallback
+as a possible receiver unless every selected field is present. The
+native and actor tests check both source locations when the startup
+module and the fallback are the same atom. They also cover a missing
+module in a write and an unrestricted name at a computed key.
+
+### Callbacks after deletion and replacement
+
+An update can forward a setting to a later read. If the update itself
+cannot reach any receiver, its single-use input contributes no module.
+A separate read or a saved snapshot retains its own source location.
+A batch replacement can drop a field, and deletion can make the caller
+use a default map. Check which snapshot the replacement reaches before
+marking a lookup default. An unrestricted key can miss a finite map.
+
+The tests compare native and actor calls on both sides of a replacement,
+including the diagnostic for an unavailable startup module. The runtime
+cases agree with pinned Elixir for a new key, a startup key and a miss.

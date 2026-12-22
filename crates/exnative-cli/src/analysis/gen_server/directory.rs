@@ -247,7 +247,23 @@ impl Analyzer<'_> {
         };
         let names = self.shapes.exact_atoms(provider).cloned();
         #[cfg(feature = "independent")]
-        let names = self.configured_server_modules(first, names, failure)?;
+        let names = if matches!(selector, Selector::Module(_))
+            && let Some(selected) = self.local_keyword_modules(first)
+        {
+            let owner = self
+                .stack
+                .last()
+                .expect("server dispatch inside a function");
+            self.env
+                .local_dispatch
+                .uses
+                .entry((owner.instance.clone(), first.id.clone()))
+                .or_default()
+                .extend(selected.iter().cloned());
+            Some(selected)
+        } else {
+            self.configured_server_modules(first, names, failure)?
+        };
         let Some(names) = names else {
             return Err(self.reject("EXN-GENSERVER", failure, &first.span));
         };
@@ -320,8 +336,13 @@ impl Analyzer<'_> {
         // The callback can be a field in a mixed keyword list. Preserve
         // its storage layout and select only proven module values. A via
         // tuple is a registration address, never a callback module.
+        #[cfg(feature = "independent")]
+        let local = self.local_keyword_modules(&module).is_some();
+        #[cfg(not(feature = "independent"))]
+        let local = false;
         if self.literal_module(&module).is_none()
-            && (self.shapes.exact_atoms(module.ty).is_some()
+            && (local
+                || self.shapes.exact_atoms(module.ty).is_some()
                 || cfg!(feature = "independent")
                     && !self.env.cells.is_empty()
                     && self

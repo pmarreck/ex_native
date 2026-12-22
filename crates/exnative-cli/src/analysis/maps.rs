@@ -64,6 +64,21 @@ impl MapsOperation {
 }
 
 impl Analyzer<'_> {
+    // Select the layouts the lookup can actually return. A required
+    // lookup raises when no key matches. Optional lookups add the
+    // fallback separately, including when a known field was removed.
+    pub(super) fn computed_map_field(&mut self, map: Type, key: Type) -> Option<Type> {
+        let names = self.shapes.exact_atoms(key)?;
+        let Shape::Map(_, Some(fields)) = self.shapes.get(map)? else {
+            return None;
+        };
+        let selected: Vec<_> = names
+            .iter()
+            .filter_map(|name| fields.get(name).copied())
+            .collect();
+        (!selected.is_empty()).then(|| self.shapes.union(selected))
+    }
+
     pub(super) fn lower_maps_get_required(
         &mut self,
         adapter: Adapter,
@@ -74,7 +89,8 @@ impl Analyzer<'_> {
         let mut values = Vec::new();
         let mut invalid = Vec::new();
         let mut layouts = Vec::new();
-        for &member in self.shapes.alternatives(&map.ty).iter() {
+        let members = self.shapes.alternatives(&map.ty).to_vec();
+        for member in members {
             match self.shapes.get(member) {
                 Some(Shape::Map(..) | Shape::Struct { .. }) => {
                     has_map = true;
@@ -84,7 +100,17 @@ impl Analyzer<'_> {
                 }
                 _ => return Err(self.reject("EXN-TYPE", "expected a typed map", &map.span)),
             }
-            let access = self.map_field_access(member, &key);
+            let mut access = self.map_field_access(member, &key);
+            // A required lookup raises on a missing key. When the key is
+            // one of several known atoms only the corresponding fields
+            // can contribute to its result. Keep the full storage type
+            // for the actual map lookup and its exception arguments.
+            if !matches!(key.kind, ExprKind::Atom(_))
+                && let Some(super::MapFieldAccess::Map { field, .. }) = &mut access
+                && let Some(selected) = self.computed_map_field(member, key.ty)
+            {
+                *field = selected;
+            }
             if let Some(access) = &access {
                 access.result_fields(&mut values);
             }

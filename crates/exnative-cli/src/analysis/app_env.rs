@@ -12,6 +12,8 @@ mod controller;
 mod lifecycle;
 mod read_keys;
 mod read_parameters;
+#[cfg(feature = "independent")]
+pub(super) use read_parameters::MapUpdate;
 pub(super) use read_parameters::{PairSource, PairSources, ReadParameters};
 mod snapshot;
 
@@ -34,8 +36,19 @@ pub(super) use cell::{DeferredServerModule, WrittenAtom};
 pub use cell::{EnvCell, EnvKey};
 pub(super) use cell::{ReceiverOrigins, ReceiverSource};
 
+// Match a selected local list field to its dispatch expression. Keep
+// ordinary data atoms out of the source role table even when equal.
+#[cfg(feature = "independent")]
+#[derive(Default)]
+pub struct LocalDispatch {
+    pub(super) uses: BTreeMap<(super::FunctionId, String), BTreeSet<String>>,
+    pub origins: BTreeSet<WrittenAtom>,
+}
+
 #[derive(Default)]
 pub struct EnvState {
+    #[cfg(feature = "independent")]
+    pub(super) local_dispatch: LocalDispatch,
     pub(super) read_keys: BTreeMap<(usize, u32), BTreeSet<String>>,
     /// (call depth, variable version) -> possible settings and projections.
     pub(super) origins: BTreeMap<(usize, u32), ReceiverOrigins>,

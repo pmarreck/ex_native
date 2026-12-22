@@ -309,7 +309,18 @@ impl Analyzer<'_> {
         failure: &'static str,
     ) -> Result<Option<BTreeSet<String>>, crate::diagnostic::Diagnostic> {
         use super::{compiled_module, missing_module, unbounded};
-        let Some(fields) = self.written_fields(cell, Some(&keys), true) else {
+        let possible = if let Some(fields) = self.written_fields(cell, Some(&keys), true) {
+            fields.possible
+        } else if keys.iter().all(|key| self.map_choices(cell, key).is_some()) {
+            let mut possible = BTreeMap::new();
+            for key in &keys {
+                let Some(values) = self.field_choices(cell, key) else {
+                    return Ok(None);
+                };
+                possible.insert(key.clone(), values);
+            }
+            possible
+        } else {
             return Ok(None);
         };
         let EnvKey::Application(app, setting) = &self.env.cells[cell].name else {
@@ -325,7 +336,7 @@ impl Analyzer<'_> {
         let mut atoms = BTreeSet::new();
         let mut error = None;
         for k in &keys {
-            let Some(field) = fields.possible.get(k) else {
+            let Some(field) = possible.get(k) else {
                 return Ok(None);
             };
             let path = std::slice::from_ref(k);
@@ -353,7 +364,7 @@ impl Analyzer<'_> {
                     // proof. A fetch! of a removed optional key raises.
                     // All values of a fully covered field already have arms,
                     // even if that field has disappeared at this lookup.
-                    let field = &fields.possible[&key];
+                    let field = &possible[&key];
                     if !field.unknown && field.atoms.is_subset(&branches) {
                         continue;
                     }

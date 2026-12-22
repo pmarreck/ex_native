@@ -37,3 +37,25 @@ and four workers. Preserve these effects and attach a warning to the
 offending call. Compare the warning category and location, with positive
 controls for a valid map and conditions with both outcomes reachable.
 Keep the existing checks on type errors and ordinary compiler warnings.
+
+## Required map lookups
+
+The earlier comparison exposed a missing warning for a list passed
+to Map.fetch!/2. The independent compiler now warns at the call when
+a literal or constructor cannot produce a map. It checks the second
+argument for :erlang.map_get/2 and :maps.get/2. Variables and mixed
+branches are outside this check. A unit test models the same name in
+library and source exports. Only the library entry gets the warning.
+The CLI also accepted a local replacement with a module redefinition
+warning. An imported fetch!/2 produced the expected type warning.
+
+Both independent targets matched the warning sites from Elixir 1.20.5
+for the three calls and a rescued Map.fetch!/2. With warnings treated as
+errors all four programs failed checking. The valid and mixed inputs
+passed. With ordinary warnings the rescued program printed the same
+result on both targets at one, two and four workers.
+
+A separate control checked a private helper forwarding a signed float
+to integer division. Both signs already warned at the same call site in
+Elixir and the independent compiler. A negative integer and a float
+passed to addition remained valid.
