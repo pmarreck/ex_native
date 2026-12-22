@@ -42,7 +42,12 @@ impl Paths {
                     }
                     continue;
                 }
-                self.list_layout(cell, layout.ty(), shapes);
+                self.list_layout(
+                    cell,
+                    layout.ty(),
+                    shapes,
+                    startup.get(&cell).map(Vec::as_slice),
+                );
                 self.written_value(cell, Vec::new(), layout.ty(), shapes, &mut Vec::new());
             }
         }
@@ -50,6 +55,12 @@ impl Paths {
     }
 
     pub(in super::super) fn restore_order(&mut self, cell: usize, order: Vec<String>) {
+        if matches!(
+            self.initial_lists.get(&cell),
+            Some(super::atom_lists::Initial::Pairs(_))
+        ) {
+            self.initial_lists.remove(&cell);
+        }
         self.ordered.insert(cell, order);
     }
 
@@ -94,11 +105,10 @@ impl Paths {
                 continue;
             }
             let names = shapes.exact_atoms(member);
-            if let Some(leaf) = self
-                .leaves
-                .iter_mut()
-                .find(|leaf| leaf.cell == cell && leaf.keys == keys)
-            {
+            let separate = self.written_lists.contains_key(&cell) && keys.len() > 1;
+            if let Some(leaf) = self.leaves.iter_mut().find(|leaf| {
+                leaf.cell == cell && leaf.keys == keys && (!separate || leaf.position.is_none())
+            }) {
                 if let Some(names) = names {
                     if leaf.non_atom || !leaf.atoms.is_empty() {
                         leaf.atoms.extend(names.iter().cloned());

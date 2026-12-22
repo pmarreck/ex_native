@@ -8,6 +8,16 @@ cat >self.ex <<'EX'
 defmodule SelfRequests do
   use GenServer
 
+  defp request do
+    IO.puts("request evaluated")
+    :read
+  end
+
+  defp timeout do
+    IO.puts("timeout evaluated")
+    0
+  end
+
   def main do
     {:ok, pid} = GenServer.start(__MODULE__, self(), name: :self_requests)
     IO.inspect(GenServer.call(pid, :begin))
@@ -27,13 +37,13 @@ defmodule SelfRequests do
   def handle_call(:begin, _from, {owner, n}) do
     pid = self()
     try do
-      GenServer.call(pid, :read, :infinity)
+      GenServer.call(pid, request(), :infinity)
     catch
       :exit, {:calling_self, {GenServer, :call, [^pid, :read, :infinity]}} ->
         IO.puts("pid self-call")
     end
     try do
-      :gen_server.call(:self_requests, :read, 0)
+      :gen_server.call(:self_requests, request(), timeout())
     catch
       :exit, {:calling_self, {:gen_server, :call, [:self_requests, :read, 0]}} ->
         IO.puts("named self-call")
@@ -56,7 +66,10 @@ defmodule SelfRequests do
 end
 EX
 cat >expected <<'TEXT'
+request evaluated
 pid self-call
+request evaluated
+timeout evaluated
 named self-call
 1
 24

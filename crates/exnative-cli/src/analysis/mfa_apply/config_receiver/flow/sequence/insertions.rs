@@ -53,7 +53,7 @@ impl Usage {
             }
             if let Source::Member(key, _, value, Side::Both) = source {
                 if site.caller.is_some()
-                    || matches!(key, Key::Parameter(_))
+                    || matches!(key.key, Key::Parameter(_))
                     || !matches!(value.as_ref(), Source::Stored(_, Some(_)))
                 {
                     return;

@@ -1,10 +1,12 @@
 //! Match the original argument with the expanded call. A conditional
 //! may return several aliases at the same argument position. Keep these
 //! distinct from a bare alias used in a tuple or a direct call.
+mod items;
 use super::{
     Argument, BTreeMap, Flow, Position, References, Term, atom, child_modules, directory_roles,
     is_true, list, position, remote, returns, triple,
 };
+use items::ListSites;
 
 #[derive(Default)]
 pub(super) struct Arguments {
@@ -210,6 +212,7 @@ impl ArgumentSites {
                     pending.extend(clauses.iter().map(|clause| &clause.body))
                 }
                 Node::Block { items } => pending.extend(items.last()),
+                Node::Cond { entries } => pending.extend(entries.iter().map(|(_, body)| body)),
                 Node::Atom { value, .. } => {
                     let span = &result.span;
                     for &alias in aliases {
@@ -282,8 +285,15 @@ impl ArgumentSites {
                 locate_atom(alias, arg, refs);
             }
         } else if let Some(fields) = self.lists.get(key) {
-            if key.name != "=" || matches!(arg.node, Node::List { .. }) {
-                fields.locate(arg, refs);
+            // Assignment can bind a whole list, a single pair or its
+            // map value. Each shape verifies the expanded keys first.
+            fields.locate(arg, refs);
+            // An alternative result can itself be an alias. Only visit
+            // returned values, never tuple fields, keys, or conditions.
+            if let ListSites::Branches(_) = fields
+                && let Some(aliases) = self.branches.get(key)
+            {
+                Self::locate_result(aliases, arg, refs);
             }
         } else if let Node::Case { clauses, .. } = &mut arg.node
             && let Some(sites) = self.branches.get(key)
@@ -332,70 +342,6 @@ fn locate_atom((line, column): Position, arg: &mut crate::wire::Expr, refs: &Ref
     }
 }
 
-// An ordinary list can pass a handler to a writer through List.first
-// or a list pattern. Require the entire expanded list to match before
-// relocating any element. A literal atom has no alias site.
-#[derive(Clone)]
-enum ListSites {
-    Pairs(PairSites),
-    Atoms(Vec<AtomSite>),
-}
-#[derive(Clone)]
-enum AtomSite {
-    Other(FieldKey),
-    Alias(Position),
-}
-impl ListSites {
-    fn read(term: &Term) -> Option<Self> {
-        if let Some(fields) = PairSites::read(term) {
-            return Some(Self::Pairs(fields));
-        }
-        let mut atoms = Vec::new();
-        for item in list(term)? {
-            if let Some((head, meta, _)) = triple(item)
-                && atom(head) == Some("__aliases__")
-            {
-                atoms.push(AtomSite::Alias(position(meta)?));
-            } else {
-                atoms.push(AtomSite::Other(FieldKey::read(item)?));
-            }
-        }
-        atoms
-            .iter()
-            .any(|item| matches!(item, AtomSite::Alias(_)))
-            .then_some(Self::Atoms(atoms))
-    }
-
-    fn locate(&self, arg: &mut crate::wire::Expr, refs: &References) {
-        use crate::wire::Node;
-        let atoms = match self {
-            Self::Pairs(fields) => return fields.locate(arg, refs),
-            Self::Atoms(atoms) => atoms,
-        };
-        let Node::List { items, tail: None } = &mut arg.node else {
-            return;
-        };
-        if items.len() != atoms.len()
-            || !atoms
-                .iter()
-                .zip(items.iter())
-                .all(|(site, item)| match site {
-                    AtomSite::Other(key) => key.matches(item),
-                    AtomSite::Alias(pos) => {
-                        matches!(&item.node,Node::Atom{value,..} if alias_at(*pos,value,refs))
-                    }
-                })
-        {
-            return;
-        }
-        for (site, item) in atoms.iter().zip(items) {
-            if let AtomSite::Alias(pos) = site {
-                locate_atom(*pos, item, refs);
-            }
-        }
-    }
-}
-
 // Validate the whole key sequence at each level. A macro can change
 // the arity or reorder fields. Duplicate keys keep their own positions.
 #[derive(Clone)]
@@ -408,6 +354,7 @@ enum FieldKey {
     Atom(String),
     Variable(Position),
     Call(Position, String, usize),
+    Remote(Position, Position, String, usize),
 }
 #[derive(Clone)]
 enum FieldSite {
@@ -459,7 +406,7 @@ impl PairSites {
                     .fields
                     .iter()
                     .zip(entries.iter())
-                    .all(|((expected, _), (key, _))| expected.matches(key))
+                    .all(|((expected, _), (key, _))| expected.matches(key, refs))
             {
                 for ((_, site), (_, value)) in self.fields.iter().zip(entries) {
                     locate(site, value);
@@ -471,7 +418,7 @@ impl PairSites {
             return;
         };
         if items.len() != self.fields.len() || !self.fields.iter().zip(items.iter()).all(|((expected, _), item)| {
-            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if expected.matches(key)))
+            matches!(&item.node, Node::Tuple { items } if matches!(items.as_slice(), [key, _] if expected.matches(key, refs)))
         }) {
             return;
         }
@@ -522,6 +469,18 @@ impl FieldKey {
                 // A variable key keeps its own position through expansion.
                 // Require that exact occurrence before relocating any value.
                 let (head, meta, context) = triple(key)?;
+                if let Some((receiver, name)) = remote(head) {
+                    let (op, module_meta, _) = triple(receiver)?;
+                    if atom(op) != Some("__aliases__") || is_true(module_meta, "generated") {
+                        return None;
+                    }
+                    return Some(FieldKey::Remote(
+                        position(meta)?,
+                        position(module_meta)?,
+                        name.into(),
+                        list(context)?.len(),
+                    ));
+                }
                 let name = atom(head)?;
                 if let Some(args) = list(context) {
                     FieldKey::Call(position(meta)?, name.into(), args.len())
@@ -532,13 +491,31 @@ impl FieldKey {
             }
         })
     }
-    fn matches(&self, key: &crate::wire::Expr) -> bool {
+    fn matches(&self, key: &crate::wire::Expr, refs: &References) -> bool {
         use crate::wire::Node;
         let site = (key.span.line as usize, key.span.column as usize);
         match (self, &key.node) {
             (FieldKey::Atom(name), Node::Atom { value, .. }) => name == value,
             (FieldKey::Call(original, called, arity), Node::Call { name, args, .. }) => {
                 *original == site && called == name && *arity == args.len()
+            }
+            (
+                FieldKey::Remote(original, receiver, called, arity),
+                Node::Call {
+                    module: Some(module),
+                    name,
+                    args,
+                },
+            ) if *original == site && *arity == args.len() => {
+                // Match the original module at this exact occurrence, including
+                // calls rewritten by the expander to an Erlang built-in.
+                refs.source.modules.keys().any(|source| {
+                    alias_at(*receiver, source, refs)
+                        && ((source.strip_prefix("Elixir.") == Some(module.as_str())
+                            && called == name)
+                            || exnative_expander::rewrite::inline(source, called, *arity)
+                                == Some((module.as_str(), name.as_str())))
+                })
             }
             (FieldKey::Variable(original), Node::Variable { .. }) => *original == site,
             _ => false,

@@ -1,6 +1,7 @@
 //! A computed key can select any field, but cannot outrank an earlier
 //! literal in Keyword.get or a later one in Map.new. Preserve the source
 //! of the corresponding value, including repeated uses of the same atom.
+use super::super::super::paths::RowSource;
 use super::{Demand, ExprKind, Source, TypedExpr};
 use crate::analysis::mfa_apply::config_receiver::sources::Sources;
 use std::collections::BTreeSet;
@@ -308,9 +309,84 @@ impl super::Usage {
         seen
     }
 
+    pub(in super::super) fn deletion_reaches(&self, cell: usize, read: usize) -> bool {
+        self.reaching.get(&cell).is_some_and(|sites| {
+            sites.iter().any(|site| {
+                self.deletes.contains(site)
+                    && self
+                        .demand
+                        .get(&(cell, *site))
+                        .is_some_and(|d| d.snapshots.contains(&read))
+            })
+        })
+    }
+
     pub(in super::super) fn sees_startup(&self, cell: usize, read: usize) -> bool {
         self.startup
             .get(&cell)
             .is_some_and(|d| d.snapshots.contains(&read))
+    }
+}
+impl super::Usage {
+    // A complete empty replacement contributes no rows. Its site still
+    // reaches the read, even though there is no element source to trace.
+    pub(in super::super) fn empty_write(&self, cell: usize, site: super::Site) -> bool {
+        self.lists
+            .get(&(cell, site))
+            .and_then(|list| list.names.as_ref())
+            .is_some_and(BTreeSet::is_empty)
+    }
+
+    // The body of a shared writer has a joined demand, while each
+    // invocation can supply distinct values to different snapshots.
+    pub(in super::super) fn row_store(
+        &self,
+        cell: usize,
+        site: super::super::writes::WriteSite,
+    ) -> RowSource {
+        let caller = site
+            .caller
+            .filter(|id| self.calls.contains_key(&(cell, *id)));
+        RowSource::Store(caller.unwrap_or(site.store))
+    }
+
+    pub(in super::super) fn row_reads(
+        &self,
+        cell: usize,
+    ) -> impl Iterator<Item = (usize, RowSource)> + '_ {
+        let initial = self.startup[&cell]
+            .snapshots
+            .iter()
+            .map(|&read| (read, RowSource::Startup));
+        let stored = self.reaching[&cell].iter().flat_map(move |site| {
+            self.demand[&(cell, *site)]
+                .snapshots
+                .iter()
+                .map(move |&read| (read, RowSource::Store(*site)))
+        });
+        let invocations = self
+            .calls
+            .iter()
+            .filter(move |((target, _), _)| *target == cell)
+            .flat_map(|((_, caller), demand)| {
+                demand
+                    .snapshots
+                    .iter()
+                    .map(move |&read| (read, RowSource::Store(*caller)))
+            });
+        initial.chain(stored).chain(invocations)
+    }
+
+    // A getter may execute on both sides of a store. Only reads that
+    // cannot observe any assignment have a definite startup order.
+    pub(in super::super) fn saved_reads(&self, cell: usize) -> BTreeSet<usize> {
+        let mut reads = self.startup[&cell].snapshots.clone();
+        for site in &self.reaching[&cell] {
+            let Some(demand) = self.demand.get(&(cell, *site)) else {
+                return BTreeSet::new();
+            };
+            reads.retain(|read| !demand.snapshots.contains(read));
+        }
+        reads
     }
 }

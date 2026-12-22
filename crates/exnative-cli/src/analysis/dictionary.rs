@@ -426,6 +426,8 @@ impl Analyzer<'_> {
             application_writes: Default::default(),
             module_receivers: Default::default(),
             element_receivers: Default::default(),
+            #[cfg(feature = "independent")]
+            map_rows: Default::default(),
             keyword_receivers: Default::default(),
             name: key.clone(),
             layout,

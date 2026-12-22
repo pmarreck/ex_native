@@ -63,6 +63,15 @@ impl Source {
                 continue;
             }
             for (value, fields) in paths.copies.get(cell).into_iter().flatten() {
+                // Positional projections already followed a restored
+                // list to its original rows. Replaying it as a keyword
+                // lookup would lose the selected position and getter.
+                if matches!(position, Some(Position::Row(_)))
+                    && paths.row_sources.contains_key(cell)
+                    && matches!(value, Self::Cell(from, None, path, _) if from == cell && path.is_empty())
+                {
+                    continue;
+                }
                 if let Some(fields) = fields
                     && let Some(key) = keys.first().and_then(Selection::literal)
                     && !fields.iter().any(|field| field.may_read(&key))
@@ -103,7 +112,7 @@ impl Source {
         }
         let collected = position == Some(Position::Collected);
         if let Self::Member(name, _, _, side) = self {
-            if field.removed.contains(name)
+            if field.removed.contains(&name.key)
                 || *side == Side::Each
                 || (collected && *side == Side::First)
             {

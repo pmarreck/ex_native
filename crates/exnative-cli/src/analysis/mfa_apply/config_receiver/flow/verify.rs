@@ -32,6 +32,8 @@ impl Program {
         let paths = paths.hydrate(&self.application_env, project.runtime_writes.iter());
         #[cfg(feature = "independent")]
         let paths = writes::include(self, project, paths)?;
+        #[cfg(feature = "independent")]
+        let mut saved = std::collections::BTreeSet::new();
         'receiver: for (((index, path), _site, _proof_cell, _depth), span) in
             receivers(&self.shapes, &self.functions, &paths)
         {
@@ -79,7 +81,11 @@ impl Program {
             }
             let cell = &mut self.application_env[index];
             #[cfg(feature = "independent")]
-            if let Some(sites) = paths.origins.get(&(index, keys.to_vec())) {
+            if !path
+                .position
+                .is_some_and(|row| paths.pair_key(index, row).is_some())
+                && let Some(sites) = paths.origins.get(&(index, keys.to_vec()))
+            {
                 cell.written_receivers.extend(
                     sites
                         .iter()
@@ -88,14 +94,27 @@ impl Program {
                 );
             }
             #[cfg(feature = "independent")]
-            if paths.replaced.contains(&(index, keys.to_vec())) {
+            if paths.replaced.contains(&(index, keys.to_vec()))
+                || (path
+                    .position
+                    .is_some_and(|row| paths.pair_key(index, row).is_some())
+                    && paths.replaced.contains(&(index, Vec::new())))
+            {
                 cell.replaced_defaults.insert(keys.to_vec());
             }
             #[cfg(feature = "independent")]
-            if keys.is_empty()
-                && paths.list_len(index).is_some()
+            if paths.list_len(index).is_some()
                 && let Some(row) = path.position
             {
+                if paths.saved_row(index, row) {
+                    saved.insert((index, keys.to_vec()));
+                } else if paths.row_sources.contains_key(&index)
+                    && paths.pair_key(index, row).is_some()
+                {
+                    // A different getter can retain startup rows in the same
+                    // list. Only a selected startup field owns its alias.
+                    cell.replaced_defaults.insert(keys.to_vec());
+                }
                 paths.record_row(index, row, cell);
             }
             let EnvKey::Application(app, key) = &cell.name else {
@@ -107,6 +126,12 @@ impl Program {
                     unbounded(app, key, keys, paths.unbounded_source(index, path)),
                 )
                 .at(span));
+            }
+            #[cfg(feature = "independent")]
+            if let Some(row) = path.position
+                && paths.is_map_row(index, row)
+            {
+                cell.map_rows.entry(keys.to_vec()).or_default().insert(row);
             }
             if let Some(key) = keys.last() {
                 for row in paths.selected_rows(index, path, key) {
@@ -135,6 +160,11 @@ impl Program {
                 )
                 .at(span));
             }
+        }
+        #[cfg(feature = "independent")]
+        for (index, keys) in saved {
+            // A written pair may share this path with a saved callback.
+            self.application_env[index].replaced_defaults.remove(&keys);
         }
         #[cfg(feature = "independent")]
         for cell in &self.application_env {

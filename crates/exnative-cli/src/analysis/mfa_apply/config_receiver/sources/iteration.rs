@@ -228,7 +228,9 @@ impl Source {
                 return;
             }
             Self::Member(key, _, value, _) => {
-                values.insert(value.as_ref().clone().guarded(field.tests(key)));
+                if !key.removed.contains(&field.key) {
+                    values.insert(value.as_ref().clone().guarded(field.tests(&key.key)));
+                }
                 return;
             }
             _ => (),

@@ -9,6 +9,55 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 impl<'a> Trace<'a, '_> {
+    pub(super) fn environment_read(
+        &mut self,
+        cell: usize,
+        expr: &'a TypedExpr,
+        vars: &BTreeMap<u32, Sources>,
+        subjects: &[Sources],
+    ) -> Sources {
+        for child in expr.children() {
+            self.visit(child, vars, subjects);
+        }
+        #[cfg(feature = "independent")]
+        let site = self.traces_reads(cell).then(|| std::ptr::from_ref(expr));
+        #[cfg(not(feature = "independent"))]
+        let site = None;
+        // get_env/3 eagerly evaluates its default as a case subject.
+        // Save its rows for the absent branch only. Evaluating it again
+        // would duplicate effects and lose the original alias sites.
+        #[cfg(feature = "independent")]
+        if self.writes.is_some()
+            && let ExprKind::EnvRead {
+                absent: Some(absent),
+                ..
+            } = &expr.kind
+            && let ExprKind::CaseValue { subject, steps } = &absent.kind
+            && steps.is_empty()
+            && let Some(default) = subjects.get(*subject)
+        {
+            self.record_default(cell, expr, default);
+        }
+        Sources::from([super::Source::Cell(cell, None, Vec::new(), site)])
+    }
+
+    #[cfg(feature = "independent")]
+    pub(super) fn record_default(&mut self, cell: usize, expr: &TypedExpr, default: &Sources) {
+        if self.writes.is_some() {
+            let read = super::writes::WriteSite {
+                store: std::ptr::from_ref(expr),
+                caller: None,
+            };
+            self.fallbacks.extend(
+                default
+                    .iter()
+                    .filter(|v| matches!(v, Source::Values(..)))
+                    .cloned()
+                    .map(|v| (cell, v, read)),
+            );
+        }
+    }
+
     pub(super) fn lookup_default(
         &mut self,
         expr: &'a TypedExpr,

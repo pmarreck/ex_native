@@ -1,4 +1,5 @@
 use super::{BTreeMap, BTreeSet, Side, Site, Source, Usage, Writes};
+use crate::analysis::mfa_apply::config_receiver::sources::Selection;
 impl Usage {
     // Replace a field only when no read can precede the first write,
     // and a concrete value is known at every reaching write site.
@@ -77,13 +78,22 @@ impl Usage {
                 .lists
                 .get(&(*cell, site.store))
                 .is_some_and(|list| list.single || list.complete())
-                && let Source::Member(Key::Any, _, value, Side::Both) = source
+                && let Source::Member(Selection { key: Key::Any, .. }, _, value, Side::Both) =
+                    source
                 && matches!(value.as_ref(), Source::Stored(..))
             {
                 computed.insert((*cell, site.store));
             }
             if self.reaching.contains_key(cell)
-                && let Source::Member(Key::Literal(key), _, value, side) = source
+                && let Source::Member(
+                    Selection {
+                        key: Key::Literal(key),
+                        ..
+                    },
+                    _,
+                    value,
+                    side,
+                ) = source
                 && !protects(*cell, key)
                 && matches!(value.as_ref(), Source::Stored(..))
                 && self.allows(*cell, *site, Side::Both)

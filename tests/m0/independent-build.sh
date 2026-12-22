@@ -1,8 +1,11 @@
 # Sourced in a single independentTest sandbox. Each generated application
 # has the same package and binary names. Share dependency artifacts, but
 # require a new application from this manifest before saving its binary.
+# Pin the cache to this sandbox before fixture scripts change directory.
+# The fixtures run serially. The manifest and private copies remain local.
+export EXN_INDEPENDENT_ARTIFACTS="$PWD/cargo-target"
 build_independent_program() {
-  local package=$1 artifacts="$PWD/cargo-target"
+  local package=$1 artifacts="$EXN_INDEPENDENT_ARTIFACTS"
   local binary="$artifacts/debug/exnative-application"
   # Each fixture requires a fresh application. Keep Cargo's shared
   # dependencies, but skip rustc's per-application incremental cache.

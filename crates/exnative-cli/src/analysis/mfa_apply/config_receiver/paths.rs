@@ -6,8 +6,11 @@ mod application;
 #[cfg(feature = "independent")]
 mod atom_lists;
 #[cfg(feature = "independent")]
+pub(super) use atom_lists::{PairKey, RowSource, RowSources};
+#[cfg(feature = "independent")]
 mod nested;
 mod optional;
+mod selection;
 use crate::analysis::{EnvCell, EnvKey, ExprKind, TypedExpr};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +48,15 @@ pub(super) struct Paths {
     #[cfg(feature = "independent")]
     pub(super) max_list: usize,
     #[cfg(feature = "independent")]
+    pub(super) row_sources: std::collections::BTreeMap<usize, RowSources>,
+    #[cfg(feature = "independent")]
+    pub(super) saved_reads: std::collections::BTreeMap<usize, std::collections::BTreeSet<usize>>,
+    #[cfg(feature = "independent")]
+    pub(super) boot_set: std::collections::BTreeSet<usize>,
+    #[cfg(feature = "independent")]
+    // A helper may supply an unrestricted pair key after substitution.
+    pub(super) pending_pairs: std::collections::BTreeSet<usize>,
+    #[cfg(feature = "independent")]
     pub(super) replaced: std::collections::BTreeSet<(usize, Vec<String>)>,
     #[cfg(feature = "independent")]
     pub(super) origins: std::collections::BTreeMap<
@@ -61,7 +73,7 @@ pub(super) struct Paths {
     #[cfg(feature = "independent")]
     pub(super) required: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>>,
     #[cfg(feature = "independent")]
-    atom_lists: std::collections::BTreeMap<usize, Vec<String>>,
+    initial_lists: std::collections::BTreeMap<usize, atom_lists::Initial>,
     #[cfg(feature = "independent")]
     written_lists: std::collections::BTreeMap<usize, Vec<atom_lists::Row>>,
     optional: std::collections::BTreeMap<usize, optional::Orders>,
@@ -126,7 +138,10 @@ impl Paths {
             // the old field only on its first occurrence in this call.
             // Later duplicates belong to the same incoming list.
             if keys.is_empty() {
-                self.atom_lists.remove(&cell);
+                if !write.optional {
+                    self.boot_set.insert(cell);
+                }
+                self.initial_lists.remove(&cell);
                 fields.clear();
                 group =
                     (!write.optional && matches!(write.value, BootValue::Keyword)).then_some(cell);
@@ -269,17 +284,7 @@ impl Paths {
                     self.max_list = self.max_list.max(items.len());
                 }
                 #[cfg(feature = "independent")]
-                if keys.is_empty()
-                    && !items.is_empty()
-                    && let Some(atoms) = items
-                        .iter()
-                        .map(|item| match &item.kind {
-                            ExprKind::Atom(name) => Some(name.clone()),
-                            _ => None,
-                        })
-                        .collect::<Option<Vec<_>>>()
-                {
-                    self.atom_lists.insert(cell, atoms);
+                if keys.is_empty() && self.collect_list(cell, items) {
                     return;
                 }
                 // Retain order only for complete keyword settings. An
@@ -350,70 +355,6 @@ impl Paths {
         } else {
             "config/runtime.exs"
         }
-    }
-
-    // A keyword lookup selects the first matching entry. Collectors
-    // carry the position of the specific pair they consumed.
-    pub(super) fn position(&self, index: usize, path: Path) -> Option<usize> {
-        path.position.or_else(|| {
-            let first = self.keys(path).first()?;
-            self.ordered_keys(index)?
-                .iter()
-                .position(|key| key == first)
-        })
-    }
-
-    // A merged list can contain earlier, unrelated keys. Count only
-    // other occurrences of this field, starting at the winning write.
-    pub(super) fn duplicate(&self, index: usize, path: Path) -> Option<usize> {
-        let keys = self.ordered_keys(index)?;
-        let row = self.position(index, path)?;
-        let key = keys.get(row)?;
-        let rank = keys[row + 1..].iter().filter(|k| *k == key).count();
-        (rank > 0 || keys[..row].contains(key)).then_some(rank)
-    }
-
-    pub(super) fn orders(&self, cell: usize, prefix: &[String]) -> Option<Vec<&[String]>> {
-        if !prefix.is_empty() {
-            return Some(
-                self.nested
-                    .get(&cell)?
-                    .get(prefix)?
-                    .keys
-                    .iter()
-                    .map(Vec::as_slice)
-                    .collect(),
-            );
-        }
-        if let Some(variants) = self.optional.get(&cell) {
-            return Some(variants.keys.iter().map(Vec::as_slice).collect());
-        }
-        Some(vec![self.ordered_keys(cell)?])
-    }
-
-    pub(super) fn selected_rows(
-        &self,
-        cell: usize,
-        path: Path,
-        key: &str,
-    ) -> Vec<(Option<bool>, usize)> {
-        if let [prefix @ .., _] = self.keys(path)
-            && !prefix.is_empty()
-        {
-            return self
-                .nested
-                .get(&cell)
-                .and_then(|group| group.get(prefix))
-                .map(|orders| orders.selected(key, path.position))
-                .unwrap_or_default();
-        }
-        if let Some(variants) = self.optional.get(&cell) {
-            return variants.selected(key, path.position);
-        }
-        self.duplicate(cell, path)
-            .map(|rank| (None, rank))
-            .into_iter()
-            .collect()
     }
 
     pub fn atoms(&self, index: usize, path: Path) -> Option<&[String]> {

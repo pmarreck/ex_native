@@ -14,7 +14,95 @@ pub(super) fn direct_getter(body: &TypedExpr) -> Option<usize> {
     }
 }
 
+// A bounded app/key lookup can lower to a single arm guarded by
+// exact atom checks. All effects still occur in the caller's arguments.
+// Multiple arms do not prove a unique configuration cell.
+#[cfg(feature = "independent")]
+pub(super) fn snapshot_getter(body: &TypedExpr) -> Option<usize> {
+    use super::ExprKind;
+    use crate::analysis::{Comparison, MatchCheck};
+    let ExprKind::Case {
+        subjects, clauses, ..
+    } = &body.kind
+    else {
+        return direct_getter(body);
+    };
+    let [clause] = clauses.as_slice() else {
+        return None;
+    };
+    if !clause.guards.is_empty()
+        || !clause.bindings.is_empty()
+        || !subjects
+            .iter()
+            .all(|value| matches!(value.kind, ExprKind::Variable(_) | ExprKind::Atom(_)))
+    {
+        return None;
+    }
+    for check in &clause.checks {
+        let MatchCheck::Predicate(test) = check else {
+            return None;
+        };
+        let ExprKind::Compare(Comparison::ExactEqual, left, right) = &test.kind else {
+            return None;
+        };
+        if !matches!(&left.kind, ExprKind::CaseValue { steps, .. } if steps.is_empty())
+            || !matches!(right.kind, ExprKind::Atom(_))
+        {
+            return None;
+        }
+    }
+    if matches!(&clause.body.kind, ExprKind::EnvRead { absent: Some(value), .. }
+        if matches!(value.kind, ExprKind::CaseValue { .. }))
+    {
+        return None;
+    }
+    direct_getter(&clause.body)
+}
+
+// get_env/3 evaluates its argument before the read. A helper whose
+// only subject is a parameter can use the caller's already evaluated
+// value without moving a read across effects in the helper body.
+#[cfg(feature = "independent")]
+pub(super) fn forwarded_default(body: &TypedExpr) -> Option<(usize, &TypedExpr)> {
+    use super::ExprKind;
+    let ExprKind::Case {
+        subjects, clauses, ..
+    } = &body.kind
+    else {
+        return None;
+    };
+    let ([input], [clause]) = (subjects.as_slice(), clauses.as_slice()) else {
+        return None;
+    };
+    if !matches!(input.kind, ExprKind::Variable(_))
+        || !clause.guards.is_empty()
+        || !clause.checks.is_empty()
+        || !clause.bindings.is_empty()
+    {
+        return None;
+    }
+    let cell = direct_getter(&clause.body)?;
+    if let ExprKind::EnvRead {
+        absent: Some(value),
+        ..
+    } = &clause.body.kind
+        && matches!(&value.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
+    {
+        return Some((cell, input));
+    }
+    None
+}
+
 impl<'a> Trace<'a, '_> {
+    #[cfg(feature = "independent")]
+    pub(super) fn traces_reads(&self, cell: usize) -> bool {
+        // Reuse the same getter identities in the final receiver pass
+        // when an earlier snapshot has its own keyword order.
+        self.writes.is_some()
+            || self.paths.saved_reads.contains_key(&cell)
+            || self.paths.row_sources.contains_key(&cell)
+    }
+
     // Identify a snapshot taken on entry. A wrapper with no arguments
     // can forward its callee's read at the same point. Do not move reads
     // across argument evaluation or an earlier statement in the body.
@@ -214,12 +302,28 @@ impl<'a> Trace<'a, '_> {
             result.extend(pair(1, without(roots.clone(), keys)));
             return result;
         }
+        #[cfg(feature = "independent")]
+        if let Some(f) = self.functions.get(id)
+            && let Some((cell, input)) = forwarded_default(&f.body)
+            && self.traces_reads(cell)
+            && let super::ExprKind::Variable(version) = input.kind
+            && let Some(index) = f.params.iter().position(|(v, _)| *v == version)
+            && let Some(default) = args.get(index)
+        {
+            self.record_default(cell, expr, default);
+            return Sources::from([super::Source::Cell(
+                cell,
+                None,
+                Vec::new(),
+                Some(std::ptr::from_ref(expr)),
+            )]);
+        }
         // Attribute a direct getter's snapshot to its invocation. The
         // same getter can read different fields on either side of a write.
         #[cfg(feature = "independent")]
-        if self.writes.is_some()
-            && let Some(f) = self.functions.get(id)
-            && let Some(cell) = direct_getter(&f.body)
+        if let Some(f) = self.functions.get(id)
+            && let Some(cell) = snapshot_getter(&f.body)
+            && self.traces_reads(cell)
         {
             return Sources::from([super::Source::Cell(
                 cell,
@@ -229,7 +333,7 @@ impl<'a> Trace<'a, '_> {
             )]);
         }
         #[cfg(feature = "independent")]
-        let projection = self.writes.as_ref().and_then(|_| self.projected_read(id));
+        let projection = std::cell::OnceCell::new();
         callee
             .into_iter()
             .flat_map(|summary| &summary.returned)
@@ -238,7 +342,8 @@ impl<'a> Trace<'a, '_> {
                 let returned;
                 #[cfg(feature = "independent")]
                 let s = if let super::Source::Cell(cell, position, keys, Some(site)) = s
-                    && projection == Some(*site)
+                    && self.traces_reads(*cell)
+                    && *projection.get_or_init(|| self.projected_read(id)) == Some(*site)
                 {
                     returned = super::Source::Cell(
                         *cell,

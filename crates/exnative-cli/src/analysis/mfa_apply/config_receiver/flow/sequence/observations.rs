@@ -89,7 +89,9 @@ pub(super) fn snapshot<'a>(
                 expr = list;
             }
             _ => {
-                let cell = super::super::calls::direct_getter(expr)?;
+                let cell = super::super::calls::snapshot_getter(expr).or_else(|| {
+                    super::super::calls::forwarded_default(expr).map(|(cell, _)| cell)
+                })?;
                 return Some((cell, caller.unwrap_or(std::ptr::from_ref(expr))));
             }
         }

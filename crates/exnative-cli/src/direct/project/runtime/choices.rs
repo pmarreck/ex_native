@@ -516,32 +516,5 @@ impl SettingSites {
 
 // A row may be an alias itself or a pair containing one. The
 // evaluated atoms alone cannot distinguish two occurrences of one name.
-fn element_sites(
-    locals: &Locals,
-    value: &Term,
-) -> BTreeMap<(usize, usize), (usize, Option<usize>)> {
-    let mut sites = BTreeMap::new();
-    if locals.build_settings
-        && let Some(items) = list(value)
-    {
-        for (row, pair) in items.iter().enumerate() {
-            if let Some((op, meta, _)) = triple(pair)
-                && atom(op) == Some("__aliases__")
-                && let Some(site) = crate::direct::receivers::position(meta)
-            {
-                sites.insert(site, (row, None));
-                continue;
-            }
-            let [left, right] = tuple(pair) else { continue };
-            for (column, term) in [left, right].into_iter().enumerate() {
-                if let Some((op, meta, _)) = triple(term)
-                    && atom(op) == Some("__aliases__")
-                    && let Some(site) = crate::direct::receivers::position(meta)
-                {
-                    sites.insert(site, (row, Some(column)));
-                }
-            }
-        }
-    }
-    sites
-}
+mod elements;
+use elements::element_sites;

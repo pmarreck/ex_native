@@ -53,6 +53,8 @@ struct Summary<'a> {
     #[cfg(feature = "independent")]
     writes: writes::Writes,
     #[cfg(feature = "independent")]
+    fallbacks: writes::Writes,
+    #[cfg(feature = "independent")]
     lists: sequence::Lists,
     receivers: Receivers<'a>,
 }
@@ -61,6 +63,8 @@ struct Trace<'a, 'b> {
     owner: &'a FunctionId,
     #[cfg(feature = "independent")]
     writes: Option<writes::Writes>,
+    #[cfg(feature = "independent")]
+    fallbacks: writes::Writes,
     #[cfg(feature = "independent")]
     lists: sequence::Lists,
     #[cfg(feature = "independent")]
@@ -233,14 +237,7 @@ impl<'a> Trace<'a, '_> {
             ExprKind::EnvRead { cell, present, .. }
                 if matches!(present.kind, ExprKind::EnvValue) =>
             {
-                for child in expr.children() {
-                    self.visit(child, vars, subjects);
-                }
-                #[cfg(feature = "independent")]
-                let site = self.writes.as_ref().map(|_| std::ptr::from_ref(expr));
-                #[cfg(not(feature = "independent"))]
-                let site = None;
-                Sources::from([Source::Cell(*cell, None, Vec::new(), site)])
+                self.environment_read(*cell, expr, vars, subjects)
             }
             ExprKind::Maps {
                 operation: MapsOperation::List(MapPart::Entries),
@@ -457,6 +454,8 @@ impl<'a> Trace<'a, '_> {
                 }
                 last
             }
+            #[cfg(feature = "independent")]
+            ExprKind::Cond(clauses) => self.trace_cond(clauses, vars, subjects),
             ExprKind::Case {
                 subjects: inputs,
                 module_subject,

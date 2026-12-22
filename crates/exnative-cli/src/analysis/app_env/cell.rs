@@ -92,6 +92,9 @@ pub struct EnvCell {
     pub keyword_receivers: BTreeMap<Vec<String>, BTreeSet<(Option<bool>, usize)>>,
     /// Only the exact field used for dispatch counts, even with repeated atoms.
     pub element_receivers: BTreeMap<(usize, Option<usize>), String>,
+    /// A literal list can contain several maps with the same key path.
+    #[cfg(feature = "independent")]
+    pub map_rows: BTreeMap<Vec<String>, BTreeSet<usize>>,
     pub name: EnvKey,
     /// Storage layout: the configured value and every stored value.
     pub layout: Type,

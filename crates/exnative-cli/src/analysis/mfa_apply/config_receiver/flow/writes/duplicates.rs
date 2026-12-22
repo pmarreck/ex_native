@@ -1,5 +1,6 @@
 //! Track the first and last occurrences of repeated keyword entries.
-use super::{BTreeSet, Key, Side, Source, Sources};
+use super::{BTreeSet, Side, Source, Sources};
+use crate::analysis::mfa_apply::config_receiver::sources::{Key, Selection};
 // Fold in both directions only for lists containing repeated literal
 // atom keys. Retain the endpoints through parameter substitution.
 pub(in super::super) fn duplicates(
@@ -22,7 +23,7 @@ pub(in super::super) fn duplicates(
     if repeated.is_empty() {
         return;
     }
-    let duplicate = |value: &Source| matches!(value, Source::Member(Key::Literal(name), ..) if repeated.contains(name));
+    let duplicate = |value: &Source| matches!(value, Source::Member(Selection { key: Key::Literal(name), .. }, ..) if repeated.contains(name));
     let mut last = Sources::new();
     for (keys, fields) in entries {
         // The list can arrive through an argument or contain one. Carry

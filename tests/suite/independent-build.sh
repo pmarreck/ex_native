@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the actual sandbox build helper with a controlled Cargo stream.
 set -euo pipefail
+export sandbox_root=$PWD
 source "$1"
 mkdir cargo-fixture
 cd cargo-fixture
@@ -17,7 +18,7 @@ cargo() {
     shift
   done
   test "$manifest" = "$project/Cargo.toml"
-  test "$artifacts" = "$PWD/cargo-target"
+  test "$artifacts" = "$sandbox_root/cargo-target"
   program="$artifacts/debug/exnative-application"
   mkdir -p "$artifacts/debug"
   printf '%s\n' "$project" >"$program"
@@ -47,6 +48,21 @@ for project in first second stale foreign wrong none duplicate; do
       ;;
   esac
 done
+
+# A sibling project must reuse dependencies and still build its own
+# binary even though the invocation changes working directory again.
+(
+  cd "$sandbox_root"
+  mkdir other-fixture
+  cd other-fixture
+  mkdir third
+  project=third CARGO_INCREMENTAL=1 bash -euo pipefail -c '
+    build_independent_program "$project"
+    test "$CARGO_INCREMENTAL" = 1
+  '
+  printf 'third\n' | cmp - third/target/debug/exnative-application
+)
+printf 'third\n' | cmp - "$sandbox_root/cargo-target/debug/exnative-application"
 
 # Later builds overwrite the shared binary. Neither private copy may change.
 for project in first second; do

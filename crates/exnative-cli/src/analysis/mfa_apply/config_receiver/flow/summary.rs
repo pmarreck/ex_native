@@ -52,6 +52,8 @@ pub(super) fn summaries<'a>(
                 #[cfg(feature = "independent")]
                 lists: BTreeMap::new(),
                 #[cfg(feature = "independent")]
+                fallbacks: Default::default(),
+                #[cfg(feature = "independent")]
                 item: Default::default(),
                 #[cfg(feature = "independent")]
                 for_source: Default::default(),
@@ -92,6 +94,8 @@ pub(super) fn summaries<'a>(
                 callers.entry(dependency).or_default().insert(id);
             }
             let receivers = trace.receivers;
+            #[cfg(feature = "independent")]
+            let fallbacks = trace.fallbacks;
             #[cfg(feature = "independent")]
             let (writes, lists, mut sent, transfers) = (
                 trace.writes,
@@ -177,6 +181,7 @@ pub(super) fn summaries<'a>(
             #[cfg(feature = "independent")]
             if let Some(writes) = writes {
                 summary.lists.extend(lists);
+                summary.fallbacks.extend(fallbacks);
                 let previous = summary.writes.len();
                 summary.writes.extend(writes);
                 changed |= previous != summary.writes.len();

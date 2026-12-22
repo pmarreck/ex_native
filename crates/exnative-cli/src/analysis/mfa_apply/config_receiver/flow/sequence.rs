@@ -65,6 +65,7 @@ pub(super) struct Usage {
     reaching: BTreeMap<usize, BTreeSet<Site>>,
     pub(super) inserted: BTreeSet<(usize, Vec<String>)>,
     pub(super) atom_stores: BTreeMap<usize, Vec<crate::analysis::Type>>,
+    deletes: BTreeSet<Site>,
     lists: Lists,
     iterated: BTreeSet<usize>,
     startup: BTreeMap<usize, Demand>,
@@ -88,7 +89,8 @@ impl Usage {
     // Whole-row reads have no field selector and set unknown. Retain
     // startup rows if even one such read can precede the first write.
     pub(super) fn list_sites(&self, cell: usize) -> Option<(&BTreeSet<Site>, bool)> {
-        Some((self.reaching.get(&cell)?, self.startup.get(&cell)?.unknown))
+        let startup = self.startup.get(&cell)?;
+        Some((self.reaching.get(&cell)?, startup.unknown || startup.every))
     }
     fn record(&mut self, cell: usize, expr: &TypedExpr, after: Demand) {
         self.demand
@@ -340,6 +342,19 @@ impl<'a> Proof<'a> {
                 for arg in args.iter().rev() {
                     after = self.visit(arg, after)?;
                 }
+            }
+            ExprKind::Cond(clauses) => {
+                // A failed condition flows to the next test. A matching
+                // body flows directly to the continuation of the cond.
+                let mut rest = Demand::default();
+                for (test, body) in super::clauses::conditions(&self.program.shapes, clauses).rev()
+                {
+                    if let Some(body) = body {
+                        rest.add(self.visit(body, after.clone())?);
+                    }
+                    rest = self.visit(test, rest)?;
+                }
+                after = rest;
             }
             ExprKind::Case {
                 subjects, clauses, ..

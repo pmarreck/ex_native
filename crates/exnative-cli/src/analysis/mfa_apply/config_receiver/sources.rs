@@ -9,6 +9,7 @@ mod copies;
 mod iteration;
 #[cfg(feature = "independent")]
 pub(super) mod projection;
+mod receivers;
 mod updates;
 use super::paths::{Path, Paths};
 use crate::shapes::TypeKey;
@@ -94,7 +95,7 @@ pub(super) enum Source {
         fallback: Box<Source>,
     },
     TupleField(usize, Option<TypeKey>, Box<Source>),
-    Member(Key, TypeKey, Box<Source>, Side),
+    Member(Selection, TypeKey, Box<Source>, Side),
     Guarded(BTreeSet<Test>, Box<Source>),
     // A put prepends a pair. Deleting a key only removes pairs.
     Without(Box<Source>, BTreeSet<Key>, bool),
@@ -120,7 +121,7 @@ pub(super) enum Operation {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Selection {
-    key: Key,
+    pub(super) key: Key,
     removed: BTreeSet<Key>,
 }
 
@@ -178,11 +179,14 @@ impl Source {
         match &mut result {
             #[cfg(feature = "independent")]
             Self::Member(_, _, _, Side::Last | Side::Each) => Self::Unknown,
-            Self::Member(name, _, value, _) => {
+            Self::Member(field, _, value, _) => {
+                if field.removed.contains(&key) {
+                    return Self::Unknown;
+                }
                 value
                     .as_ref()
                     .clone()
-                    .guarded([Test(name.clone(), key, true)])
+                    .guarded([Test(field.key.clone(), key, true)])
             }
             Self::Guarded(tests, value) => value
                 .project_without(key, removed, paths)
@@ -307,21 +311,22 @@ impl Source {
                     })
                     .collect();
             }
-            Self::Member(key, layout, value, side) => {
-                let keys = match key {
+            Self::Member(field, layout, value, side) => {
+                let keys = match &field.key {
                     Key::Parameter(i) => args[*i].clone(),
                     Key::Literal(name) => Sources::from([Self::Literal(name.clone())]),
                     Key::Any => Sources::from([Self::Unknown]),
                 };
-                return insert(
+                let values = insert(
                     Sources::new(),
                     &keys,
                     value.resolve_with(args, paths, resolve),
                     *layout,
-                )
-                .into_iter()
-                .map(|v| v.on_side(*side))
-                .collect();
+                );
+                return exclude(values, resolve_removed(&field.removed, args), false)
+                    .into_iter()
+                    .map(|v| v.on_side(*side))
+                    .collect();
             }
             Self::TupleField(position, layout, source) => {
                 return tuple_field(
@@ -344,66 +349,6 @@ impl Source {
             };
         }
         roots
-    }
-
-    fn direct_receivers(&self, paths: &Paths) -> BTreeSet<(usize, Path)> {
-        let (index, keys) = match self {
-            Self::Via(directory) => return directory.direct_receivers(paths),
-            Self::Cell(index, _, keys, _) => (index, keys.as_slice()),
-            Self::Entry(index, name, keys) => match keys.split_first() {
-                Some((
-                    Selection {
-                        key: Key::Literal(key),
-                        ..
-                    },
-                    rest,
-                )) if key == name => (index, rest),
-                Some((
-                    Selection {
-                        key: Key::Any,
-                        removed,
-                    },
-                    rest,
-                )) if !removed.contains(&Key::Literal(name.clone())) => (index, rest),
-                _ => return BTreeSet::new(),
-            },
-            _ => return BTreeSet::new(),
-        };
-        let mut start = Path::default();
-        if let Self::Cell(_, position, _, _) = self {
-            match position {
-                Some(Position::Row(i)) => start.position = Some(*i),
-                Some(Position::Collected) => start.collected = true,
-                #[cfg(feature = "independent")]
-                Some(Position::Every) => (),
-                None => (),
-            }
-        }
-        let mut current = BTreeSet::from([start]);
-        for key in keys {
-            let mut next = BTreeSet::new();
-            for prefix in current {
-                match &key.key {
-                    Key::Literal(name) => {
-                        next.extend(paths.append(prefix, std::slice::from_ref(name)))
-                    }
-                    Key::Any => paths.children(*index, prefix, &mut next),
-                    // The callee has no concrete receiver until the
-                    // caller resolves this parameter.
-                    Key::Parameter(_) => return BTreeSet::new(),
-                }
-            }
-            if !key.removed.is_empty() {
-                next.retain(|path| {
-                    paths
-                        .keys(*path)
-                        .last()
-                        .is_none_or(|name| !key.removed.contains(&Key::Literal(name.clone())))
-                });
-            }
-            current = next;
-        }
-        current.into_iter().map(|path| (*index, path)).collect()
     }
 }
 

@@ -18,9 +18,16 @@ pub(super) fn exclude(roots: Sources, removed: BTreeSet<Key>, prepended: bool) -
         .into_iter()
         .map(|root| {
             root.transform(|root| match root {
-                Source::Member(name, layout, value, side) => {
-                    let tests = removed.iter().map(|k| Test(name.clone(), k.clone(), false));
-                    Source::Member(name.clone(), layout, value, side).guarded(tests)
+                Source::Member(mut field, layout, value, side) => {
+                    // A computed key may match any field except one that a
+                    // later insertion definitely replaced. Retain those
+                    // exclusions through list construction and calls.
+                    let key = field.key.clone();
+                    if !matches!(key, Key::Literal(_)) {
+                        field.removed.extend(removed.iter().cloned());
+                    }
+                    let tests = removed.iter().map(|k| Test(key.clone(), k.clone(), false));
+                    Source::Member(field, layout, value, side).guarded(tests)
                 }
                 Source::Cell(..)
                 | Source::Parameter(..)
@@ -55,7 +62,10 @@ pub(in super::super) fn insert(
                 && !value.contains_layout(layout)
             {
                 result.insert(Source::Member(
-                    name.clone(),
+                    super::Selection {
+                        key: name.clone(),
+                        removed: BTreeSet::new(),
+                    },
                     layout,
                     Box::new(value.clone()),
                     Side::Both,

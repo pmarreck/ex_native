@@ -462,6 +462,52 @@ pub(in crate::direct) fn keyword_active(
             }
         }
     }
+    // A map's children follow its parent in source order. Count
+    // duplicate parents, including rows with no matching child. A
+    // merged configuration may have unrelated keys before this list.
+    if path.len() > 3
+        && let Some((source, parent)) = last_setting(files, &path[..3])
+        && matches!(parent.value, BootValue::Dynamic)
+    {
+        if !std::ptr::eq(source, file) {
+            return false;
+        }
+        let mut rank = 0;
+        let mut field = None;
+        // Later merges can append unrelated keys. Start at the
+        // winning parent and include its children in the reverse scan.
+        let Some(end) = file
+            .settings
+            .iter()
+            .rposition(|(_, write)| std::ptr::eq(write, parent))
+        else {
+            return false;
+        };
+        let limit = end
+            + 1
+            + file.settings[end + 1..]
+                .iter()
+                .take_while(|(_, write)| write.path.len() > 3)
+                .count();
+        for (_, write) in file.settings[..limit].iter().rev() {
+            if write.path.len() < 3 {
+                break;
+            }
+            if write.path == path && field.is_none() {
+                field = Some(write);
+            }
+            if write.path.len() == 3 {
+                if write.path == path[..3] {
+                    if field.is_some_and(|w| selected(false, rank, w)) {
+                        return true;
+                    }
+                    rank += 1;
+                }
+                field = None;
+            }
+        }
+        return false;
+    }
     let Some((source, winner)) = last_setting(files, path) else {
         return false;
     };

@@ -2,7 +2,48 @@
 use super::{BTreeMap, ExprKind, MatchCheck, Sources, Trace, TypedExpr, lookup};
 use crate::analysis::CaseClause;
 
+// Both the forward source trace and the backwards store proof visit
+// the same tests. A known false test still runs, but its body cannot.
+// A definite match cuts off every later clause.
+#[cfg(feature = "independent")]
+pub(super) fn conditions<'a>(
+    shapes: &crate::shapes::Shapes,
+    clauses: &'a [(TypedExpr, TypedExpr)],
+) -> impl DoubleEndedIterator<Item = (&'a TypedExpr, Option<&'a TypedExpr>)> {
+    let truth = move |test: &TypedExpr| {
+        shapes
+            .singleton_atom(test.ty)
+            .map(|name| !matches!(name, "false" | "nil"))
+    };
+    let count = clauses
+        .iter()
+        .position(|(test, _)| truth(test) == Some(true))
+        .map_or(clauses.len(), |index| index + 1);
+    clauses[..count]
+        .iter()
+        .map(move |(test, body)| (test, (truth(test) != Some(false)).then_some(body)))
+}
+
 impl<'a> Trace<'a, '_> {
+    // Tests can have effects, but only the result expressions can
+    // provide a callback. Preserve tuple and field sources at the join.
+    #[cfg(feature = "independent")]
+    pub(super) fn trace_cond(
+        &mut self,
+        clauses: &'a [(TypedExpr, TypedExpr)],
+        vars: &BTreeMap<u32, Sources>,
+        subjects: &[Sources],
+    ) -> Sources {
+        let mut results = Sources::new();
+        for (test, body) in conditions(self.shapes, clauses) {
+            self.visit(test, vars, subjects);
+            if let Some(body) = body {
+                results.extend(self.visit(body, vars, subjects));
+            }
+        }
+        results
+    }
+
     pub(super) fn trace_case(
         &mut self,
         inputs: &'a [TypedExpr],

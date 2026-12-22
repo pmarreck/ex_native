@@ -125,6 +125,14 @@ pub(crate) fn source_aliases(program: &Program, files: &[References]) -> Vec<ser
                     {
                         return false;
                     }
+                    if let Some(rows) = cell.map_rows.get(keys)
+                        && let Some((owner, write)) =
+                            project::runtime::last_setting(files, &path[..2])
+                        && std::ptr::eq(owner, refs)
+                        && let Some((row, None)) = write.element_sites.get(&site)
+                    {
+                        return rows.contains(row);
+                    }
                     // A winning keyword list may contain several aliases
                     // at one key path. Use the selected row within that list.
                     if let Some(rows) = cell.keyword_receivers.get(keys) {

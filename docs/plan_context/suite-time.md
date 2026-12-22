@@ -1354,3 +1354,20 @@ assertions, overflow checks and full debug information. Each sample
 checked for incremental files in the old build and their absence in
 the new one. All actor tests checked both streams with one, two and
 four workers. The 144 output and error pairs matched the reference.
+
+### Dependency reuse across fixture directories
+
+The independent test helper chose its Cargo target directory at
+invocation. Entering a subdirectory gave the same sandbox another
+cache. Choose the directory when sourcing the helper. Every package
+still requires a fresh application artifact from the requested manifest
+and makes a private copy before another build can replace the binary.
+
+In a Nix comparison with two GenServer applications under different
+working directories, Cargo compiled five dependencies for each program
+before this change. It compiled five for the first and reused all five
+for the second afterward. Both programs rebuilt their application crate.
+The dependency identities and output matched. Both private copies ran
+again after the second build and kept their distinct results. The
+orchestration control rejects the previous directory selection, stale
+or foreign applications, wrong executables, missing and duplicate records.

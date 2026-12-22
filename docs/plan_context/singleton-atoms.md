@@ -3147,3 +3147,204 @@ different configured values to detect cross-process contamination.
 Compare 11 results from eight programs against pinned Elixir at one,
 two and four workers. Verify exact module positions and 16 missing
 or unrestricted module errors. Exits do not update server state.
+
+### Configured lists of maps
+
+Retain the selected list position independently of the key path in
+each map. Keep equal aliases in different rows distinct. Track
+reachable application writes to list fields and keep startup rows
+when a conditional write can leave them in effect.
+
+Compare 12 results in 10 programs with pinned Elixir. Run both native
+and actor builds at one, two and four workers. Check source positions
+and 26 exact diagnostics for missing or unbounded modules. Cover
+list heads and tails, last elements, nested fields, a helper,
+a computed key, unconditional and conditional writes.
+
+### Computed keys in written map rows
+
+A computed key can supply a field named only by its consumer. Record
+definite later insertions that prevent that key from winning. Keep
+these exclusions through calls and list construction. Retain the
+original alias location when the written field reaches dispatch.
+
+Compare 18 results from 16 programs with pinned Elixir, running the
+native and actor targets at one, two and four workers. Verify 40 exact
+diagnostics and check both endpoints of written lists, repeated aliases,
+a helper, an empty initial list and an overwritten computed field.
+
+### Map callbacks inside keyword pairs
+
+Carry the physical row and key through tuple destructuring, head and
+last selection. Match repeated keys by parent occurrence even if a
+neighbor has the same alias. Keep an unrelated alias as ordinary data.
+
+Check eleven pinned results in both modes at one, two and four workers
+and verify 22 full missing-module diagnostics. These cases cover initial
+settings. Application writes need their own positional evidence.
+
+### Maps inside keyword pairs after application writes
+
+A positional read takes its key and map from the same pair. Keep the
+ordinal within each assignment, including identical keys and values.
+Remember which startup rows can reach a read before or around a write.
+A later merge of an unrelated key preserves earlier source locations.
+
+Compare 13 results from 11 programs against pinned Elixir. Both targets
+check source locations, execute at one, two and four workers and check
+26 full diagnostics including a module computed from unrestricted input.
+
+### Keyword pairs constructed through helpers
+
+Keep a map parameter attached to its position until the caller supplies
+the fields. Test the key parameter with an empty startup list and a different
+startup key. A pair bound to a variable has already been evaluated.
+Project its key and value from that binding. Check the keys and the
+original alias before carrying its position into the expanded expression.
+
+The written-pair checks now compare 26 pinned outcomes from 22 programs
+in both modes with one, two and four workers. The 52 complete diagnostics
+include a missing module and an unrestricted value through a helper.
+
+### Positional selection with unrestricted pair keys
+
+A runtime atom may label a pair whose map contains a module reference.
+When the code selects the pair by position, that map still supplies the
+callback regardless of the key. Keep the known field path and its exact
+source. An unrelated default must not supply a guessed key name.
+
+Compare 30 results from 24 programs with pinned Elixir, running both
+targets with one, two and four workers. Check 58 complete diagnostics,
+including a computed callback under a computed key without a default.
+
+### Empty replacements and positional reads
+
+A conditional empty write reaches the read but supplies no list rows.
+Keep the ordinals of the startup list and any nonempty assignments.
+Check both positions with an unrelated missing callback in the other
+startup row. After clearing the setting, both patterns fall through.
+
+Compare 36 outcomes from 26 programs with pinned Elixir. Run both
+targets with one, two and four workers and check 62 full diagnostics.
+Check the source of each generated fixture before testing its variants.
+
+### Saved callbacks across list assignments
+
+A keyword read can save a callback before a later positional read sees
+the replacement. Use the getter identity to recover the exact startup
+row when no store can reach it. Preserve distinct source positions for
+the original and written callbacks, even when both names are equal.
+
+Compare 42 outcomes from 32 programs with pinned Elixir, reusing 36
+results after comparing all program and configuration inputs. Run both
+targets with one, two and four workers and check 82 full diagnostics,
+including missing startup modules invoked only after a write.
+
+### Configuration defaults after deletion
+
+Deleting a setting can expose the list supplied by a later getter.
+Keep the default rows local to that read. A delete after the read
+cannot change the saved value, and an explicit empty list is present.
+Verify both row positions and reject missing callbacks in reachable
+defaults. Exercise saved aliases through a helper, duplicate keys and
+a runtime choice of key.
+
+Compare 57 outcomes from 40 programs with pinned Elixir, reusing 42
+results after comparing the inputs. Check 342 native and actor runs
+with one, two and four workers and 98 full diagnostics.
+
+### Branch results and missing startup settings
+
+A conditional can return a pair or an unrelated value. Preserve each
+result map's original location through expansion. Evaluate conditions
+in order and consider only result expressions for callback selection.
+A skipped first write can expose a default if the setting started absent.
+
+Compare 73 outcomes from 48 programs with pinned Elixir, reusing 57
+results after comparing the inputs. Check 438 native and actor runs
+with one, two and four workers and 114 complete diagnostics.
+
+### Two snapshots of the same configuration list
+
+Restrict each positional projection to the startup list and assignments
+that can reach its getter. Keep the union when a conditional write can
+be skipped. A getter's own default remains local to that read. Check
+the exact selected locations even if every field uses the same atom.
+
+Compare 81 outcomes from 55 programs with pinned Elixir, reusing 73
+after comparing their inputs. Check 486 native and actor executions
+with one, two and four workers and 132 complete diagnostics.
+
+### Configuration helper arguments
+
+A getter can accept its default as an argument. Keep its value and
+source location with the read that can return it, including a second
+invocation after deletion. Distinguish independent calls that store
+different lists through a single writer.
+
+Compare 86 outcomes from 60 programs with pinned Elixir, reusing 81
+after comparing their inputs. Check 516 native and actor executions
+with one, two and four workers and 142 complete diagnostics.
+
+### Getter arguments with a single known setting
+
+If a helper's arguments select just one application and key, its lowered
+atom checks can still identify the getter at the invocation. Keep that
+read distinct from another call to the same helper after a write.
+
+Compare 88 outcomes from 62 programs with pinned Elixir, reusing 86
+after comparing their inputs. Check 528 native and actor executions
+with one, two and four workers and 146 complete diagnostics.
+
+### Atom and pair alternatives at one list position
+
+When a branch returns either a module atom or a pair containing a map,
+keep both sources at the same position. A pair pattern can project a
+callback from the map. An atom guard can dispatch on the atom itself.
+A clause that ignores one alternative leaves its aliases as data.
+
+With the earlier compiler, a reachable missing atom passed validation.
+Pinned Elixir reached the call and raised UndefinedFunctionError.
+The compiler now reports the missing module at the setting and reports
+a missing map callback at its selected path. Source tests include a
+project helper and a key rewritten to an Erlang built-in.
+
+Compare 26 outcomes from 12 programs with pinned Elixir. Check 156
+native and actor executions with one, two and four workers, exact
+source positions and eight complete diagnostics.
+
+### Applications that restore a saved list
+
+A getter takes a snapshot. Writing it back to the same setting preserves
+the source of each row, even across intervening writes or deletions.
+For a missing setting the snapshot can contain the getter's default.
+Follow chains of restores while retaining the selected row and field.
+
+The earlier compiler reported a deleted callback and could assign a
+receiver role to the startup alias instead of the default. Check both
+directions with pinned Elixir, including a saved startup list, a second
+write, duplicate keys, conditional deletion and an explicit atom.
+
+Compare 13 outcomes from 12 programs with pinned Elixir. Check 78
+native and actor executions with one, two and four workers, exact
+source positions and six complete diagnostics.
+
+### Selecting callbacks through saved lists and other settings
+
+A restore carries the demand from its consumers back to the getter.
+A keyword lookup reads the first match, even when the list is saved
+and restored before lookup. An explicit pattern can still reach a
+middle duplicate. Retain the origin of an atom read from another
+setting when a neighboring branch supplies a tuple.
+
+Pinned Elixir returned the first callback where the previous compiler
+rejected an unused duplicate. It also reached Missing.Live.run/1 in
+a branch the compiler had accepted. Check 16 outcomes from nine
+programs, eight complete diagnostics and all source positions. Recheck
+the saved lists and GenServer fixture for 177 executions across both
+targets and one, two and four workers.
+
+The self-call fixture also checks that the request and timeout expressions
+run in order before the PID or registered name causes a calling_self exit.
+Self-casts share the mailbox with ordinary messages. The current callback
+returns 1 and saves 11, then the queued increment and double yield 24.

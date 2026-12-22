@@ -2,6 +2,7 @@
 //! Exclude a candidate only if another operand always supplies its key.
 use super::super::sources::{Key, Side};
 use super::{ExprKind, FunctionId, Source, Sources, Trace, TypedExpr};
+use crate::analysis::mfa_apply::config_receiver::sources::Selection;
 use std::collections::BTreeSet;
 
 impl<'a> Trace<'a, '_> {
@@ -18,7 +19,16 @@ impl<'a> Trace<'a, '_> {
         let mut seen = BTreeSet::new();
         for (expr, values) in parts {
             for value in values {
-                let Source::Member(Key::Literal(key), _, _, side) = value else {
+                let Source::Member(
+                    Selection {
+                        key: Key::Literal(key),
+                        ..
+                    },
+                    _,
+                    _,
+                    side,
+                ) = value
+                else {
                     result.insert(value.clone());
                     continue;
                 };
@@ -34,7 +44,15 @@ impl<'a> Trace<'a, '_> {
         seen.clear();
         for (expr, values) in parts.iter().rev() {
             for value in values {
-                if let Source::Member(Key::Literal(key), _, _, side) = value
+                if let Source::Member(
+                    Selection {
+                        key: Key::Literal(key),
+                        ..
+                    },
+                    _,
+                    _,
+                    side,
+                ) = value
                     && matches!(side, Side::Last | Side::Both)
                     && !seen.contains(key)
                 {

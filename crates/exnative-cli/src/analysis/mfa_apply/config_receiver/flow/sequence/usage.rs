@@ -25,7 +25,8 @@ pub(in super::super) fn usage(
         .iter()
         .filter_map(|(cell, source, _)| {
             (matches!(source, Source::Member(..) | Source::Values(..))
-                || matches!(source, Source::Cell(i, None, keys, _) if i != cell && keys.is_empty()))
+                || matches!(source, Source::Cell(i, None, keys, _) if keys.is_empty() && (i != cell || program.application_env[*cell].application_writes.iter()
+                    .any(|(_, ty)| program.shapes.is_list_domain(ty.ty())))))
             .then_some(*cell)
         })
         .chain(lists.keys().map(|(cell, _)| *cell))
@@ -63,6 +64,9 @@ pub(in super::super) fn usage(
                 ExprKind::EnvironmentCall(call) => (&call.action.kind, call.arguments.as_slice()),
                 kind => (kind, &[][..]),
             };
+            if matches!(action, ExprKind::EnvWrite { value: None, .. }) {
+                result.deletes.insert(std::ptr::from_ref(expr));
+            }
             let mut record = |cell, value: &super::TypedExpr| {
                 if value.ty.is_atom() {
                     atoms.insert((cell, std::ptr::from_ref(expr)), value.ty);
@@ -158,7 +162,7 @@ pub(in super::super) fn usage(
                     [single] => match &single.kind {
                         ExprKind::Call(id, _)
                             if program.functions.get(id).is_some_and(|f| {
-                                super::super::calls::direct_getter(&f.body).is_none()
+                                super::super::calls::snapshot_getter(&f.body).is_none()
                             }) =>
                         {
                             summaries.get(id).and_then(|s| {
@@ -265,6 +269,7 @@ pub(in super::super) fn usage(
         let mut reads = BTreeMap::<Site, Demand>::new();
         let mut selected = BTreeSet::new();
         let mut forwarded = Vec::new();
+        let mut restores = BTreeSet::new();
         let receivers = summaries
             .values()
             .flat_map(|s| s.receivers.keys().map(|(source, _)| (source, None)));
@@ -274,7 +279,15 @@ pub(in super::super) fn usage(
                 Some((*target, site.store, source.copied_fields())),
             ))
         });
-        for (source, copied) in receivers.chain(copies) {
+        // A module fetched into a list observes the scalar setting at
+        // the fetch, even if dispatch happens after another assignment.
+        let items = writes.iter().filter_map(|(_, source, _)| match source {
+            Source::Values(_, _, item) if matches!(item.as_ref(), Source::Cell(..)) => {
+                Some((item.as_ref(), None))
+            }
+            _ => None,
+        });
+        for (source, copied) in receivers.chain(copies).chain(items) {
             let mut source = source;
             while let Source::Via(inner) = source {
                 source = inner;
@@ -288,6 +301,17 @@ pub(in super::super) fn usage(
                     continue;
                 }
                 let use_at = reads.entry(*site).or_default();
+                // Writing a whole list back to its own setting preserves
+                // the snapshot at this getter, including its default.
+                if keywords
+                    && position.is_none()
+                    && keys.is_empty()
+                    && let Some((target, store, None)) = copied
+                    && target == cell
+                {
+                    restores.insert((*site, store));
+                    continue;
+                }
                 if let Some((target, store, None)) = copied
                     && keys.is_empty()
                     && position.is_none()
@@ -336,6 +360,7 @@ pub(in super::super) fn usage(
                     Some(Position::Collected) => use_at.last = true,
                     None => use_at.first = true,
                     Some(Position::Row(_) | Position::Every) => {
+                        use_at.snapshots.insert(site.addr());
                         use_at.first = true;
                         use_at.last = true;
                         use_at.every = true;
@@ -347,7 +372,7 @@ pub(in super::super) fn usage(
             result.iterated.insert(cell);
         }
         if !reads.is_empty()
-            && let Some(proof) = trace_reads(program, cell, reads, forwarded, &escaped)
+            && let Some(proof) = trace_reads(program, cell, reads, forwarded, &restores, &escaped)
         {
             if let Some(sites) = proof.reaching.get(&cell) {
                 // The layout pass has already joined every possible
@@ -455,42 +480,8 @@ fn update_parameters(function: &crate::analysis::LoweredFunction) -> BTreeSet<us
         .collect()
 }
 
-// First assume every forwarded snapshot is observable. If a later
-// replacement makes a store irrelevant, drop only that store's demand
-// on its input. Independent reads keep their original demands.
-fn trace_reads(
-    program: &Program,
-    cell: usize,
-    mut reads: BTreeMap<Site, Demand>,
-    forwarded: Vec<(Site, Site, super::Selection)>,
-    escaped: &BTreeSet<FunctionId>,
-) -> Option<Usage> {
-    if forwarded.is_empty() {
-        return Proof::run(program, cell, reads, escaped);
-    }
-    let mut all = reads.clone();
-    for (input, _, fields) in &forwarded {
-        let d = all.get_mut(input)?;
-        d.first = true;
-        d.fields.insert(fields.clone());
-    }
-    let proof = Proof::run(program, cell, all, escaped)?;
-    let mut changed = false;
-    for (input, store, fields) in forwarded {
-        if proof.demand.get(&(cell, store)) == Some(&Demand::default()) {
-            changed = true;
-        } else {
-            let d = reads.get_mut(&input)?;
-            d.first = true;
-            d.fields.insert(fields);
-        }
-    }
-    if changed {
-        Proof::run(program, cell, reads, escaped)
-    } else {
-        Some(proof)
-    }
-}
+mod forwarded;
+use forwarded::trace_reads;
 
 // The lowered assignment holds the read in a case subject. A second
 // use of the variable can still see the old field after the write.

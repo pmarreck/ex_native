@@ -1,7 +1,7 @@
 //! Resolve a written keyword value before tracing reads. The joined list
 //! element layout loses the association between each key and its value.
 //! Reuse call and clause summaries so a helper can supply either one.
-use super::super::sources::{Key, Side};
+use super::super::sources::Side;
 use super::defaults::startup_field;
 use super::{ExprKind, Paths, Project, Source, Sources, Trace, TypedExpr};
 use crate::analysis::Program;
@@ -247,6 +247,7 @@ pub(super) fn include(
     let mut dynamic = Vec::new();
     let mut duplicates = Vec::new();
     let mut copied = BTreeSet::new();
+    let mut external = BTreeSet::new();
     for (cell, source, site) in &writes {
         if let Some(input) = source.copied_cell() {
             let fields = match source {
@@ -257,6 +258,11 @@ pub(super) fn include(
                 continue;
             }
             copied.insert(input);
+            if input != *cell
+                || !matches!(source, Source::Cell(_, None, keys, Some(_)) if keys.is_empty())
+            {
+                external.insert(input);
+            }
             paths
                 .copies
                 .entry(*cell)
@@ -303,41 +309,9 @@ pub(super) fn include(
             })
         })
     });
-    for cell in 0..cells.len() {
-        let Some((sites, keep_startup)) = usage.list_sites(cell) else {
-            continue;
-        };
-        if copied.contains(&cell) {
-            continue;
-        }
-        if sites.is_empty() {
-            // No assignment can reach a receiver. A snapshot taken
-            // before the write still has the original keyword order.
-            if let Some(order) = startup.remove(&cell) {
-                paths.restore_order(cell, order);
-            }
-            continue;
-        }
-        let mut assigned = BTreeSet::new();
-        let mut rows = BTreeSet::new();
-        for (target, source, site) in &writes {
-            if cell == *target
-                && sites.contains(&site.store)
-                && usage.allows(cell, *site, Side::Both)
-                && let Source::Values(side, row, item) = source
-                && let Source::Stored(ty, origin) = item.as_ref()
-            {
-                assigned.insert(site.store);
-                rows.insert((*side, *row, *ty, origin.as_deref().cloned()));
-            }
-        }
-        if &assigned == sites {
-            paths.replace_rows(cell, keep_startup);
-            for (side, row, ty, origin) in rows {
-                paths.list_row(cell, side, row, ty.ty(), origin, shapes);
-            }
-        }
-    }
+    rows::include(
+        &mut paths, program, &usage, startup, &writes, &summaries, &external,
+    );
     for (cell, source, site) in &writes {
         if !cells[*cell].written_by_application {
             continue;
@@ -375,10 +349,7 @@ pub(super) fn include(
         {
             if let Some(names) = keys
                 .iter()
-                .map(|k| match k {
-                    Key::Literal(s) => Some(s.clone()),
-                    _ => None,
-                })
+                .map(|field| field.literal())
                 .collect::<Option<Vec<_>>>()
             {
                 // A last-only value still needs a key path for the collector.
@@ -411,7 +382,7 @@ pub(super) fn include(
                 } else {
                     duplicates.push((*cell, names, ty.ty(), side));
                 }
-            } else if !keys.iter().any(|k| matches!(k, Key::Parameter(_))) {
+            } else if !keys.iter().any(|field| field.unresolved()) {
                 dynamic.push((*cell, keys, leaf, *site));
             }
         }
@@ -419,18 +390,7 @@ pub(super) fn include(
     // A computed atom can hit a field even if the startup configuration
     // never mentioned it. Include paths named only at the consumer.
     if !dynamic.is_empty() {
-        let mut candidates = paths.application_fields();
-        candidates.extend(paths.replaced.iter().cloned());
-        for summary in summaries.values() {
-            for (source, _) in summary.receivers.keys() {
-                if let Source::Cell(cell, _, path, _) = source
-                    && let Some(names) =
-                        path.iter().map(|k| k.literal()).collect::<Option<Vec<_>>>()
-                {
-                    candidates.insert((*cell, names));
-                }
-            }
-        }
+        let candidates = fields::candidates(&paths, &summaries);
         for (cell, keys, leaf, site) in dynamic {
             let Source::Stored(ty, origin) = leaf else {
                 unreachable!()
@@ -438,11 +398,10 @@ pub(super) fn include(
             for (candidate, names) in &candidates {
                 if cell == *candidate
                     && keys.len() == names.len()
-                    && keys.iter().zip(names).all(|(k, n)| match k {
-                        Key::Literal(s) => s == n,
-                        Key::Any => true,
-                        Key::Parameter(_) => false,
-                    })
+                    && keys
+                        .iter()
+                        .zip(names)
+                        .all(|(field, name)| field.may_read(name))
                 {
                     if (!copied.contains(&cell) || usage.inserted.contains(&(cell, names.clone())))
                         && (!usage.reads(cell, site, names)
@@ -516,4 +475,6 @@ pub(super) fn include(
 }
 
 mod duplicates;
+mod fields;
+mod rows;
 pub(super) use duplicates::duplicates;

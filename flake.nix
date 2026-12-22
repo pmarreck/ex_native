@@ -1645,6 +1645,12 @@
           ./tests/m0/independent-config-mailbox.sh
           ./tests/m0/independent-server-control.sh
           ./tests/m0/independent-server-self.sh
+          ./tests/m0/independent-config-map-rows.sh
+          ./tests/m0/independent-config-pair-rows.sh
+          ./tests/m0/independent-config-written-pairs.sh
+          ./tests/m0/independent-config-mixed.sh
+          ./tests/m0/independent-config-refill.sh
+          ./tests/m0/independent-config-forwarded.sh
           ./tests/project/appenv
           ./tests/project/file-helper-overlay
           ./tests/project/application-startup
