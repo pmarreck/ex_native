@@ -2643,7 +2643,20 @@ networking	instructions	7166122	7172890	env EXN_WORKER_THREADS=4 exnative-applic
 networking	instructions	2949428455	2947581022	elixir -r networking/ipv6-udp.ex -e Logger.configure(level: :none); NativeUdpIpv6.main()
 networking	instructions	9350286	9544958	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	9467740	9615910	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	3075983946	3075950915	elixir -r networking/inet-dns.ex -e NativeInetDns.main()
+networking	instructions	19818320	20759170	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	20533691	21377795	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2907730347	2907335726	elixir -r networking/host-names.ex -e Logger.configure(level: :none); NativeHostNames.main()
+networking	instructions	11227730	11682945	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	11787149	12082396	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2575378172	2576612584	elixir -r networking/inet-text.ex -e NativeInetText.main()
+networking	instructions	37304005	39990011	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	37962362	40639777	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	31560601	34736460	exnative-application-0.0.0
 networking	instructions	2887686749	2887684367	exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
+networking	instructions	3304383560	3304606517	exn emit-rust networking/inet-dns.ex --actor --entry NativeInetDns.lookup_only/0 --out-dir lookup
+networking	instructions	3311898675	3311810262	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.parse_only/0 --out-dir parse
+networking	instructions	3310047002	3310020686	exn emit-rust networking/inet-text.ex --native --entry NativeInetText.format_only/0 --out-dir format
 networking	instructions	2312696174	2312707868	exn check networking/passive-tcp.ex --native --entry NativePassiveTcp.main/0 --diagnostics json
 networking	instructions	2307557354	2307558491	exn check networking/passive-udp.ex --native --entry NativePassiveUdp.main/0 --diagnostics json
 networking	instructions	2942556714	2942555752	exn check networking/reuseaddr-tcp.ex --actor --entry NativeTcpReuseaddr.not_boolean/0 --diagnostics json
@@ -2653,6 +2666,10 @@ networking	instructions	2991536057	2991537846	exn check networking/ipv6-tcp.ex -
 networking	instructions	3129351656	3129341058	exn check networking/ipv6-udp.ex --actor --entry NativeUdpIpv6.not_boolean/0 --diagnostics json
 networking	instructions	3129440403	3129365346	exn check networking/ipv6-udp.ex --actor --entry NativeUdpIpv6.host_name/0 --diagnostics json
 networking	instructions	3129396454	3129386793	exn check networking/ipv6-udp.ex --actor --entry NativeUdpIpv6.host_name_from_ipv6/0 --diagnostics json
+networking	instructions	3184004152	3184050749	exn check networking/inet-dns.ex --native --entry NativeInetDns.lookup_only/0 --diagnostics json
+networking	instructions	3183879069	3184087394	exn check networking/inet-dns.ex --actor --entry NativeInetDns.not_a_socket/0 --diagnostics json
+networking	instructions	3184126339	3184112227	exn check networking/inet-dns.ex --actor --entry NativeInetDns.bad_timeout/0 --diagnostics json
+networking	instructions	3144898441	3144793715	exn check networking/host-names.ex --actor --entry NativeHostNames.undecided_family/0 --diagnostics json
 networking	backstop	120	-	ten times the longest command, 2 s: exn emit-rust networking/shared-listener.ex --actor --entry NativeSharedTcpListener.unrelated/0 --out-dir pruned
 numeric	instructions	2095761845	2095973556	elixir -r fixtures/bitwise.ex -e BoundedBitwise.main()
 numeric	instructions	47591	47591	exnative-application-0.0.0

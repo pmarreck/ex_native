@@ -1,5 +1,6 @@
-use super::{FunctionId, Mapping, Representation, Shape, Type, UdpCall, UdpOperation};
-use super::{expression, integer_option, references, tcp};
+use super::{FunctionId, IpFamily, Mapping, Representation, Shape, Type, TypedExpr};
+use super::{UdpCall, UdpOperation};
+use super::{expression, inet, integer_option, references, tcp};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -57,8 +58,13 @@ pub(super) fn emit<'a>(
             return;
         }
     };
+    let atom = if call.lookup {
+        "_error"
+    } else {
+        "_error.atom()"
+    };
     let error = representation.shapes.convert(
-        "ExnShared::new((\"error\", _error.atom()))",
+        &format!("ExnShared::new((\"error\", {atom}))"),
         call.error
             .expect("all UDP operations except close can fail"),
         expression_type,
@@ -67,12 +73,16 @@ pub(super) fn emit<'a>(
         Open => "ExnShared::new((\"ok\", _value))".into(),
         Port => format!(
             "ExnShared::new((\"ok\", {}))",
-            integer("_value", representation)
+            inet::integer("_value", representation)
         ),
         Send => "\"ok\"".into(),
         Receive => {
-            let address = peer(call.success, representation);
-            let port = integer("_value.0.port()", representation);
+            let address = inet::ip_tuple(
+                "_value.0.ip()",
+                peer(call.success, representation),
+                representation,
+            );
+            let port = inet::integer("_value.0.port()", representation);
             format!(
                 "ExnShared::new((\"ok\", ExnShared::new(({address}, {port}, Binary::from_buffer(_value.1)))))"
             )
@@ -130,6 +140,10 @@ fn send(call: &UdpCall, exit: Option<&str>, representation: Representation<'_>) 
             "_udp_payload.as_deref()",
         )
     };
+    if let (true, Some(exit)) = (call.lookup, exit) {
+        let result = send_to_host(args, payload, exit, representation);
+        return format!("{{ {flattened}{result} }}");
+    }
     let Some(exit) = exit else {
         let address = tcp::ipv4("_udp_arg1", representation);
         let port = tcp::unsigned("_udp_arg2", "u16", representation);
@@ -147,15 +161,12 @@ fn send(call: &UdpCall, exit: Option<&str>, representation: Representation<'_>) 
             format!("{address}.map(std::net::IpAddr::from)")
         },
     );
-    let port = integer_option("_udp_arg2", "u16", representation);
-    let [inet, inet6] =
-        [":inet_udp.send/4", ":inet6_udp.send/4"].map(super::builtin_function_clause);
+    let port = destination_port(representation);
     format!(
         "{{ {flattened}match {address} {{ \
          Some(_udp_address) => match _udp_socket.check_destination(_udp_address) {{ \
          Ok(()) => {{ \
-         let Some(_udp_port) = ({port}) else {{ \
-         return Err(if _udp_address.is_ipv6() {{ {inet6} }} else {{ {inet} }}); }}; \
+         let _udp_port = {port}; \
          _udp_socket.send(_udp_address, _udp_port, {payload}).await }}, \
          Err(_error) => Err(_error) }}, \
          None if _udp_socket.is_open() => {exit}, \
@@ -163,48 +174,54 @@ fn send(call: &UdpCall, exit: Option<&str>, representation: Representation<'_>) 
     )
 }
 
-/// The address of a received packet's sender, a tuple whose size the socket's
-/// family decides.
-fn peer(success: Type, representation: Representation<'_>) -> String {
+/// The result of a send call whose host may be a name, with an error as its
+/// atom. As in OTP, the family is that of the socket and the first address gets
+/// the packet. A closed socket looks nothing up.
+fn send_to_host(
+    args: &[TypedExpr],
+    payload: &str,
+    exit: &str,
+    representation: Representation<'_>,
+) -> String {
     let shapes = representation.shapes;
-    let field = |ty, index: usize| match shapes.get(ty) {
+    let host = inet::host("&_udp_arg1", args[1].ty, true, representation);
+    let family = references::variants("&_udp_arg0", args[0].ty, "_", shapes, |_, ty| {
+        inet::family(if shapes.is_ipv6_socket(ty) {
+            IpFamily::Inet6
+        } else {
+            IpFamily::Inet
+        })
+        .into()
+    });
+    let port = destination_port(representation);
+    format!(
+        "match if _udp_socket.is_open() {{ \
+         inet_runtime::lookup({host}, Some({family})).await }} else {{ Err(\"closed\") }} {{ \
+         Ok(_udp_found) => {{ let _udp_address = _udp_found[0]; let _udp_port = {port}; \
+         _udp_socket.send(_udp_address, _udp_port, {payload}).await.map_err(udp_runtime::UdpError::atom) }}, \
+         Err(\"einval\") => {exit}, \
+         Err(_error) => Err(_error) }}"
+    )
+}
+
+/// The port to send to. For one out of range, the call raises the error of the
+/// function that OTP hands the packet to.
+fn destination_port(representation: Representation<'_>) -> String {
+    let port = integer_option("_udp_arg2", "u16", representation);
+    let [inet, inet6] =
+        [":inet_udp.send/4", ":inet6_udp.send/4"].map(super::builtin_function_clause);
+    format!(
+        "match {port} {{ Some(_port) => _port, \
+         None => return Err(if _udp_address.is_ipv6() {{ {inet6} }} else {{ {inet} }}) }}"
+    )
+}
+
+/// The type of the address in a received packet, whose size the socket's
+/// family decides.
+fn peer(success: Type, representation: Representation<'_>) -> Type {
+    let field = |ty, index: usize| match representation.shapes.get(ty) {
         Some(Shape::Tuple(fields)) => fields[index],
         _ => unreachable!("a received packet is a tuple"),
     };
-    let address = field(field(success, 1), 0);
-    let families = shapes.alternatives(&address);
-    let mut code = String::from("match _value.0.ip() { ");
-    for &family in families {
-        let Some(Shape::Tuple(parts)) = shapes.get(family) else {
-            unreachable!("an IP address is a tuple")
-        };
-        let (variant, split) = if parts.len() == 8 {
-            ("V6", "segments")
-        } else {
-            ("V4", "octets")
-        };
-        let parts = (0..parts.len())
-            .map(|part| integer(&format!("_parts[{part}]"), representation))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let tuple = shapes.convert(&format!("ExnShared::new(({parts}))"), family, address);
-        write!(
-            code,
-            "std::net::IpAddr::{variant}(_address) => {{ let _parts = _address.{split}(); {tuple} }} "
-        )
-        .unwrap();
-    }
-    if families.len() == 1 {
-        code.push_str("_ => unreachable!(\"a socket has peers of its own family\") ");
-    }
-    code.push('}');
-    code
-}
-
-fn integer(value: &str, representation: Representation<'_>) -> String {
-    if representation.bigint {
-        format!("Integer::Small(i64::from({value}))")
-    } else {
-        format!("i64::from({value})")
-    }
+    field(field(success, 1), 0)
 }

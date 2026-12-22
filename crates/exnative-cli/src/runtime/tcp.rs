@@ -367,6 +367,24 @@ impl TcpSocket {
         }
     }
 
+    pub fn sockname(&self) -> Result<SocketAddr, TcpError> {
+        let mut state = lock(&self.0.state);
+        match &*state {
+            State::Listening(listener) => Ok(listener.local_addr()?),
+            State::Connected(connection) => Ok(connection.stream.local_addr()?),
+            _ => Err(state.error(Operation::Port).unwrap_or(TcpError::Io)),
+        }
+    }
+
+    /// As in OTP, a connection that both ends have finished has no peer.
+    pub fn peername(&self) -> Result<SocketAddr, TcpError> {
+        match &*lock(&self.0.state) {
+            State::Connected(connection) => Ok(connection.stream.peer_addr()?),
+            State::Listening(_) | State::Disconnected { .. } => Err(TcpError::NotConnected),
+            State::Closed => Err(TcpError::Invalid),
+        }
+    }
+
     pub fn close(&self) {
         self.detach(State::Closed, Operation::Shutdown);
     }

@@ -30,6 +30,15 @@ compare ipv6-tcp NativeTcpIpv6.main
 compare passive-udp NativePassiveUdp.main
 compare shared-udp NativeSharedUdp.main
 compare ipv6-udp 'Logger.configure(level: :none); NativeUdpIpv6.main'
+compare inet-dns NativeInetDns.main
+# Payloads that are not iodata make the VM log here too.
+compare host-names 'Logger.configure(level: :none); NativeHostNames.main'
+compare inet-text NativeInetText.main
+# The calls that do no I/O need no actors.
+inet_text=$(jq -er '."inet-text-native".executable' "$paths") || exit
+run 0 "$inet_text"
+expect_bytes "$stderr" ''
+diff -u beam.out "$stdout" || die 'inet-text differed on the native target'
 
 http_server=$(jq -er '."http-loopback".executable' "$paths") || exit
 coproc HTTP_SERVER {
@@ -61,8 +70,21 @@ run 0 exn emit-rust "$sources/shared-listener.ex" --actor \
 jq -e '.dependencies == ["tokio"] and (.capabilities | has("tcp") | not)' \
     pruned/reachability.json >/dev/null || die 'unreached TCP changed actor dependencies'
 if grep -Eq '^name = "(socket2|mio)"' pruned/Cargo.lock ||
-    grep -Eq 'mod (tcp|udp)_runtime \{' pruned/src/main.rs; then
-    die 'unreached TCP code or dependencies reached the actor package'
+    grep -Eq 'mod (tcp|udp|inet)_runtime \{' pruned/src/main.rs; then
+    die 'unreached network code or dependencies reached the actor package'
+fi
+
+run 0 exn emit-rust "$sources/inet-dns.ex" --actor --entry NativeInetDns.lookup_only/0 --out-dir lookup
+jq -e '.dependencies == ["tokio"] and (.capabilities | has("tcp") or has("udp") | not)' \
+    lookup/reachability.json >/dev/null || die 'looking up a host changed actor dependencies'
+
+for text in parse format; do
+    run 0 exn emit-rust "$sources/inet-text.ex" --native --entry "NativeInetText.${text}_only/0" --out-dir "$text"
+    jq -e '.dependencies == []' "$text/reachability.json" >/dev/null || die "inet $text calls added dependencies"
+done
+if grep -Eq 'mod inet_(format_)?runtime \{' parse/src/main.rs ||
+    grep -Eq 'mod inet_(parse_)?runtime \{' format/src/main.rs; then
+    die 'unreached address code reached a native package'
 fi
 
 run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main/0 --diagnostics json
@@ -86,4 +108,12 @@ run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.host_name/0
 last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
 run 1 exn check "$sources/ipv6-udp.ex" --actor --entry NativeUdpIpv6.host_name_from_ipv6/0 --diagnostics json
 last_diagnostic EXN-TYPE 'expected an IPv6 address as an eight-integer tuple'
-printf 'Passive TCP and UDP over IPv4 and IPv6 matched pinned Elixir with one and four actor workers\n'
+run 1 exn check "$sources/inet-dns.ex" --native --entry NativeInetDns.lookup_only/0 --diagnostics json
+last_diagnostic EXN-TARGET 'inet.getaddrs/2 requires the actor target; build with --actor'
+run 1 exn check "$sources/inet-dns.ex" --actor --entry NativeInetDns.not_a_socket/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected a local TCP or UDP socket'
+run 1 exn check "$sources/inet-dns.ex" --actor --entry NativeInetDns.bad_timeout/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected a socket timeout in milliseconds or :infinity'
+run 1 exn check "$sources/host-names.ex" --actor --entry NativeHostNames.undecided_family/0 --diagnostics json
+last_diagnostic EXN-TYPE 'expected an IPv4 address as a four-integer tuple'
+printf 'Passive TCP and UDP, host names and addresses as text over IPv4 and IPv6 matched pinned Elixir with one and four actor workers\n'

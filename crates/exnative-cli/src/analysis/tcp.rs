@@ -71,8 +71,8 @@ impl Default for TcpOptions {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum IpFamily {
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub enum IpFamily {
     Inet,
     Inet6,
 }
@@ -103,12 +103,16 @@ pub struct TcpCall {
     /// The call's arguments, and after them its exit if `exits` is set.
     pub args: Vec<TypedExpr>,
     pub options: TcpOptions,
-    /// Set when the socket or the address is IPv6. As in OTP, the call then
-    /// exits with :badarg for an address or a listen port out of range. An
-    /// IPv4 call raises an ArgumentError for them instead.
+    /// Set when the socket or the address is IPv6, or the host may be a name. As
+    /// in OTP, the call then exits with :badarg for an address or a listen port
+    /// out of range, or for a term that is no host. An IPv4 call raises an
+    /// ArgumentError for them instead.
     exits: bool,
     /// Set when the options name another family than the address has.
     pub mismatched: bool,
+    /// The family of the addresses that a connect call looks up, when its host
+    /// may be a name.
+    pub lookup: Option<IpFamily>,
     pub success: Type,
     pub error: Option<Type>,
 }
@@ -147,7 +151,7 @@ impl Analyzer<'_> {
         let full_adapter = Adapter::Tcp(adapter);
         let mut options = TcpOptions::default();
         let (mut named, mut address) = (None, None);
-        let socket = self.shapes.tcp_socket();
+        let mut may_be_name = false;
         if !operation.creates_socket() || operation == Accept {
             self.require_tcp_socket(&args[0])?;
         }
@@ -164,7 +168,13 @@ impl Analyzer<'_> {
             }
             Connect => {
                 named = IpFamily::named(&args[2]);
-                address = Some(self.require_ip(&args[0], named)?);
+                may_be_name = self.is_named_host(args[0].ty, named.is_some());
+                if may_be_name {
+                    self.record_capability("host-lookup", adapter.name);
+                    self.record_capability("tcp-host-connect", adapter.name);
+                } else {
+                    address = Some(self.require_ip(&args[0], named)?);
+                }
                 self.require_integer(full_adapter, &args[1])?;
                 (_, options) = self.tcp_options(args.remove(2), false)?;
                 if let Some(timeout) = args.get(2) {
@@ -203,13 +213,18 @@ impl Analyzer<'_> {
             Port | Close => {}
         }
         let (family, mismatched) = IpFamily::settle(named, address);
-        let exits = mismatched || family == IpFamily::Inet6;
+        let exits = mismatched || may_be_name || family == IpFamily::Inet6;
         if exits {
             let exit = self.badarg_exit(&args[0], span);
             args.push(exit);
         }
         let success = match operation {
-            Listen | Accept | Connect => self.shapes.tuple(vec![Type::ATOM, socket]),
+            Listen | Connect => {
+                let socket = self.shapes.tcp_socket(family == IpFamily::Inet6);
+                self.shapes.tuple(vec![Type::ATOM, socket])
+            }
+            // An accepted socket has the family of its listener.
+            Accept => self.shapes.tuple(vec![Type::ATOM, args[0].ty]),
             Receive => self.shapes.tuple(vec![Type::ATOM, Type::Binary]),
             Port => self.shapes.tuple(vec![Type::ATOM, Type::Integer]),
             Send | Shutdown | Close => Type::ATOM,
@@ -229,6 +244,7 @@ impl Analyzer<'_> {
                 options,
                 exits,
                 mismatched,
+                lookup: may_be_name.then_some(family),
                 success,
                 error,
             }),
@@ -236,7 +252,11 @@ impl Analyzer<'_> {
     }
 
     fn require_tcp_socket(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
-        if matches!(self.shapes.get(expression.ty), Some(Shape::TcpSocket)) {
+        let sockets = self.shapes.alternatives(&expression.ty);
+        if sockets
+            .iter()
+            .all(|&ty| matches!(self.shapes.get(ty), Some(Shape::TcpSocket)))
+        {
             return Ok(());
         }
         Err(self.reject("EXN-TYPE", "expected a local TCP socket", &expression.span))

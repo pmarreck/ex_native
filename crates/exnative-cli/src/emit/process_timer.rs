@@ -135,7 +135,7 @@ fn query_result(value: &str, result: Type, rep: Representation<'_>) -> String {
     format!("match {value} {{ Some(ms) => {pending}, None => {missing} }}")
 }
 
-fn argument(ordinal: usize, reason: &str) -> String {
+pub(super) fn argument(ordinal: usize, reason: &str) -> String {
     let suffix = match ordinal {
         1 => "st",
         2 => "nd",

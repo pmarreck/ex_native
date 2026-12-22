@@ -85,6 +85,8 @@ pub use system_info::{
     HomeDirectory, SystemInfoCall, SystemInfoItem, SystemInfoQuery, WorkingDirectory,
 };
 mod file_handle;
+mod inet;
+mod inet_text;
 mod tail;
 mod tcp;
 pub use file_handle::{FileHandleCall, FileHandleOp, SeekOrigin};
@@ -139,6 +141,8 @@ pub use gen_server::{
     FailureContext, GenServerStartPlan, ReplyTag, RequestKind, ServerEvent, ServerOutcome,
     ServerReply, ServerRequest, ServerStop,
 };
+pub use inet::{InetAdapter, InetCall, InetOperation};
+pub use inet_text::{InetTextAdapter, InetTextCall, InetTextOperation};
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};
 pub use math::COMPUTED as COMPUTED_MATH;
@@ -152,7 +156,7 @@ pub use pattern::{
 pub use supervisor::{
     ChildId, ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
 };
-pub use tcp::{TcpAdapter, TcpCall, TcpOperation};
+pub use tcp::{IpFamily, TcpAdapter, TcpCall, TcpOperation};
 pub use udp::{UdpAdapter, UdpCall, UdpOperation};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -324,6 +328,8 @@ pub enum AtomSpelling {
 pub enum Adapter {
     Tcp(TcpAdapter),
     Udp(UdpAdapter),
+    Inet(InetAdapter),
+    InetText(InetTextAdapter),
     Enumerable(enumerable::Callback),
     EnumerableFunctionReduce,
     Random(RandomOp),
@@ -1041,6 +1047,12 @@ impl Adapter {
             ("sys", "suspend", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Suspend)),
             ("sys", "resume", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Resume)),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
+            ("inet", name, arity) if let Some(adapter) = InetAdapter::resolve(name, arity) => {
+                Some(Self::Inet(adapter))
+            }
+            ("inet", name, arity) if let Some(adapter) = InetTextAdapter::resolve(name, arity) => {
+                Some(Self::InetText(adapter))
+            }
             (module @ ("gen_tcp" | "inet"), name, arity) => {
                 TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
             }
@@ -2313,6 +2325,8 @@ impl Adapter {
             Self::Node { argument: true } => "erlang.node/1",
             Self::Tcp(adapter) => adapter.name,
             Self::Udp(adapter) => adapter.name,
+            Self::Inet(adapter) => adapter.name,
+            Self::InetText(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorIdentityText(ActorIdentityKind::Pid) => "erlang.pid_to_list/1",
             Self::ActorIdentityText(ActorIdentityKind::Reference) => "erlang.ref_to_list/1",
@@ -2795,9 +2809,11 @@ impl Adapter {
             | Self::SupervisorStart { .. }
             | Self::ApplicationStart { .. }
             | Self::ApplicationStop { .. }
+            | Self::Inet(_)
             | Self::GenServer(_) => "actor-context",
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
+            Self::InetText(adapter) => adapter.capability(),
             Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
             Self::IodataLength => "iodata",
             Self::RangeNew { step: false } => "range-construction",
@@ -3491,6 +3507,7 @@ impl TypedExpr {
             ExprKind::EnvironmentSuspend(_) => true,
             ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::Udp(call) if call.operation.suspends() => true,
+            ExprKind::Inet(call) if call.suspends => true,
             ExprKind::ActorSpawn {
                 callback, settings, ..
             } => {
@@ -3519,6 +3536,8 @@ impl TypedExpr {
                 arguments: items, ..
             })
             | ExprKind::Udp(UdpCall { args: items, .. })
+            | ExprKind::Inet(InetCall { args: items, .. })
+            | ExprKind::InetText(InetTextCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
             | ExprKind::Filename(_, items)
             | ExprKind::GlobalName(_, items, _)
@@ -4838,6 +4857,8 @@ pub enum ExprKind {
     Tcp(TcpCall),
     FileHandle(FileHandleCall),
     Udp(UdpCall),
+    Inet(InetCall),
+    InetText(InetTextCall),
     ActorMakeRef,
     ActorIdentityText(ActorIdentityKind, Box<TypedExpr>),
     ActorAlias(Option<Box<TypedExpr>>),
@@ -9849,6 +9870,10 @@ impl Analyzer<'_> {
         let kind = match adapter {
             Adapter::Tcp(adapter) => return self.lower_tcp(adapter, args.collect(), span),
             Adapter::Udp(adapter) => return self.lower_udp(adapter, args.collect(), span),
+            Adapter::Inet(adapter) => return self.lower_inet(adapter, args.collect(), span),
+            Adapter::InetText(adapter) => {
+                return Ok(self.lower_inet_text(adapter, args.collect()));
+            }
             Adapter::Enumerable(callback) => {
                 return self.lower_enumerable(callback, args.collect(), span);
             }
@@ -15326,7 +15351,10 @@ fn is_actor_operation(id: &FunctionId) -> bool {
         // Both targets support process-local dictionary operations.
         "Process" => dictionary::DictOp::resolve("Process", &id.name, id.arity).is_none(),
         "Supervisor" | "gen_tcp" | "gen_udp" => true,
-        "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),
+        "inet" => {
+            TcpAdapter::resolve("inet", &id.name, id.arity).is_some()
+                || InetAdapter::resolve(&id.name, id.arity).is_some()
+        }
         _ => false,
     }
 }

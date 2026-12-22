@@ -1,5 +1,6 @@
-use super::{FunctionId, Mapping, Representation, Shape, TcpCall, TcpOperation, Type, TypedExpr};
-use super::{expression, integer_option, iodata};
+use super::{FunctionId, IpFamily, Mapping, Representation, Shape, Type, TypedExpr};
+use super::{TcpCall, TcpOperation};
+use super::{expression, inet, integer_option, iodata, references};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -20,6 +21,19 @@ pub(super) fn emit<'a>(
         expression(argument, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
+    // The sockets of both families share one Rust type.
+    let socket = || {
+        references::variants(
+            "&_tcp_arg0",
+            args[0].ty,
+            "_socket",
+            representation.shapes,
+            |socket, _| socket.into(),
+        )
+    };
+    if !call.operation.creates_socket() {
+        write!(rust, "let _tcp_arg0 = {}; ", socket()).unwrap();
+    }
     let exit = exit.map(|exit| {
         let mut code = String::new();
         expression(exit, indices, &mut code, line, mappings, representation);
@@ -29,9 +43,12 @@ pub(super) fn emit<'a>(
         Listen => listen(call, exit.as_deref(), representation),
         Accept => {
             let timeout = timeout(args, 1, representation);
-            format!("_tcp_arg0.accept({timeout}).await")
+            format!("({}).accept({timeout}).await", socket())
         }
-        Connect => connect(call, exit.as_deref(), representation),
+        Connect => match (call.lookup, exit.as_deref()) {
+            (Some(family), Some(exit)) => connect_host(call, family, exit, representation),
+            (_, exit) => connect(call, exit, representation),
+        },
         Receive => {
             let length = unsigned("_tcp_arg1", "usize", representation);
             let timeout = timeout(args, 2, representation);
@@ -58,13 +75,19 @@ pub(super) fn emit<'a>(
     let error = call
         .error
         .expect("all TCP operations except close can fail");
+    let atom = if call.lookup.is_some() {
+        "_error"
+    } else {
+        "_error.atom()"
+    };
     let error = representation.shapes.convert(
-        "ExnShared::new((\"error\", _error.atom()))",
+        &format!("ExnShared::new((\"error\", {atom}))"),
         error,
         expression_type,
     );
     let success = match call.operation {
-        Listen | Accept | Connect => "ExnShared::new((\"ok\", _value))",
+        Listen | Connect => "ExnShared::new((\"ok\", _value))",
+        Accept => &accepted(args[0].ty, representation),
         Receive => "ExnShared::new((\"ok\", Binary::from_buffer(_value)))",
         Port if representation.bigint => {
             "ExnShared::new((\"ok\", Integer::Small(i64::from(_value))))"
@@ -81,6 +104,15 @@ pub(super) fn emit<'a>(
         rust.push_str("_actor.retain_tcp(&_value); ");
     }
     write!(rust, "{success} }}, Err(_error) => {error} }} }}").unwrap();
+}
+
+/// An accepted socket is of the same alternative of its type as the listener.
+fn accepted(listener: Type, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    let socket = references::variants("&_tcp_arg0", listener, "_", shapes, |_, ty| {
+        shapes.convert("_value", ty, listener)
+    });
+    format!("ExnShared::new((\"ok\", {socket}))")
 }
 
 /// The result of a listen call. With an `exit`, the call makes it for a port
@@ -153,6 +185,33 @@ fn connect(call: &TcpCall, exit: Option<&str>, representation: Representation<'_
         connected(&ipv4("_tcp_arg0", representation))
     };
     format!("{{ let _tcp_timeout: Option<std::time::Duration> = {timeout}; {result} }}")
+}
+
+/// The result of a connect call whose host may be a name, with an error as its
+/// atom. OTP looks the host up before it checks the port, and exits for a term
+/// that is no host as well as for an address that the system refuses.
+fn connect_host(
+    call: &TcpCall,
+    family: IpFamily,
+    exit: &str,
+    representation: Representation<'_>,
+) -> String {
+    let (args, _) = call.arguments();
+    let timeout = timeout(args, 2, representation);
+    let host = inet::host("&_tcp_arg0", args[0].ty, true, representation);
+    let family = inet::family(family);
+    let port = unsigned("_tcp_arg1", "u16", representation);
+    let options = options(call);
+    format!(
+        "{{ let _tcp_timeout: Option<std::time::Duration> = {timeout}; \
+         let _tcp_started = std::time::Instant::now(); \
+         match match inet_runtime::lookup({host}, Some({family})).await {{ \
+         Ok(_tcp_found) => {{ let _tcp_port = {port}; \
+         tcp_runtime::TcpSocket::connect_host(_tcp_found, _tcp_port, {options}, _tcp_timeout, _tcp_started) \
+         .await.map_err(tcp_runtime::TcpError::atom) }}, \
+         Err(_error) => Err(_error) }} {{ \
+         Err(\"einval\") => {exit}, _tcp_result => _tcp_result }} }}"
+    )
 }
 
 fn options(call: &TcpCall) -> String {

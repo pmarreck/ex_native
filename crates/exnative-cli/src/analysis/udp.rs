@@ -45,12 +45,15 @@ pub struct UdpCall {
     pub args: Vec<TypedExpr>,
     /// Only open takes it.
     pub reuseaddr: bool,
-    /// Set when the socket or the address may be IPv6. As in OTP, open and
-    /// send then exit with :badarg for an address out of range, and open for a
-    /// port out of range. An IPv4 call raises an ArgumentError for them instead.
+    /// Set when the socket or the address may be IPv6, or the host a name. As in
+    /// OTP, open and send then exit with :badarg for an address out of range,
+    /// open for a port out of range, and send for a term that is no host. An
+    /// IPv4 call raises an ArgumentError for them instead.
     exits: bool,
     /// Set when the options to open name another family than the address has.
     pub mismatched: bool,
+    /// Set when the host to send to may be a name.
+    pub lookup: bool,
     pub success: Type,
     pub error: Option<Type>,
 }
@@ -84,6 +87,7 @@ impl Analyzer<'_> {
         let mut reuseaddr = false;
         let mut mismatched = false;
         let mut exits = false;
+        let mut lookup = false;
         let payload = match operation {
             Open => {
                 self.require_integer(Adapter::Udp(adapter), &args[0])?;
@@ -101,14 +105,20 @@ impl Analyzer<'_> {
             }
             Port => Some(Type::Integer),
             Send => {
-                let addresses = self.require_destination(&args[1], &sockets)?;
+                lookup = self.is_named_host(args[1].ty, true);
+                let addresses = if lookup {
+                    self.record_capability("host-lookup", adapter.name);
+                    Vec::new()
+                } else {
+                    self.require_destination(&args[1], &sockets)?
+                };
                 self.require_integer(Adapter::Udp(adapter), &args[2])?;
                 // OTP takes any term here and answers :einval for one that is
                 // not iodata, so no payload type is an error.
                 if !args[3].ty.is_binary() {
                     self.record_capability("iodata", adapter.name);
                 }
-                exits = sockets != [IpFamily::Inet] || addresses != [IpFamily::Inet];
+                exits = lookup || sockets != [IpFamily::Inet] || addresses != [IpFamily::Inet];
                 None
             }
             Receive => {
@@ -118,12 +128,7 @@ impl Analyzer<'_> {
                 }
                 // As in OTP, an IPv6 socket reports an IPv4 sender's address
                 // as an IPv6 one, so the socket alone decides its size.
-                let peers = sockets.iter().map(|family| match family {
-                    IpFamily::Inet => self.shapes.tuple(vec![Type::Integer; 4]),
-                    IpFamily::Inet6 => self.shapes.tuple(vec![Type::Integer; 8]),
-                });
-                let peers = peers.collect::<Vec<_>>();
-                let peer = self.shapes.union(peers);
+                let peer = self.ip_tuple(&sockets);
                 Some(self.shapes.tuple(vec![peer, Type::Integer, Type::Binary]))
             }
             Close => None,
@@ -148,6 +153,7 @@ impl Analyzer<'_> {
                 reuseaddr,
                 exits,
                 mismatched,
+                lookup,
                 success,
                 error,
             }),

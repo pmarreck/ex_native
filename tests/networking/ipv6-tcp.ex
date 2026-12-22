@@ -33,8 +33,8 @@ defmodule NativeTcpIpv6 do
 
   # The diagnostics for these describe the family that the options name.
   def not_boolean, do: :gen_tcp.listen(0, [:binary, :inet6, active: false, reuseaddr: :yes])
-  def host_name, do: :gen_tcp.connect(~c"localhost", 1, [:binary, :inet6, active: false])
-  def host_name_without_family, do: :gen_tcp.connect(~c"localhost", 1, [:binary, active: false])
+  def host_name, do: :gen_tcp.connect("localhost", 1, [:binary, :inet6, active: false])
+  def host_name_without_family, do: :gen_tcp.connect("localhost", 1, [:binary, active: false])
 
   defp exchange do
     {:ok, listener} =

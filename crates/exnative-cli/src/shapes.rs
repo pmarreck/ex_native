@@ -164,8 +164,8 @@ struct ShapeLayout<T = Type> {
     // Set after maps:remove/maps:take so known field types narrow a hit
     // without claiming the key is guaranteed present.
     partial_fields: bool,
-    // Whether a UDP socket is an IPv6 one, which decides the peer addresses that
-    // it reports. The sockets of both families share one Rust type.
+    // Whether a socket is an IPv6 one, which decides the addresses that it
+    // reports. The sockets of both families share one Rust type.
     ipv6_socket: bool,
 }
 
@@ -1550,8 +1550,8 @@ impl Shapes {
         self.intern(Shape::ActorReference)
     }
 
-    pub fn tcp_socket(&mut self) -> Type {
-        self.intern(Shape::TcpSocket)
+    pub fn tcp_socket(&mut self, ipv6: bool) -> Type {
+        self.socket(Shape::TcpSocket, ipv6)
     }
 
     pub fn raw_file(&mut self, binary: bool) -> Type {
@@ -1559,8 +1559,12 @@ impl Shapes {
     }
 
     pub fn udp_socket(&mut self, ipv6: bool) -> Type {
+        self.socket(Shape::UdpSocket, ipv6)
+    }
+
+    fn socket(&mut self, shape: Shape, ipv6: bool) -> Type {
         self.intern_layout(ShapeLayout {
-            shape: Shape::UdpSocket,
+            shape,
             first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             start_targets: None,

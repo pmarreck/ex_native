@@ -21,6 +21,8 @@ mod filelib_name;
 mod flat_codepoint;
 mod frame_file;
 mod gen_server;
+mod inet;
+mod inet_text;
 mod inspect;
 mod iodata;
 mod layout;
@@ -81,8 +83,9 @@ use crate::analysis::{
     cond_failure_span, puts_types,
 };
 use crate::analysis::{
-    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, MathLibrary,
-    RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
+    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, InetCall,
+    InetOperation, InetTextCall, InetTextOperation, IpFamily, MathLibrary, RawErrorKind,
+    SystemEnvOp, UdpCall, UdpOperation,
 };
 use crate::command_line::ApplicationProfile;
 use crate::compare::Comparison;
@@ -758,6 +761,7 @@ pub fn package(
         || utf8_traits
         || capabilities.contains_key("utf8-string-validation")
         || parsing
+        || capabilities.contains_key("inet-address-parsing")
         || formatting
         || pattern_runtime
         || capabilities.contains_key("dot-field-errors")
@@ -1677,6 +1681,16 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             source: &function.span,
         });
     }
+    if capabilities.contains_key("inet-address-parsing") {
+        rust.push_str("\nmod inet_parse_runtime {\n");
+        rust.push_str(include_str!("runtime/inet_parse.rs"));
+        rust.push_str("\n}\n");
+    }
+    if capabilities.contains_key("inet-address-formatting") {
+        rust.push_str("\nmod inet_format_runtime {\n");
+        rust.push_str(include_str!("runtime/inet_format.rs"));
+        rust.push_str("\n}\n");
+    }
     let entry = indices[&program.entry];
     if let Some(failures) = representation.actor_failures {
         source_stack::emit(&mut rust, failures, representation);
@@ -1686,11 +1700,20 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str("\nmod tcp_runtime {\n");
             rust.push_str(include_str!("runtime/tcp.rs"));
             rust.push_str(include_str!("runtime/tcp_error.rs"));
+            if capabilities.contains_key("tcp-host-connect") {
+                rust.push_str(include_str!("runtime/tcp_host.rs"));
+            }
             rust.push_str("\n}\n");
         }
         if program.uses_udp() {
             rust.push_str("\nmod udp_runtime {\n");
             rust.push_str(include_str!("runtime/udp.rs"));
+            rust.push_str("\n}\n");
+        }
+        if capabilities.contains_key("host-lookup") {
+            rust.push_str("\nmod inet_runtime {\n");
+            rust.push_str(include_str!("runtime/inet.rs"));
+            rust.push_str(include_str!("runtime/inet_name.rs"));
             rust.push_str("\n}\n");
         }
         if capabilities.contains_key("ets") {
@@ -4042,6 +4065,12 @@ fn expression<'a>(
         }
         ExprKind::Udp(call) => {
             udp::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
+        ExprKind::Inet(call) => {
+            inet::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
+        ExprKind::InetText(call) => {
+            inet_text::emit(expr.ty, call, indices, rust, line, mappings, representation)
         }
         ExprKind::Tcp(call) => {
             tcp::emit(expr.ty, call, indices, rust, line, mappings, representation)

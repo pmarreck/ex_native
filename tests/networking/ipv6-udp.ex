@@ -46,12 +46,12 @@ defmodule NativeUdpIpv6 do
 
   def host_name do
     {:ok, socket} = :gen_udp.open(0, [:binary, active: false])
-    :gen_udp.send(socket, ~c"localhost", 1, "x")
+    :gen_udp.send(socket, "localhost", 1, "x")
   end
 
   def host_name_from_ipv6 do
     {:ok, socket} = :gen_udp.open(0, [:binary, :inet6, active: false])
-    :gen_udp.send(socket, ~c"localhost", 1, "x")
+    :gen_udp.send(socket, "localhost", 1, "x")
   end
 
   defp exchange do

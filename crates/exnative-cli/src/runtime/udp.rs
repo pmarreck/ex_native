@@ -57,6 +57,7 @@ pub enum UdpError {
     NetworkDown,
     NetworkUnreachable,
     NoMemory,
+    NotConnected,
     Permission,
     TimedOut,
     Timeout,
@@ -82,6 +83,7 @@ impl UdpError {
             Self::NetworkDown => "enetdown",
             Self::NetworkUnreachable => "enetunreach",
             Self::NoMemory => "enomem",
+            Self::NotConnected => "enotconn",
             Self::Permission => "eacces",
             Self::TimedOut => "etimedout",
             Self::Timeout => "timeout",
@@ -301,6 +303,21 @@ impl UdpSocket {
         } else {
             Err(UdpError::Invalid)
         }
+    }
+
+    pub fn sockname(&self) -> Result<SocketAddr, UdpError> {
+        let fd = lock(&self.0.fd);
+        let fd = fd.as_ref().ok_or(UdpError::Invalid)?;
+        Ok(fd.socket().local_addr()?)
+    }
+
+    /// No call connects a UDP socket, so an open one has no peer.
+    pub fn peername(&self) -> Result<SocketAddr, UdpError> {
+        Err(if self.is_open() {
+            UdpError::NotConnected
+        } else {
+            UdpError::Invalid
+        })
     }
 
     pub fn close(&self) {

@@ -653,6 +653,8 @@ impl Proof<'_> {
             | ExprKind::Tcp(_)
             | ExprKind::FileHandle(_)
             | ExprKind::Udp(_)
+            | ExprKind::Inet(_)
+            | ExprKind::InetText(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
             | ExprKind::ListIntegerKeySort(_)

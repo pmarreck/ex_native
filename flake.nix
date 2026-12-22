@@ -8573,6 +8573,23 @@
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
+        inet-dns = applicationTargetWith "actor" networkFixtures "inet-dns" "NativeInetDns.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        host-names = applicationTargetWith "actor" networkFixtures "host-names" "NativeHostNames.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
+        inet-text = applicationTargetWith "actor" networkFixtures "inet-text" "NativeInetText.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        inet-text-native = applicationTargetWith "native" networkFixtures "inet-text" "NativeInetText.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
       };
       actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
