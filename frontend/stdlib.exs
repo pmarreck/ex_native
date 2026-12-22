@@ -227,6 +227,7 @@ defmodule ExNative.Frontend.Stdlib do
   @doc "The public name of a module of ours; any other atom is unchanged."
   def public(atom) when is_atom(atom) do
     case Atom.to_string(atom) do
+      @prefix <> "Erlang.StringParts" -> :string
       @prefix <> "Erlang." <> name -> String.to_atom(Macro.underscore(name))
       @prefix <> name -> String.to_atom("Elixir." <> name)
       _other -> atom

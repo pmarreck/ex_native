@@ -1,6 +1,47 @@
 defmodule ExNative.Std.Erlang.Calendar do
   @moduledoc false
 
+  # The one-argument form returns whole seconds. Discard the fractional
+  # digits before applying the zone, even for times before the Unix epoch.
+  def rfc3339_to_system_time(text) when is_binary(text) do
+    timestamp(:erlang.binary_to_list(text), text)
+  end
+  def rfc3339_to_system_time(text) when is_list(text), do: timestamp(text, text)
+
+  defp timestamp([y1, y2, y3, y4, ?-, m1, m2, ?-, d1, d2, _, h1, h2, ?:, i1, i2, ?:, s1, s2 | zone], original) do
+    date = {:erlang.list_to_integer([y1, y2, y3, y4]), pair(m1, m2), pair(d1, d2)}
+    time = {pair(h1, h2), pair(i1, i2), pair(s1, s2)}
+    seconds = datetime_to_gregorian_seconds({date, time}) - offset(zone)
+    # OTP enforces the year range after converting to UTC.
+    if seconds >= 0 and seconds < 315_569_520_000 do
+      seconds - 62_167_219_200
+    else
+      :erlang.error({:badarg, [original, []]})
+    end
+  end
+
+  defp pair(a, b), do: :erlang.list_to_integer([a, b])
+  # OTP skips dots as well as digits in the seconds precision form.
+  defp offset([?. | rest]), do: offset(rest)
+  defp offset([digit | rest]) when digit >= ?0 and digit <= ?9, do: offset(rest)
+  defp offset([z]) when z == ?Z or z == ?z, do: 0
+  defp offset(zone) do
+    [sign, a, b | tail] = zone
+    hours = pair(a, b)
+    minutes =
+      case tail do
+        [] -> 0
+        [?:, c, d] -> pair(c, d)
+        _ -> :erlang.error({:case_clause, tail})
+      end
+    delta = (hours * 60 + minutes) * 60
+    case sign do
+      ?+ -> delta
+      ?- -> -delta
+      _ -> :erlang.error({:case_clause, sign})
+    end
+  end
+
   def is_leap_year(year) when is_integer(year) and year >= 0,
     do: Calendar.ISO.leap_year?(year)
 

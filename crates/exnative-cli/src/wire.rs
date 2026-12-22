@@ -171,6 +171,10 @@ pub struct Function {
     /// even when its directory field selects a callback module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registration_params: Vec<usize>,
+    /// Parameters supplying the argument list to apply/3. Its length
+    /// selects an export even when all arguments share a layout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apply_args: Vec<usize>,
     /// Application and key arguments forwarded to environment reads.
     #[serde(default)]
     pub read_params: Vec<usize>,

@@ -56,6 +56,16 @@ impl Analyzer<'_> {
         }
         let rows = self.shapes.union(registration_rows);
         self.ets_projection_for(specification, rows, source)
+            .or_else(|| match source {
+                super::ets_projection::ProjectionSource::RegistryTriples => {
+                    super::ets_projection::registry::projection(
+                        &mut self.shapes,
+                        specification.ty,
+                        rows,
+                    )
+                }
+                _ => None,
+            })
     }
 
     pub(super) fn registry_select(
@@ -65,19 +75,31 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         use super::ets_projection::ProjectionSource;
-        let (specification, source) = if matches!(specification.kind, ExprKind::List { .. }) {
+        let visible = self.registry_spec_visible(&specification);
+        let (specification, source) = if visible
+            && matches!(specification.kind, ExprKind::List { tail: None, .. })
+        {
             (
                 self.group_registry_spec(specification)?,
                 ProjectionSource::RegistryGrouped,
             )
-        } else if self.registry_spec_visible(&specification) {
-            (specification, ProjectionSource::RegistryTriples)
         } else {
-            return Err(self.reject(
-                "EXN-REGISTRY-UNSUPPORTED",
-                "native Registry.select requires a statically visible match specification",
-                &specification.span,
-            ));
+            if !visible {
+                let Some(clauses) =
+                    super::ets_projection::registry::clauses(&self.shapes, specification.ty)
+                else {
+                    return Err(self.reject(
+                        "EXN-REGISTRY-UNSUPPORTED",
+                        "native Registry.select requires a statically visible match specification",
+                        &specification.span,
+                    ));
+                };
+                if clauses.is_empty() {
+                    let helper = FunctionId::new("ExNative.Native.Registry", "empty_projection", 2);
+                    return self.lower_call(helper, None, vec![registry, specification], span);
+                }
+            }
+            (specification, ProjectionSource::RegistryTriples)
         };
         let registry_value = case_subject(&registry, 0);
         let spec_value = case_subject(&specification, 1);

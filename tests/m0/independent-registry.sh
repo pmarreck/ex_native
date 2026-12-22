@@ -69,6 +69,61 @@ end
 EX
 cat > selections/lib/selections.ex <<'EX'
 defmodule Selections do
+  defp nested(name) do
+    {:ok, _} = Registry.register(name, :nested, {:data, [42], %{key: 73}})
+    spec = for key <- [:nested] do
+      {{key, :_, {:data, [:"$1"], %{key: :"$2"}}}, [], [{{:"$2", :"$1"}}]}
+    end
+    IO.inspect(Registry.select(name, spec))
+    IO.inspect(Registry.count_select(name, spec))
+    :ok = Registry.unregister(name, :nested)
+  end
+
+  defp invalid(name, spec) do
+    try do
+      IO.inspect(Registry.select(name, spec))
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+    try do
+      IO.inspect(Registry.count_select(name, spec))
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+  end
+
+  defp apply_spec(name, spec), do: Registry.select(name, spec)
+
+  defp forwarded(name) do
+    one = [{{:first, :_, :"$1"}, [], [:"$1"]}]
+    IO.inspect(apply_spec(name, one))
+    IO.inspect(apply_spec(name, choose(:second, 71)))
+    IO.inspect({
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [:"$4294967297"]}]) === [42],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [:"$2147483648"]}]) === [:"$2147483648"],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [{:is_integer, :"$1"}, :"$1"]}]) === [42],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [{:element, 1, :"$1"}, :"$1"]}]) === [42],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [:"$01"]}]) === [:"$01"],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [:"$$"]}]) === [[42]],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [:"$_"]}]) === [{:first, {self(), 42}}],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [{:const, :"$1"}]}]) === [:"$1"],
+      apply_spec(name, [{{:first, :_, :"$1"}, [], [{{:test, :"$1"}}]}]) === [{:test, 42}]
+    })
+    many = for key <- [:first, :second], do: {{key, :_, :"$1"}, [], [:"$1"]}
+    IO.inspect(Enum.sort(Registry.select(name, many)))
+    IO.inspect(Registry.count_select(name, for(key <- [:first, :second], do: {{key, :_, :_}, [], [true]})))
+  end
+
+  defp combined(name) do
+    tail = choose(:second, 71)
+    first = [{{:first, :_, :"$1"}, [], [:"$1"]}]
+    both = first ++ tail
+    IO.inspect(Enum.sort(Registry.select(name, both)))
+    IO.inspect(Enum.sort(Registry.select(name, [{{:first, :_, :"$1"}, [], [:"$1"]} | tail])))
+    IO.inspect(Registry.select(name, choose(:first, 41) ++ choose(:first, 40)))
+    IO.inspect(Registry.count_select(name, count_above(71) ++ count_above(39)))
+  end
+
   defp project(name, result) do
     Registry.select(name, [{{:first, :_, :"$1"}, [], [result]}])
   end
@@ -91,6 +146,14 @@ defmodule Selections do
     run(name, :second, 71)
     inline(name, :first, 40)
     inline(name, :second, 71)
+    combined(name)
+    forwarded(name)
+    invalid(name, [:bad])
+    invalid(name, [{{:_, :_}, [], [true]}])
+    invalid(name, [{{:_, :_, :_}, [], [true]}, :bad])
+    invalid(:missing, [:bad])
+    invalid(name, [])
+    nested(name)
     IO.inspect({
       project(name, :"$1") === [42],
       project(name, :"$$") === [[42]],
@@ -103,6 +166,7 @@ defmodule Selections do
     selected = choose(:second, 72)
     IO.inspect(Registry.select(name, saved))
     IO.inspect(Registry.select(name, selected))
+    IO.inspect({project(name, {:const, 84}) === [84], project(name, {:const, :"$1"}) === [:"$1"]})
     IO.inspect(Registry.count_select(name, count_above(42)))
     :ok = Registry.unregister_match(name, :first, :"$1", at_least(43))
     IO.inspect(Registry.count(name))
@@ -141,11 +205,37 @@ diff -u - "$out/selections-output" <<'EXPECTED'
 ~c"*"
 {:choose, :second, 71}
 [:second]
+{:choose, :second, 71}
+[42, :second]
+[42, :second]
+{:choose, :first, 41}
+{:choose, :first, 40}
+~c"*"
+2
+~c"*"
+{:choose, :second, 71}
+[:second]
+{true, true, true, true, true, true, true, true, true}
+~c"*I"
+2
+invalid match specification in Registry.select/2: [:bad]
+invalid match specification in Registry.count_select/2: [:bad]
+invalid match specification in Registry.select/2: [{{:_, :_}, [], [true]}]
+invalid match specification in Registry.count_select/2: [{{:_, :_}, [], [true]}]
+invalid match specification in Registry.select/2: [{{:_, :_, :_}, [], [true]}, :bad]
+invalid match specification in Registry.count_select/2: [{{:_, :_, :_}, [], [true]}, :bad]
+unknown registry: :missing
+unknown registry: :missing
+[]
+0
+[{73, 42}]
+0
 {true, true, true, true, true}
 {:choose, :first, 39}
 {:choose, :second, 72}
 ~c"*"
 [:second]
+{true, true}
 1
 2
 1
@@ -313,7 +403,7 @@ EXPECTED
 if [[ $mode == rust ]]; then
   # This tuple is a match expression supplied as a parameter. Its operator
   # is unknown to the compiler. Reject it before emitting a broken binary.
-  sed -i 's/project(name, 84)/project(name, {:const, 84})/' selections/lib/selections.ex
+  sed -i 's/project(name, 84)/project(name, {if(Registry.count(name) == 2, do: :const, else: :is_integer), 84})/' selections/lib/selections.ex
   if exn check selections --actor >stdout 2>stderr; then
     echo 'unresolved Registry.select result accepted' >&2
     exit 1

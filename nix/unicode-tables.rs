@@ -1,6 +1,6 @@
 //! Read the pinned Unicode data directly. The compiler build needs neither
 //! a host VM nor a recording of how a particular VM handled each scalar.
-//! Casing and identifiers follow the Elixir release's data, titlecase,
+//! Elixir casing and identifiers follow the Elixir release. Erlang casing,
 //! normalization and grapheme segmentation the OTP release's data.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -61,6 +61,27 @@ fn mappings(ucd: &Path, column: usize, special: usize, name: &str) -> String {
             );
         }
     }
+    mapping_tables(map, name)
+}
+
+// OTP uses full, locale-independent folding. The C and F entries
+// together supply the default mappings, including expansions.
+fn folding(ucd: &Path) -> String {
+    let mut map = Mapping::new();
+    for row in rows(&ucd.join("CaseFolding.txt")) {
+        match row[1].as_str() {
+            "C" | "F" => {
+                let targets = row[2].split_whitespace().map(hex).collect();
+                assert!(map.insert(hex(&row[0]), targets).is_none());
+            }
+            "S" | "T" => {}
+            other => panic!("unknown case folding status {other}"),
+        }
+    }
+    mapping_tables(map, "OTP_FOLD")
+}
+
+fn mapping_tables(map: Mapping, name: &str) -> String {
     let mut singles = Vec::new();
     let mut expansions = Vec::new();
     for (point, targets) in map {
@@ -400,6 +421,9 @@ fn main() {
         ("uppercase", mappings(elixir, 12, 3, "UPPERCASE")),
         ("lowercase", mappings(elixir, 13, 1, "LOWERCASE")),
         ("titlecase", mappings(otp, 14, 2, "TITLECASE")),
+        ("otp_upper", mappings(otp, 12, 3, "OTP_UPPER")),
+        ("otp_lower", mappings(otp, 13, 1, "OTP_LOWER")),
+        ("otp_fold", folding(otp)),
         ("greek", greek(derived)),
         ("normalization", normalization(otp)),
         ("grapheme_break", breaks(otp)),

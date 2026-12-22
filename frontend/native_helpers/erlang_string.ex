@@ -1,6 +1,184 @@
 defmodule ExNative.Std.Erlang.String do
   @moduledoc false
 
+  # OTP and Elixir ship distinct Unicode releases. Keep the binary
+  # transforms on OTP's tables, including full default case folding.
+  @compile {:no_warn_undefined, [{:exnative_bif, :otp_upper, 1},
+                                  {:exnative_bif, :otp_lower, 1},
+                                  {:exnative_bif, :otp_fold, 1}]}
+  def uppercase(data), do: converted(data, :upper)
+  def lowercase(data), do: converted(data, :lower)
+  def casefold(data), do: converted(data, :fold)
+
+  defp converted(data, operation) when is_binary(data) or is_list(data) do
+    case :unicode.characters_to_binary(data) do
+      text when is_binary(text) ->
+        result =
+          case operation do
+            :upper -> :exnative_bif.otp_upper(text)
+            :lower -> :exnative_bif.otp_lower(text)
+            :fold -> :exnative_bif.otp_fold(text)
+          end
+        case is_list(data) do
+          true -> :unicode.characters_to_list(result)
+          _ -> result
+        end
+      {_, _, bad} -> :erlang.error({:badarg, bad})
+    end
+  end
+  defp converted(data, _), do: :erlang.error({:badarg, data})
+
+  def equal(left, right, false) when is_binary(left) and is_binary(right), do: left === right
+  def equal(left, right, false), do: same_points(left, right)
+  def equal(left, right, true) when left === right, do: true
+  def equal(left, right, true), do: folded(left, right, [], [])
+
+  defp same_points([], right), do: is_empty(right)
+  defp same_points(left, right) do
+    case {next_codepoint(left), next_codepoint(right)} do
+      {[], []} -> true
+      {[], [_ | _]} -> false
+      {[_ | _], []} -> false
+      {[a | rest], [b | tail]} when a == b -> same_points(rest, tail)
+      {[_ | _], [_ | _]} -> false
+      pair -> :erlang.error({:case_clause, pair})
+    end
+  end
+
+  # Consume only as far as the first mismatch. A fold may expand a
+  # character into several points, so each side has its own remainder.
+  defp folded(left, right, lhs, rhs) do
+    case {next_fold(left, lhs), next_fold(right, rhs)} do
+      {:done, :done} -> true
+      {{:error, _}, {:error, _}} when left === right -> true
+      {{:error, bad}, _} -> :erlang.error({:badarg, bad})
+      {_, {:error, bad}} -> :erlang.error({:badarg, bad})
+      {{a, rest, more}, {b, tail, pending}} when a == b -> folded(rest, tail, more, pending)
+      _ -> false
+    end
+  end
+
+  defp next_fold(input, [first | more]), do: {first, input, more}
+  defp next_fold(input, []) do
+    case next_codepoint(input) do
+      [] -> :done
+      {:error, bad} -> {:error, bad}
+      [point | rest] when is_integer(point) and point in ?A..?Z -> {point + 32, rest, []}
+      [point | rest] when is_integer(point) and point < 128 -> {point, rest, []}
+      [point | rest] ->
+        [first | more] = casefold([point])
+        {first, rest, more}
+    end
+  end
+
+  # OTP compares code points up to the last one, which must consume
+  # a whole grapheme. Preserve the original segmentation in the tail.
+  def prefix(data, pattern), do: strip(data, :unicode.characters_to_list(pattern))
+  defp strip(data, []), do: data
+  defp strip(data, [last]) do
+    case next_grapheme(data) do
+      [point | rest] when point == last -> rest
+      _ -> :nomatch
+    end
+  end
+  defp strip(data, [point | more]) do
+    case next_codepoint(data) do
+      [first | rest] when first == point -> strip(rest, more)
+      _ -> :nomatch
+    end
+  end
+
+  # The shape of the returned chardata is observable, including empty
+  # padding and the odd point after the final group for centered text.
+  def pad(data, width, :leading, fill) do
+    [:lists.duplicate(padding(data, width), fill), data]
+  end
+  def pad(data, width, :trailing, fill) do
+    [data | :lists.duplicate(padding(data, width), fill)]
+  end
+  def pad(data, width, :both, fill) do
+    count = padding(data, width)
+    side = :lists.duplicate(div(count, 2), fill)
+    if rem(count, 2) == 0 do
+      [side, data, side]
+    else
+      [side, data, side, fill]
+    end
+  end
+  defp padding(data, width), do: max(0, width - :string.length(data))
+
+  def find(data, pattern), do: find(data, pattern, :leading)
+  def find(data, pattern, _) when pattern == [] or pattern == "", do: data
+  def find(data, pattern, direction) when direction in [:leading, :trailing] do
+    case :unicode.characters_to_list(pattern) do
+      [_ | _] = points ->
+        bytes = :unicode.characters_to_binary(points)
+        search(data, points, bytes, direction, :nomatch)
+      _ -> invalid_pattern(data)
+    end
+  end
+
+  defp invalid_pattern([bytes | more]) when is_binary(bytes) and more != [],
+    do: :erlang.error(:function_clause)
+  defp invalid_pattern(_), do: :erlang.error(:badarg)
+
+  # Byte search can skip malformed bytes before the first match. Resume
+  # one byte after each candidate to keep overlapping trailing matches.
+  defp search(data, points, bytes, direction, found) when is_binary(data) do
+    case :binary.match(data, bytes) do
+      :nomatch -> found
+      {offset, _} ->
+        part = :erlang.binary_part(data, offset, byte_size(data) - offset)
+        <<_, rest::binary>> = part
+        case strip(part, points) do
+          :nomatch -> search(rest, points, bytes, direction, found)
+          _ when direction == :leading -> part
+          _ -> search(rest, points, bytes, direction, part)
+        end
+    end
+  end
+  # A candidate can extend across binary segments. With a continuation,
+  # OTP advances past the candidate grapheme even if the prefix failed.
+  defp search([part | more], [first | _] = points, bytes, direction, found)
+      when is_binary(part) and more != [] do
+    case :binary.match(part, <<first::utf8>>) do
+      :nomatch -> search(more, points, bytes, direction, found)
+      {offset, _} ->
+        suffix = :erlang.binary_part(part, offset, byte_size(part) - offset)
+        candidate = [suffix | more]
+        case strip(candidate, points) do
+          :nomatch ->
+            [_ | rest] = next_grapheme(suffix)
+            search([rest | more], points, bytes, direction, found)
+          _ when direction == :leading -> candidate
+          _ ->
+            [_ | tail] = next_grapheme(candidate)
+            search(tail, points, bytes, direction, candidate)
+        end
+    end
+  end
+  defp search([<<>> | rest], points, bytes, direction, found) do
+    search(rest, points, bytes, direction, found)
+  end
+  defp search(data, points, bytes, direction, found) do
+    case next_codepoint(data) do
+      [] -> found
+      {:error, bad} -> :erlang.error({:badarg, bad})
+      [_ | rest] ->
+        tail = search_tail(data, rest)
+        case strip(data, points) do
+          :nomatch -> search(tail, points, bytes, direction, found)
+          _ when direction == :leading -> data
+          _ when is_list(data) and is_binary(hd(data)) ->
+            [_ | after_match] = next_grapheme(data)
+            search(after_match, points, bytes, direction, data)
+          _ -> search(tail, points, bytes, direction, data)
+        end
+    end
+  end
+  defp search_tail([part], rest) when is_binary(part) and is_binary(rest), do: [rest]
+  defp search_tail(_, rest), do: rest
+
   def next_codepoint(chardata), do: :unicode_util.cp(chardata)
   def next_grapheme(chardata), do: :unicode_util.gc(chardata)
 

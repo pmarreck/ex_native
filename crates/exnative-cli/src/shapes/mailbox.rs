@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Mailbox {
+    root: Option<(Type, Type)>,
     seeds: BTreeMap<FunctionId, Type>,
     servers: BTreeMap<FunctionId, (usize, TypeKey)>,
     map_values: BTreeMap<Vec<TypeKey>, usize>,
@@ -103,9 +104,9 @@ impl Shapes {
 // initial state and the first transition have identical storage.
 impl Shapes {
     // Reuse the recursion guards and nominal storage used by mailbox
-    // unions. The handler owns the slot identity and decides when it can
+    // unions. The caller owns the slot identity and decides when it can
     // be updated. Ordinary interned shapes remain immutable.
-    pub(crate) fn bind_catch_union(&mut self, slot: Option<Type>, body: Type) -> Type {
+    pub(crate) fn bind_recursive_union(&mut self, slot: Option<Type>, body: Type) -> Type {
         let Type::Shape(layout) = body else {
             unreachable!("catch union")
         };
@@ -261,9 +262,109 @@ impl Shapes {
     }
 }
 
+impl Shapes {
+    pub(crate) fn mailbox_body(&self, ty: Type) -> Option<Type> {
+        self.mailbox
+            .root
+            .and_then(|(slot, body)| (ty.canonical_key() == slot.canonical_key()).then_some(body))
+    }
+
+    // A task can return an unfiltered message, or a list of them, in its
+    // reply. When the new union contains the prior mailbox under a shared
+    // container, give the whole mailbox a stable identity between passes.
+    // Keep the body separate so a change behind that identity is visible.
+    pub(crate) fn refine_mailbox(
+        &mut self,
+        previous: Option<Type>,
+        observed: Option<Type>,
+    ) -> Option<Type> {
+        let Some(body) = observed.filter(|ty| matches!(self.get(*ty), Some(Shape::Union(_))))
+        else {
+            self.mailbox.root = None;
+            return observed;
+        };
+        if self
+            .mailbox
+            .root
+            .is_some_and(|(slot, _)| self.layout_contains(body, slot))
+            || previous.is_some_and(|prior| {
+                matches!(self.get(prior), Some(Shape::Union(_)))
+                    && prior.canonical_key() != body.canonical_key()
+                    && self.layout_contains(body, prior)
+            })
+        {
+            let slot = self.bind_recursive_union(self.mailbox.root.map(|(slot, _)| slot), body);
+            self.mailbox.root = Some((slot, body));
+            return Some(slot);
+        }
+        // Retire this name when a new pass no longer embeds it. Existing
+        // layouts can still refer to the old, now immutable slot.
+        self.mailbox.root = None;
+        observed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Shapes, Type};
+    #[test]
+    fn resetting_or_narrowing_the_mailbox_retires_its_old_name() {
+        let mut shapes = Shapes::default();
+        let prior = shapes.union([Type::Integer, Type::Binary]);
+        let other = shapes.union([Type::Binary, Type::Float]);
+        for next in [None, Some(other), Some(Type::Integer)] {
+            let list = shapes.list(Some(prior));
+            let wrapped = shapes.list(Some(list));
+            let first = shapes.union([prior, wrapped]);
+            let slot = shapes.refine_mailbox(Some(prior), Some(first)).unwrap();
+            let list = shapes.list(Some(slot));
+            let nested = shapes.list(Some(list));
+            let repeated = shapes.union([prior, nested]);
+            let result = shapes.refine_mailbox(Some(slot), Some(repeated)).unwrap();
+            assert_eq!(slot.canonical_key(), result.canonical_key());
+            assert_eq!(
+                shapes
+                    .refine_mailbox(Some(slot), next)
+                    .map(Type::canonical_key),
+                next.map(Type::canonical_key)
+            );
+            assert!(shapes.mailbox_body(slot).is_none());
+            let joined = shapes.union([slot, Type::Integer]);
+            assert_ne!(joined.canonical_key(), slot.canonical_key());
+            assert_eq!(shapes.alternatives(&slot).len(), 3);
+        }
+    }
+
+    #[test]
+    fn whole_message_lists_keep_the_recursive_slot_until_a_new_variant_arrives() {
+        let mut shapes = Shapes::default();
+        let initial = shapes.union([Type::Integer, Type::Binary]);
+        let list = shapes.list(Some(initial));
+        let reply = shapes.tuple(vec![Type::ATOM, list]);
+        let expanded = shapes.union([initial, reply]);
+        assert!(shapes.refine_mailbox(None, Some(initial)).is_some());
+        assert!(shapes.mailbox_body(initial).is_none());
+        let slot = shapes
+            .refine_mailbox(Some(initial), Some(expanded))
+            .unwrap();
+        assert!(shapes.is_mailbox_slot(slot));
+        let nested = shapes.list(Some(slot));
+        let reply = shapes.tuple(vec![Type::ATOM, nested]);
+        let body = shapes.union([initial, reply]);
+        let current = shapes.refine_mailbox(Some(slot), Some(body)).unwrap();
+        assert_eq!(current.canonical_key(), slot.canonical_key());
+        assert_eq!(
+            shapes.mailbox_body(slot).unwrap().canonical_key(),
+            body.canonical_key()
+        );
+        let joined = shapes.union([slot, Type::Integer]);
+        assert_eq!(joined.canonical_key(), slot.canonical_key());
+        let more = shapes.union([slot, Type::Float]);
+        assert_ne!(more.canonical_key(), slot.canonical_key());
+        assert_eq!(shapes.alternatives(&initial).len(), 2);
+        assert_eq!(shapes.alternatives(&slot).len(), 3);
+        assert_eq!(shapes.alternatives(&more).len(), 4);
+    }
 
     #[test]
     fn wrapped_message_field_converges_without_mutating_other_unions() {

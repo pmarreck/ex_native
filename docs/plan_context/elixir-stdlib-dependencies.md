@@ -1034,3 +1034,48 @@ list and an invalid UTF-8 byte. The old compiler rejected the mixed
 input on both targets. All 204 observations now match pinned OTP on
 native and actor builds. Their reachability reports contain no original
 definitions, original macro expansions or unmeasured macro functions.
+
+### Registry specifications assembled from lists
+
+The independent Registry comparison covers a list tail and concatenation
+of specifications supplied by bindings and helper calls. It checks the
+order and number of evaluations, different projected types, overlapping
+predicates and both selection and counting. A repeated clause must not
+return a row twice.
+
+The compiler follows each helper instance once per projection traversal.
+A nine-level chain with two calls to the previous builder at each level
+collected 512 copies of one leaf before this change. The regression test
+requires one leaf and checks a cycle separately. Reusing a completed
+analysis leaves both runtime calls and their side effects intact.
+
+### Registry specifications forwarded as data
+
+A helper can receive a complete specification or a result expression.
+For a known specification the function instance records the output type
+of its last body expression. The runtime argument keeps its ordinary
+representation. For a comprehension the compiler infers result types
+from the list of clause types. Neither operators nor variable names
+become module receivers.
+
+The pinned comparison covers literal atoms, variable indices with
+leading zeros and 32-bit wraparound, the whole object, all bindings,
+tuple results and literal constants. In a multi-expression body a valid
+earlier expression can fail without changing the last value. An invalid
+operator still invalidates the specification. The negative check passes
+a computed operator with distinct possible result types and requires a
+diagnostic before emission.
+
+### Registry validation and nested projections
+
+Check the registry before reporting a malformed match clause. The
+selection helper preserves the entire original specification in the
+ArgumentError, including a malformed clause following a valid clause.
+An empty list is valid. The actor comparison checks these outputs for
+select and count_select, and checks the missing registry first.
+
+A specification produced by a comprehension also binds values inside
+nested tuples, lists and maps. The test reads two fields from different
+containers and returns them in reverse order. Map keys are literals.
+Operators with unresolved result types and arbitrary computed bodies
+remain open.

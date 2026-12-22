@@ -91,6 +91,8 @@ sources! {
     StringReplace => "string_replace",
     StringSplitter => "string_splitter",
     ErlangString => "erlang_string",
+    ErlangStringParts => "erlang_string_parts",
+    ErlangUriString => "erlang_uri_string",
     MapIterator => "erlang_map_iterator",
     Struct => "kernel_struct",
     KernelUtils => "kernel_utils",
@@ -250,15 +252,40 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
             refs.helpers.insert(MapIterator);
             return;
         }
+        (
+            "uri_string",
+            "quote" | "unquote" | "percent_decode" | "compose_query" | "dissect_query",
+        ) if arity == 1 => {
+            refs.helpers.insert(ErlangUriString);
+            return;
+        }
+        ("string", "split") if matches!(arity, 2 | 3) => {
+            refs.helpers.insert(ErlangStringParts);
+            return;
+        }
+        ("string", "lexemes") if arity == 2 => {
+            refs.helpers.insert(ErlangStringParts);
+            return;
+        }
+        ("string", "replace") if arity == 4 => {
+            refs.helpers.insert(ErlangStringParts);
+            return;
+        }
         ("string", name)
             if matches!(
                 (name, arity),
                 (
                     "next_codepoint" | "next_grapheme" | "is_empty" | "reverse" | "to_graphemes",
                     1
-                ) | ("slice", 2 | 3)
+                ) | ("slice" | "find", 2 | 3)
+                    | ("equal", 3)
+                    | ("prefix", 2)
+                    | ("pad", 4)
                     | ("trim", 1..=3)
-                    | ("chomp" | "to_integer", 1)
+                    | (
+                        "chomp" | "to_integer" | "uppercase" | "lowercase" | "casefold",
+                        1
+                    )
             ) =>
         {
             refs.helpers.insert(ErlangString);
@@ -435,5 +462,44 @@ fn every_public_erlang_string_function_selects_its_own_helper() {
         );
         tested += 1;
     }
-    assert!(tested >= 11);
+    assert!(tested >= 19);
+}
+
+#[test]
+fn uri_string_exports_select_their_source() {
+    let helper = Helper::ErlangUriString.compile().unwrap();
+    let mut names = Vec::new();
+    for f in helper.functions.iter().filter(|f| f.public) {
+        assert_eq!(f.module, "uri_string");
+        assert_eq!(f.arity, 1);
+        let mut refs = References::default();
+        request(&mut refs, &f.module, &f.name, f.arity);
+        assert!(refs.helpers.contains(&Helper::ErlangUriString));
+        names.push(f.name.as_str());
+    }
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "compose_query",
+            "dissect_query",
+            "percent_decode",
+            "quote",
+            "unquote"
+        ]
+    );
+}
+
+#[test]
+fn string_parts_select_their_own_helper() {
+    let helper = Helper::ErlangStringParts.compile().unwrap();
+    let mut count = 0;
+    for function in helper.functions.iter().filter(|f| f.public) {
+        assert_eq!(function.module, "string");
+        let mut refs = References::default();
+        request(&mut refs, &function.module, &function.name, function.arity);
+        assert!(refs.helpers.contains(&Helper::ErlangStringParts));
+        count += 1;
+    }
+    assert!(count >= 4);
 }

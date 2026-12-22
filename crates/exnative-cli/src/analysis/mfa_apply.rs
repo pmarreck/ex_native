@@ -81,9 +81,36 @@ impl Analyzer<'_> {
         };
         let key = self.project.module_id(&public_module);
         let module_name = key.as_ref();
+        // A propagated receiver can identify a missing module just as
+        // precisely as a present one. Specializing the former must retain
+        // apply/3's argument checks and catchable undef. Do not treat an
+        // unsupported function in a known module as a missing module.
+        #[cfg(feature = "independent")]
+        let absent_receiver = matches!(module.kind, ExprKind::Variable(_))
+            && self
+                .project
+                .available_modules
+                .binary_search(&public_module)
+                .is_err()
+            && !matches!(module_name, "Code" | "Module" | "code")
+            && !self
+                .definitions
+                .values()
+                .any(|def| def.module_atom.as_ref().unwrap_or(&def.module) == &public_module);
+        #[cfg(not(feature = "independent"))]
+        let absent_receiver = false;
+        #[cfg(feature = "independent")]
+        if absent_receiver {
+            self.check_configured_operand(&module)?;
+        }
 
         if let ExprKind::List { items, tail: None } = arguments.kind {
-            if self.receiver_conflict(&public_module, &name, items.len()) {
+            if self.receiver_conflict(&public_module, &name, items.len())
+                || (absent_receiver
+                    && FunctionId::new(module_name, &name, items.len())
+                        .adapter()
+                        .is_none())
+            {
                 let operands = [module, function].into_iter().chain(items).collect();
                 return self.dispatch_external_call(operands, 2, &name, vec![], span);
             }
@@ -106,9 +133,13 @@ impl Analyzer<'_> {
         }
 
         let mut conflicting_target = false;
+        let mut runtime_code = None;
         let arities: Vec<_> = (0..=255)
             .filter(|&arity| {
                 let id = FunctionId::new(module_name, &name, arity);
+                if super::runtime_code::needs_runtime_code(&id) {
+                    runtime_code.get_or_insert_with(|| id.clone());
+                }
                 if self.receiver_conflict(&public_module, &name, arity) {
                     conflicting_target = true;
                     return false;
@@ -121,7 +152,17 @@ impl Analyzer<'_> {
             .collect();
         // A different receiver with the same backend ID must reach the
         // ordinary list length and error handling below.
-        if arities.is_empty() && !conflicting_target {
+        if arities.is_empty()
+            && !conflicting_target
+            && let Some(target) = runtime_code
+        {
+            return Err(self.reject(
+                "EXN-RUNTIME-CODE",
+                format!("{target} requires runtime code evaluation or loading"),
+                span,
+            ));
+        }
+        if arities.is_empty() && !conflicting_target && !absent_receiver {
             return Err(self.reject(
                 "EXN-CALL",
                 format!("no native definition for statically resolved {module_name}.{name}"),

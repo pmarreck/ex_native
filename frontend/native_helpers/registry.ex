@@ -363,9 +363,27 @@ defmodule ExNative.Native.Registry do
     count_selected(registry, partitions, 0, grouped, 0)
   end
 
+  def empty_projection(registry, specification) do
+    partition_count(registry)
+    case specification do
+      [] -> []
+      _ -> invalid_projection(specification)
+    end
+  end
+
+  defp invalid_projection(specification) do
+    description = :erlang.iolist_to_binary([
+      "invalid match specification in Registry.select/2: ", inspect(specification)
+    ])
+    :erlang.error(ArgumentError.exception(description))
+  end
+
   def projection_spec(specification) do
-    for {{key, owner, value}, guards, body} <- specification do
-      {{key, {owner, value}}, guards, body}
+    for clause <- specification do
+      case clause do
+        {{key, owner, value}, guards, body} -> {{key, {owner, value}}, guards, body}
+        _ -> invalid_projection(specification)
+      end
     end
   end
 

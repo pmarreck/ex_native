@@ -1406,6 +1406,18 @@ impl Adapter {
                 options: arity == 3,
                 regex_first: module == "Regex",
             }),
+            ("exnative_bif", "otp_upper", 1) => Some(Self::StringCase {
+                transform: StringCaseTransform::OtpUpper,
+                has_mode: false,
+            }),
+            ("exnative_bif", "otp_lower", 1) => Some(Self::StringCase {
+                transform: StringCaseTransform::OtpLower,
+                has_mode: false,
+            }),
+            ("exnative_bif", "otp_fold", 1) => Some(Self::StringCase {
+                transform: StringCaseTransform::OtpFold,
+                has_mode: false,
+            }),
             ("String", "upcase", arity @ (1 | 2)) => Some(Self::StringCase {
                 transform: StringCaseTransform::Upper,
                 has_mode: arity == 2,
@@ -2174,6 +2186,9 @@ impl Adapter {
                 transform,
                 has_mode,
             } => match (transform, has_mode) {
+                (StringCaseTransform::OtpUpper, _) => "exnative_bif.otp_upper/1",
+                (StringCaseTransform::OtpLower, _) => "exnative_bif.otp_lower/1",
+                (StringCaseTransform::OtpFold, _) => "exnative_bif.otp_fold/1",
                 (StringCaseTransform::Upper, false) => "String.upcase/1",
                 (StringCaseTransform::Upper, true) => "String.upcase/2",
                 (StringCaseTransform::Lower, false) => "String.downcase/1",
@@ -2886,6 +2901,9 @@ pub enum StringCaseMode {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum StringCaseTransform {
+    OtpUpper,
+    OtpLower,
+    OtpFold,
     Lower,
     Upper,
     Capitalize,
@@ -6421,7 +6439,9 @@ fn lower_functions<'a>(
             };
             let bound_stack = caught_stack_layout
                 .and_then(|slot| analyzer.shapes.recursive_source_stack_body(slot));
-            if refined.map(Type::canonical_key) != actor_message.map(Type::canonical_key)
+            let previous_message =
+                actor_message.map(|ty| analyzer.shapes.mailbox_body(ty).unwrap_or(ty));
+            if refined.map(Type::canonical_key) != previous_message.map(Type::canonical_key)
                 || refined_exit.canonical_key() != previous_exit.canonical_key()
                 || refined_stack.map(Type::canonical_key)
                     != bound_stack.or(caught_stack_layout).map(Type::canonical_key)
@@ -6442,10 +6462,10 @@ fn lower_functions<'a>(
                 unstable.get_or_insert("actor message layouts did not stabilize");
                 if introduces_exit_cycle {
                     actor_exit = analyzer.shapes.reserve_recursive_actor_exit(refined_exit);
-                    actor_message = None;
+                    actor_message = analyzer.shapes.refine_mailbox(None, None);
                     mailbox_exit = None;
                 } else {
-                    actor_message = refined;
+                    actor_message = analyzer.shapes.refine_mailbox(actor_message, refined);
                     mailbox_exit = actor_message.map(|_| actor_exit);
                     if bound_exit.is_some() {
                         analyzer
@@ -6584,9 +6604,14 @@ struct Callable {
     literal_captures: BTreeMap<usize, String>,
 }
 
-/// Argument layouts, specialized atom values and configuration reads.
+/// Argument layouts, literal selectors, configuration reads and Registry result types.
 /// A literal can specialize an instance without being a module receiver.
-type InstanceKey = (Vec<TypeKey>, Vec<(usize, String)>, app_env::ReadParameters);
+type InstanceKey = (
+    Vec<TypeKey>,
+    Vec<(usize, String)>,
+    app_env::ReadParameters,
+    BTreeMap<u32, Option<TypeKey>>,
+);
 
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
 
@@ -6789,12 +6814,30 @@ impl Analyzer<'_> {
             .iter()
             .enumerate()
             .map(|(index, argument)| {
+                // Only an apply argument list selects an arity. Widen ordinary
+                // data atoms so equal storage layouts still share code.
+                if function.apply_args.contains(&index) {
+                    let list = self.shapes.parameter(argument.ty);
+                    if let ExprKind::List { items, tail: None } = &argument.kind {
+                        let head = items
+                            .iter()
+                            .map(|item| self.shapes.parameter(item.ty))
+                            .collect();
+                        return self.shapes.fixed_arguments(list, head);
+                    }
+                    return list;
+                }
                 // A computed callback must retain its finite set across
                 // forwarding functions. Literal receivers already participate
                 // in the instance key separately. Keep widening ordinary data.
                 if function.specializes_atom(index)
                     && self.literal_module(argument).is_none()
                     && self.shapes.exact_atoms(argument.ty).is_some()
+                {
+                    return argument.ty;
+                }
+                if function.literal_params.contains(&index)
+                    && ets_projection::registry::constant_value(&self.shapes, argument.ty).is_some()
                 {
                     return argument.ty;
                 }
@@ -6838,10 +6881,12 @@ impl Analyzer<'_> {
             .filter_map(|index| Some((index, self.literal_module(inputs.get(index)?)?)))
             .collect();
         let read_parameters = self.read_parameters(function, inputs);
+        let projections = self.registry_parameters(function, inputs);
         let key = (
             args.iter().map(|ty| ty.canonical_key()).collect(),
             literals.clone(),
             read_parameters.clone(),
+            projections.clone(),
         );
         let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {
@@ -6993,7 +7038,15 @@ impl Analyzer<'_> {
             instance: instance.clone(),
             entry: call.clone(),
             inspection_options: BTreeMap::new(),
-            registry_specs: BTreeMap::new(),
+            registry_specs: projections
+                .into_iter()
+                .map(|(version, ty)| {
+                    (
+                        version,
+                        ets_projection::RegistrySpec::Inline(ty.map(TypeKey::ty)),
+                    )
+                })
+                .collect(),
             receivers,
         });
         self.active.insert(instance.clone(), Vec::new());
@@ -11228,6 +11281,11 @@ impl Analyzer<'_> {
                                 StringCaseTransform::Lower => "downcase",
                                 StringCaseTransform::Upper => "upcase",
                                 StringCaseTransform::Capitalize => "capitalize",
+                                StringCaseTransform::OtpUpper
+                                | StringCaseTransform::OtpLower
+                                | StringCaseTransform::OtpFold => {
+                                    unreachable!("OTP casing has no mode argument")
+                                }
                             };
                             let helper = FunctionId::new("ExNative.Native.StringCase", method, 2);
                             return self.lower_call(helper, None, vec![value, option], span);
@@ -11236,10 +11294,14 @@ impl Analyzer<'_> {
                 };
                 let uppercase = transform == StringCaseTransform::Upper;
                 if mode != StringCaseMode::Ascii {
-                    let tables = if uppercase {
-                        "unicode-upcase"
-                    } else {
-                        "unicode-downcase"
+                    let tables = match transform {
+                        StringCaseTransform::OtpUpper => "otp-upper",
+                        StringCaseTransform::OtpLower => "otp-lower",
+                        StringCaseTransform::OtpFold => "otp-fold",
+                        StringCaseTransform::Upper => "unicode-upcase",
+                        StringCaseTransform::Lower | StringCaseTransform::Capitalize => {
+                            "unicode-downcase"
+                        }
                     };
                     self.record_capability(tables, adapter.name());
                     if !uppercase && mode == StringCaseMode::Greek {

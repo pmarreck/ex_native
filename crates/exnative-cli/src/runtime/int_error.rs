@@ -226,7 +226,7 @@ impl RuntimeError {
             Self::SystemLimit => "system_limit",
             Self::NonAtomArgument | Self::MathArgument(..) | Self::TupleElementType
             | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_)
-            | Self::InvalidChardata => "badarg",
+            | Self::NonemptyList | Self::InvalidListLength | Self::InvalidChardata => "badarg",
             Self::FunctionClause(_) | Self::SourceFunctionClause(..)
             | Self::TypedFunctionClause { .. } => "function_clause",
             Self::UndefinedMfa { .. } => "undef",

@@ -14,6 +14,14 @@ defmodule NativeManifest do
     IO.inspect(:calendar.last_day_of_the_month(2400, 2))
     IO.inspect(:calendar.seconds_to_daystime(-86_401))
     IO.inspect(:calendar.valid_date({1900, 2, 29}))
+    IO.inspect(:calendar.rfc3339_to_system_time(~c"2024-02-29T12:30:00Z"))
+    946_681_200 = :calendar.rfc3339_to_system_time(~c"1999-12-31T23:59:60+01:00")
+    -1 = :calendar.rfc3339_to_system_time("1969-12-31T23:59:59.99Z")
+    -3_600 = :calendar.rfc3339_to_system_time("1970-01-01T00:00:00+01")
+    900 = :calendar.rfc3339_to_system_time(~c"1970-01-01T00:00:00-00:15")
+    0 = :calendar.rfc3339_to_system_time("1970-01-01 00:00:00.1.2z")
+    -62_167_219_200 = :calendar.rfc3339_to_system_time("0000-01-01T00:00:00Z")
+    253_402_300_799 = :calendar.rfc3339_to_system_time("9999-12-31T23:59:59Z")
 
     tree = {3, {8, :root, {1, :first, nil, nil}, {21, :last, nil, nil}}}
     IO.inspect(:gb_trees.lookup(21, tree))
@@ -113,6 +121,18 @@ defmodule NativeManifest do
     IO.inspect(:translation_effects.rethrow(:error))
     IO.inspect(:translation_effects.bits(<<0, 85, 170, 255>>))
     IO.inspect(:translation_effects.decode(<<2, "abc">>))
+    IO.inspect(:translation_effects.dynamic(:nope, :f, []))
+    {:error, :undef} = :translation_effects.dynamic(:not_a_handler, :f, [1, 2])
+    {:error, :badarg} = :translation_effects.dynamic(:nope, :f, :bad)
+    {:error, :badarg} = :translation_effects.dynamic(:erlang, :hd, [[]])
+    {:error, :badarg} = :translation_effects.dynamic(:erlang, :tl, [[]])
+    {:error, :badarg} = :translation_effects.dynamic(:erlang, :length, [:bad])
+    {:ok, 1} = :translation_effects.dynamic(:erlang, :hd, [[1, 2]])
+    {:ok, [2]} = :translation_effects.dynamic(:erlang, :tl, [[1, 2]])
+    {:ok, 2} = :translation_effects.dynamic(:erlang, :length, [[1, 2]])
+    {:throw, :t} = :translation_effects.dynamic(:erlang, :throw, [:t])
+    {:exit, :e} = :translation_effects.dynamic(:erlang, :exit, [:e])
+    {:ok, [2, 1]} = :translation_effects.dynamic(:lists, :reverse, [[1, 2]])
     IO.inspect(:translation_effects.key_lookup(:name, %{name: :found}))
     IO.inspect(:translation_effects.map_ops(%{}, :__struct__), custom_options: [sort_maps: true])
     IO.inspect(:translation_effects.nap(0))
@@ -184,6 +204,112 @@ defmodule NativeManifest do
     IO.inspect(:string.slice("ábc", 1, 1))
     IO.inspect(:string.titlecase("test"))
     IO.inspect(:string.to_graphemes([?a, 0x301, ?b, 13, 10]))
+    IO.inspect(:string.lexemes(" a, ,b,, c ", ~c" ,"))
+    [~c"a", ~c"b"] = :string.lexemes(~c"a, b", ~c", ")
+    ["á", "b"] = :string.lexemes("á,b", [?,])
+    ["b"] = :string.lexemes("áb", [~c"á"])
+    ["áb"] = :string.lexemes("áb", [?a])
+    ["a", "b"] = :string.lexemes("áb", [769])
+    [""] = :string.lexemes("", [])
+    [] = :string.lexemes("", [?,])
+    [["a"], "b"] = :string.lexemes(["a", ",b"], [?,])
+    [["b"], "b"] = :string.lexemes(["ab", "ab"], [?a])
+    IO.inspect(:string.split("a,b,,c", ","))
+    IO.inspect(:string.split("a,b,,c", ",", :all))
+    IO.inspect(:string.replace("a,b,,c", ",", "!", :all))
+    ["a", ""] = :string.split("aaa", "aa", :trailing)
+    ["", "a"] = :string.split("aaa", "aa", :all)
+    ["áb"] = :string.split("áb", "a", :all)
+    [~c"a", [], ~c"b"] = :string.split(~c"a,,b", ",", :all)
+    [~c"a", "!", ~c"b"] = :string.replace(~c"a,b", ",", "!", :leading)
+    [[], ""] = :string.split(["a", "b"], "ab")
+    [[], [98, "z"]] = :string.split([~c"ab", "z"], "a", :all)
+    ["a", ["", "c"]] = :string.split(["a", "b", "c"], "b")
+    ["abc"] = :string.split("abc", "", :all)
+    ["abc"] = :string.split("abc", [[]], :all)
+    [~c"abc"] = :string.split(~c"abc", [""], :leading)
+    ["abc"] = :string.replace("abc", [""], "x", :all)
+    [<<97, 255>>, "b"] = :string.lexemes(<<97, 255, 44, 98>>, [?,])
+    [["a", <<255>>]] = :string.lexemes(["a", <<255>>], [?,])
+    {:badarg, <<255>>} =
+      try do
+        :string.lexemes(<<97, 44, 255>>, [?,])
+      catch
+        :error, reason -> reason
+      end
+
+    {:badarg, <<255>>} =
+      try do
+        :string.lexemes([<<255>>], [?,])
+      catch
+        :error, reason -> reason
+      end
+
+    [["\u0301\u0301x", "y"]] = :string.split(["\u0301\u0301x", "y"], [769, ?x])
+    ["\u0301", ""] = :string.split(["\u0301\u0301x"], [769, ?x])
+    [~c"a", []] = :string.split(~c"aaa", "aa", :trailing)
+    ["a", ""] = :string.split(["a", "a", "a"], "aa", :trailing)
+    [~c"ab", ["", ""]] = :string.split([~c"ab", "ab", ""], "ab", :trailing)
+    IO.inspect(:string.find("hello", "l"))
+    IO.inspect(:string.find("aaa", "aa", :trailing))
+    :nomatch = :string.find(["á́", "b"], "́")
+    ["́́", "b"] = :string.find(["á́", "b"], "́́")
+    ["a", "ab"] = :string.find(["za", "ab"], "aa", :leading)
+    "aa" = :string.find(["aaa"], "aa", :trailing)
+    ["a", "a"] = :string.find(["aa", "a"], "aa", :trailing)
+    "abc" = :string.find(<<255, 97, 98, 99>>, "ab")
+    "abc" = :string.find("abc", [])
+    ~c"abca" = :string.find(~c"ababca", ~c"abc")
+    IO.inspect(:string.prefix("áb", "á"))
+    IO.inspect(:string.pad("áb", 5, :both, ?x))
+    :nomatch = :string.prefix("áb", "a")
+    :nomatch = :string.prefix("báb", "ba")
+    :nomatch = :string.prefix("🇦🇧🇨", "🇦🇧")
+    ["", "bc"] = :string.prefix(["a", "bc"], "a")
+    "c" = :string.prefix(["a", "bc"], "ab")
+    ~c"b" = :string.prefix(~c"ab", "a")
+    <<255>> = :string.prefix(<<97, 255>>, ~c"a")
+    [[], "ab"] = :string.pad("ab", -1, :leading, ?x)
+    ["ab", ?x, ?x] = :string.pad("ab", 4, :trailing, ?x)
+    [~c"x", "ab", ~c"x", ?x] = :string.pad("ab", 5, :both, ?x)
+    [[~c"á"], ~c"ab", [~c"á"]] = :string.pad(~c"ab", 4, :both, ~c"á")
+    IO.inspect(:string.equal(["Stra", ~c"ße"], "STRASSE", true))
+    true = :string.equal(~c"İ", "i̇", true)
+    true = :string.equal("ςΣσ", ~c"σσσ", true)
+    false = :string.equal("ß", ~c"SS", false)
+    true = :string.equal(~c"abc", "abc", false)
+    false = :string.equal("a", "b", false)
+    false = :string.equal([], <<255>>, false)
+    false = :string.equal(~c"a", <<97,255>>, false)
+    true = :string.equal([], [[], ""], false)
+    false = :string.equal("ẞ", "s", true)
+    true = :string.equal(<<65,255>>, <<97,255>>, true)
+    false = :string.equal(<<97,255>>, "b", true)
+    {:badarg, <<255>>} = try do
+      :string.equal(<<97,255>>, "ab", true)
+    catch
+      :error, reason -> reason
+    end
+    IO.inspect(:string.uppercase("Straße éﬃ"))
+    IO.inspect(:string.lowercase("ΑΣΣ İ"))
+    IO.inspect(:string.casefold("Straße Σς İﬃ"))
+    "꟎" = :string.lowercase("꟎")
+    "꟏" = :string.uppercase("꟏")
+    "꟎" = :string.casefold("꟎")
+    "ꭰ" = :string.lowercase("Ꭰ")
+    "Ꭰ" = :string.casefold("ꭰ")
+    ~c"strasse" = :string.casefold(["Stra", ~c"ße"])
+    ~c"STRASSE" = :string.uppercase(~c"Straße")
+    [105, 775, 963] = :string.lowercase([304, "Σ"])
+    "x" = :string.casefold("X")
+    [] = :string.uppercase([])
+    "" = :string.lowercase("")
+    {:badarg, <<255>>} =
+      try do
+        :string.lowercase(<<65, 255>>)
+      catch
+        :error, reason -> reason
+      end
     IO.inspect(:string.to_integer("-123+more"))
     {:error, :no_integer} = :string.to_integer(" 12")
     {:error, :no_integer} = :string.to_integer("--2")
@@ -245,6 +371,53 @@ defmodule NativeManifest do
     IO.inspect(:translation_effects.counter(values))
     IO.inspect(:translation_effects.maybe_sum(2, 7))
     IO.inspect(:translation_effects.nested([2, 3]))
+    IO.inspect(:uri_string.compose_query([{"a", "1"}, {"b c", "d&e"}, {"f", true}]))
+    IO.inspect(:uri_string.dissect_query("a=1&x=%20y&x=2"))
+    "a+%7E*-%2F%2B%26%3D=%F0%9F%98%80" = :uri_string.compose_query([{"a ~*-/+&=", "😀"}])
+    ~c"q=%C3%A9&empty" = :uri_string.compose_query([{~c"q", "é"}, {"empty", true}])
+    "a=%FF" = :uri_string.compose_query([{"a", <<255>>}])
+    {:error, :invalid_input, false} = :uri_string.compose_query([{"bad", false}])
+    [{"a", "a=b"}, {"x", true}, {"", true}] = :uri_string.dissect_query("a=a=b&x&")
+    [{~c"q", ~c"é +"}] = :uri_string.dissect_query(~c"q=é+%2B")
+    [{"a", "A"}] = :uri_string.dissect_query("a=%26%2365%3B")
+    {:error, :invalid_percent_encoding, ~c"%zzx"} = :uri_string.dissect_query("a=%zzx")
+    {:error, :invalid_input, [255]} = :uri_string.dissect_query("%ff")
+    {:error, :invalid_character, [255]} = :uri_string.dissect_query(<<255>>)
+    {:error, :invalid_input, <<255>>} = :uri_string.dissect_query(<<"%zz", 255>>)
+    IO.inspect(:uri_string.quote("abc:/% ~"))
+    IO.inspect(apply(:uri_string, :unquote, ["a%2Fb%2b%20+"]))
+    IO.inspect(:uri_string.percent_decode("%41%42"))
+    "%F0%9F%98%80" = :uri_string.quote("😀")
+    "-_.~abcXYZ012" = :uri_string.quote("-_.~abcXYZ012")
+    ~c"%C3%A9%2F" = :uri_string.quote(["é", ?/])
+    ~c"é/" = apply(:uri_string, :unquote, [[~c"%c3", "%A9%2f"]])
+    "a%2" = :uri_string.percent_decode("a%2")
+    "%" = apply(:uri_string, :unquote, ["%"])
+    {:error, :invalid_percent_encoding, "%zz"} = apply(:uri_string, :unquote, [~c"a%zz"])
+    {:error, :invalid_utf8, <<255>>} = :uri_string.percent_decode(~c"%ff")
+    %{path: "/", query: "a+b", scheme: "%41", port: 80} =
+      :uri_string.percent_decode(%{path: "%2F", query: "a%2Bb", scheme: "%41", port: 80})
+    {:error, :invalid_utf8, <<47, 255>>} = :uri_string.percent_decode(%{path: "/%ff"})
+    {:error, {:invalid, {:query, {:invalid_percent_encoding, "%zz"}}}} =
+      :uri_string.percent_decode(%{query: ~c"%zz"})
+    {:error, :invalid_input, <<255, 47>>} =
+      try do
+        :uri_string.quote(<<97, 255, 47>>)
+      catch
+        :throw, term -> term
+      end
+    {:error, :invalid_percent_encoding, "%x9"} =
+      try do
+        apply(:uri_string, :unquote, ["%ff%x9"])
+      catch
+        :throw, term -> term
+      end
+    {:error, :invalid_utf8, <<90, 255>>} =
+      try do
+        :uri_string.percent_decode("Z%ff")
+      catch
+        :throw, term -> term
+      end
     :ok
   end
 end

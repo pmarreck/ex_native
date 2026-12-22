@@ -105,7 +105,7 @@ pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<Fu
         Some(named) => Cow::Owned(named),
         None => Cow::Borrowed(head),
     };
-    if has_fragment(&head) || body.is_some_and(has_fragment) {
+    if head_has_fragment(&head) || body.is_some_and(has_fragment) {
         return unsupported("unquote in a definition");
     }
     let mut env = captured.clone();
@@ -116,6 +116,22 @@ pub(crate) fn function_clause<'a>(form: &'a Term, captured: &Env) -> Expanded<Fu
         body,
         env,
     })
+}
+
+// The module body has already evaluated definition templates. A stored
+// function named unquote/1 is now a declaration. Its arguments and guard
+// can still contain unresolved fragments, just like any other function.
+fn head_has_fragment(head: &Term) -> bool {
+    match triple(head) {
+        Some((name, _, args))
+            if atom(name) == Some("when")
+                && let Some([call, guard]) = list(args) =>
+        {
+            head_has_fragment(call) || has_fragment(guard)
+        }
+        Some((Term::Atom(_), _, args)) => has_fragment(args),
+        _ => has_fragment(head),
+    }
 }
 
 /// A head named `unquote(name)` of an atom, before any guard, as that

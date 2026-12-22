@@ -1933,3 +1933,13 @@ listed in tests/expander/unbuilt-diagnostics.txt.
 This covers the observed redundancy reports. It does not infer every
 guard, union or bitstring type. Exhausting the type of a case subject
 has its own diagnostic. The checker leaves that separate.
+
+### Function names after template evaluation
+
+A generated definition can itself be named unquote or unquote_splicing.
+The expander used to interpret the stored function name as another
+fragment, rejecting the URI decoder before lowering. Once the template
+has run, inspect the arguments and guards for remaining fragments
+without evaluating the name again. The expanded guarded and unguarded
+definitions match pinned Elixir. All 996 modules and 182 rejections
+still agree.

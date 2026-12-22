@@ -1115,6 +1115,20 @@
         ];
       };
       erlangManifestInputs = "${erlangManifestSources} ${./tests/erlang/translation_basics.erl} ${./tests/erlang/translation_effects.erl} ${./tests/erlang/native-manifest.txt}";
+      erlangActorInputs = "${./tests/project/erlang-manifest/mix.exs} ${./tests/erlang/translation_effects.erl} ${./tests/erlang/inputs/translation_effects.calls}";
+      independentErlangActors = independentTest "erlang-actors" ./tests/m0/erlang-actors.sh
+        "${erlangActorInputs} rust" "";
+      erlangActorOracle = pkgs.runCommand "exnative-erlang-actor-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        bash ${./tests/m0/erlang-actors.sh} ${erlangActorInputs} oracle
+      '';
+      erlangActorComparison = pkgs.runCommand "exnative-erlang-actor-comparison" {} ''
+        diff -ru ${erlangActorOracle} ${independentErlangActors}
+        touch "$out"
+      '';
       independentErlangManifest = independentTest "erlang-manifest" ./tests/m0/erlang-manifest.sh
         "${erlangManifestInputs} rust ${dynamicFloatShort}/lib" "";
       erlangManifestOracle = pkgs.runCommand "exnative-erlang-manifest-oracle" {
@@ -1642,7 +1656,7 @@
             cliPreference runtimeCodeEvidence
             applications.hello applications.calls applications.puts
             independentStandalone independentProjects independentEnumerable
-            independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest erlangNativeApplication
+            independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest independentErlangActors erlangNativeApplication
             applications.defaults applications.sigil applications.pruned
             actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
             etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
@@ -7160,6 +7174,7 @@
       } ''
         test -f ${erlangSurveyCheck}
         test -f ${erlangManifestComparison}
+        test -f ${erlangActorComparison}
         for part in mix.exs lib src entries.txt; do
           diff -ru ${erlangReferenceProject}/"$part" ${erlangNativeProject}/"$part"
         done
@@ -10731,7 +10746,7 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
-        inherit raiseProfilesCheck erlangSurveyCheck erlangManifestComparison;
+        inherit raiseProfilesCheck erlangSurveyCheck erlangManifestComparison erlangActorComparison;
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';

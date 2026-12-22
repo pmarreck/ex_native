@@ -1,6 +1,9 @@
+pub(super) mod registry;
+#[cfg(test)]
+mod tests;
 use super::{Analyzer, ExprKind, FunctionId, LoweredFunction, Shape, Type, TypedExpr};
 use crate::shapes::Shapes;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 include!("../runtime/ets_variable.rs");
 
@@ -23,24 +26,28 @@ impl Analyzer<'_> {
         source: ProjectionSource,
     ) -> Option<Type> {
         let mut specifications = Vec::new();
-        let spec = match source {
-            ProjectionSource::RegistryTriples => {
-                match Self::registry_source(spec, self.stack.last(), &self.lowered) {
-                    SpecSource::Expression(spec) => spec,
-                    SpecSource::Inline(projection) => return projection,
-                }
-            }
-            ProjectionSource::Ets | ProjectionSource::RegistryGrouped => spec,
+        let frame = match source {
+            ProjectionSource::RegistryTriples => self.stack.last(),
+            ProjectionSource::Ets | ProjectionSource::RegistryGrouped => None,
         };
         collect_specs(
             spec,
+            frame,
             &self.lowered,
-            &mut BTreeSet::new(),
+            &mut BTreeMap::new(),
             &mut specifications,
         )?;
         let mut inferred = Vec::new();
         let mut projects = false;
-        for clause in specifications.into_iter().flatten() {
+        for part in specifications {
+            let clause = match part {
+                SpecSource::Expression(clause) => clause,
+                SpecSource::Inline(projection) => {
+                    inferred.push(projection?);
+                    projects = true;
+                    continue;
+                }
+            };
             let ExprKind::Tuple(clause) = &clause.kind else {
                 return None;
             };
@@ -105,26 +112,65 @@ fn ets_tuple_subject(shapes: &mut Shapes, row: Type, head: &TypedExpr) -> Type {
     }
 }
 
+// A helper contributes its possible result types once per traversal.
+// Encountering it before completion is a cycle, not a shared result.
+enum Visit {
+    Active,
+    Finished,
+}
+
+// Follow only the sources of the list spine. This collects possible
+// projection types, never the clauses to execute. Runtime evaluation
+// retains ordering, duplicates and effects in the original expression.
+
 fn collect_specs<'a>(
     spec: &'a TypedExpr,
+    frame: Option<&'a super::CallFrame>,
     functions: &'a BTreeMap<FunctionId, LoweredFunction>,
-    active: &mut BTreeSet<&'a FunctionId>,
-    output: &mut Vec<&'a [TypedExpr]>,
+    visits: &mut BTreeMap<&'a FunctionId, Visit>,
+    output: &mut Vec<SpecSource<'a>>,
 ) -> Option<()> {
     match &spec.kind {
-        ExprKind::List { items, tail: None } => output.push(items),
-        ExprKind::Block(items) => collect_specs(items.last()?, functions, active, output)?,
-        ExprKind::Case { clauses, .. } => {
-            for clause in clauses {
-                collect_specs(&clause.body, functions, active, output)?;
+        ExprKind::List { items, tail } => {
+            output.extend(items.iter().map(SpecSource::Expression));
+            if let Some(tail) = tail {
+                collect_specs(tail, frame, functions, visits, output)?;
             }
         }
-        ExprKind::Call(id, _) if active.insert(id) => {
-            collect_specs(&functions.get(id)?.body, functions, active, output)?;
-            active.remove(id);
+        ExprKind::ListAppend(left, right) => {
+            collect_specs(left, frame, functions, visits, output)?;
+            collect_specs(right, frame, functions, visits, output)?;
         }
+        ExprKind::Block(items) => collect_specs(items.last()?, frame, functions, visits, output)?,
+        ExprKind::Case { clauses, .. } => {
+            for clause in clauses {
+                collect_specs(&clause.body, frame, functions, visits, output)?;
+            }
+        }
+        ExprKind::Call(id, _) => collect_builder(id, functions, visits, output)?,
+        ExprKind::Variable(version) => match frame?.registry_specs.get(version)? {
+            RegistrySpec::Builder(id) => collect_builder(id, functions, visits, output)?,
+            RegistrySpec::Inline(projection) => output.push(SpecSource::Inline(*projection)),
+        },
         _ => return None,
     }
+    Some(())
+}
+
+fn collect_builder<'a>(
+    id: &'a FunctionId,
+    functions: &'a BTreeMap<FunctionId, LoweredFunction>,
+    visits: &mut BTreeMap<&'a FunctionId, Visit>,
+    output: &mut Vec<SpecSource<'a>>,
+) -> Option<()> {
+    if let Some(visit) = visits.get(id) {
+        return matches!(visit, Visit::Finished).then_some(());
+    }
+    visits.insert(id, Visit::Active);
+    // Variable versions belong to a function. Never resolve a helper's
+    // locals against identically numbered bindings in its caller.
+    collect_specs(&functions.get(id)?.body, None, functions, visits, output)?;
+    visits.insert(id, Visit::Finished);
     Some(())
 }
 
@@ -282,7 +328,7 @@ fn ets_result_type(
             let all = shapes.list(element);
             shapes.union([result.ty, row, all].into_iter().chain(element))
         }
-        _ => return None,
+        _ => return registry::constant_value(shapes, result.ty),
     })
 }
 
@@ -363,17 +409,22 @@ fn registry_bindings(
 impl Analyzer<'_> {
     pub(super) fn registry_spec_visible(&self, spec: &TypedExpr) -> bool {
         let mut leaves = Vec::new();
-        let SpecSource::Expression(source) =
-            Self::registry_source(spec, self.stack.last(), &self.lowered)
-        else {
-            return true;
-        };
-        if collect_specs(source, &self.lowered, &mut BTreeSet::new(), &mut leaves).is_none()
+        if collect_specs(
+            spec,
+            self.stack.last(),
+            &self.lowered,
+            &mut BTreeMap::new(),
+            &mut leaves,
+        )
+        .is_none()
             || leaves.is_empty()
         {
             return false;
         }
-        leaves.into_iter().flatten().all(|clause| {
+        leaves.into_iter().all(|part| {
+            let SpecSource::Expression(clause) = part else {
+                return true;
+            };
             let ExprKind::Tuple(parts) = &clause.kind else {
                 return false;
             };
@@ -423,7 +474,10 @@ impl Analyzer<'_> {
             // selects on the result. Most bindings never reach such a call.
             ExprKind::Call(id, _) => Some(RegistrySpec::Builder(id.clone())),
             ExprKind::Variable(source) => frame.registry_specs.get(source).cloned(),
-            ExprKind::Case { .. } | ExprKind::List { .. } | ExprKind::Block(_)
+            ExprKind::Case { .. }
+            | ExprKind::List { .. }
+            | ExprKind::Block(_)
+            | ExprKind::ListAppend(..)
                 if self.registry_spec_visible(value) =>
             {
                 // The ETS approximation is fixed within one lowering pass.
@@ -452,27 +506,6 @@ impl Analyzer<'_> {
             bindings.remove(&version);
         }
         result
-    }
-
-    fn registry_source<'a>(
-        value: &'a TypedExpr,
-        frame: Option<&super::CallFrame>,
-        lowered: &'a BTreeMap<FunctionId, LoweredFunction>,
-    ) -> SpecSource<'a> {
-        if let ExprKind::Variable(version) = &value.kind
-            && let Some(frame) = frame
-            && let Some(binding) = frame.registry_specs.get(version)
-        {
-            return match binding {
-                RegistrySpec::Builder(id) => {
-                    lowered.get(id).map_or(SpecSource::Expression(value), |f| {
-                        SpecSource::Expression(&f.body)
-                    })
-                }
-                RegistrySpec::Inline(projection) => SpecSource::Inline(*projection),
-            };
-        }
-        SpecSource::Expression(value)
     }
 }
 

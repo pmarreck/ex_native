@@ -38,6 +38,7 @@ pub(super) fn function(
         module_params: vec![],
         literal_params: vec![],
         registration_params: vec![],
+        apply_args: vec![],
         read_params: vec![],
         struct_constructor: None,
         specs: vec![],

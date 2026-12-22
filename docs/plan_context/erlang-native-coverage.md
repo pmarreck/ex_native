@@ -341,3 +341,125 @@ part of the number. Returning the suffix must preserve binary and
 segmented character data even when an untouched suffix is malformed.
 Seventeen assertions exercise these boundaries, signed values, large
 integers and error results on both native and actor builds.
+
+### URI escapes, 2026-12-19
+
+Both targets cover 134 of 160 entries after adding URI quoting,
+unquoting and percent decoding. There are 21 missing calls and five
+actor-only cases. Both build preferences matched 3,469 generated lines
+and all 134 manifest rows on each target. Separate helper comparisons
+covered 24,153 inputs, including malformed escapes and invalid UTF-8.
+
+The application budget still measured the 104-entry executable. The
+following counts use the same isolated executable command in each
+profile. The 29 new output lines took the safe build over its old limit.
+
+| Entries | Lines | Default instructions | Safe instructions |
+| --- | --- | --- | --- |
+| 131 | 3,440 | 38,751,209 | 51,565,888 |
+| 134 | 3,469 | 38,969,059 | 51,922,663 |
+
+Only the two application baselines changed. Both profiles passed with
+the original tolerance, reference budgets and output checks.
+
+### Unicode casing and equality
+
+The OTP uppercase, lowercase, default case folding and three-argument
+equality functions bring the survey to 138 entries. Both preferences
+match 3,528 lines. The native and actor manifests match all 138 rows.
+
+OTP and Elixir ship different Unicode tables. The compiler generates
+separate OTP mappings from Unicode data. The comparison verified the
+tables against pinned OTP across the scalar range. Another 8,712 cases
+checked traversal and equality across binary and segmented inputs,
+including folds that produce multiple code points.
+
+### Form queries
+
+Query composition and dissection bring the survey to 140 entries.
+Both preferences matched 3,544 generated lines. Both targets matched
+all 140 manifest rows. Separate comparisons covered 1,768 compositions
+and 3,364 dissections, including malformed escapes, character references,
+empty fields and the order of checks on invalid input.
+
+### Prefixes, padding and search
+
+Both targets now cover 144 entries. The remaining 11 missing calls
+and five actor-only entries are separate. Both build preferences
+matched 3,579 generated lines and all 144 manifest rows.
+
+A match can span binary segments. A failed candidate within a segment
+with a continuation skips its grapheme. The suffix from an overlapping
+trailing match may be a binary even if the original input was a list.
+Compare returned terms directly so flattening cannot hide either error.
+Separate comparisons exercised 109,972 searches, 13,896 prefixes and
+2,736 padding cases. Both targets matched the dedicated fixture with
+one, two and four workers.
+
+The older selector also needs to recognize an isolated call or capture
+of `:string.to_integer/1`. Checking each exported string and URI helper
+on its own caught that omission. All 50 selections now agree.
+
+### Forwarded apply calls
+
+Both targets now cover 145 entries. Both build preferences matched
+3,584 generated lines and all 145 manifest rows. Ten calls and five
+actor-only cases remain.
+
+The compiler tracks a forwarded argument list separately from the
+module and function operands. A known length of one rules out the
+actor operation `:erlang.exit/2` when dispatching `:erlang.exit/1`.
+The list elements keep their ordinary data roles. An isolated
+`:lists.reverse/1` selects its provider without relying on another
+call to link the module.
+
+The Erlang fixture catches the original `:undef` for an absent forwarded
+receiver and `:badarg` for invalid list arguments, including empty head
+and tail calls. Five negative controls still reject private and unknown
+functions in known modules, evaluation, code loading and a two-argument
+exit in a native program.
+
+### RFC 3339 timestamps
+
+Both build preferences now match 3,588 generated lines. All 146
+handwritten rows match on both targets. Nine missing calls and five
+actor-only entries remain.
+
+The one-argument calendar conversion accepts binary and character-list
+timestamps. It discards fractional digits at second precision, accepts
+hour-only offsets, handles leap seconds and checks the UTC year range
+after applying the offset. The comparison included 10,128 inputs and
+another 7,424 single-byte mutations. Both targets matched the separate
+boundary fixture at one, two and four workers.
+
+### Segmented strings and mailbox isolation
+
+Both build preferences match 3,630 lines from 150 shared entries.
+The other five verified entries require the actor target. Each call runs
+in a fresh task so unmatched messages from one selective receive cannot
+change another result. All 19 results match one deterministic OTP run
+at one, two and four ExNative workers. Five native negative controls
+require EXN-TARGET.
+
+The string comparisons cover 164,616 splits, 164,616 replacements,
+17,328 lexeme cases, 120 pattern conversions and 10,580 cases with
+malformed bytes or mixed segments. A converted empty pattern must stop
+without consuming input. Lexemes reject an invalid first byte and can
+retain invalid bytes inside a word. Matching can depend on the original
+binary boundaries.
+
+On the same focused source fixture, counting overlapping matches before
+building the last prefix and keeping the output accumulator out of the
+byte scan reduced generated Rust from 71,822,920 to 10,941,379 bytes.
+The compiler retired 24.81 billion instructions, down from 327.99 billion
+on the same amd64 machine. The full application budgets did not change.
+
+### Returning unfiltered messages from tasks
+
+The actor fixture now returns each result to the caller before inspection.
+The compiler used to grow the inferred mailbox on every pass when a task
+wrapped an unfiltered message in a list or tuple. It now tracks the
+recursive union separately from its current members. Regression tests
+cover nested lists, a new alternative, narrowing, unrelated unions and
+exit-cycle resets. Both build preferences still match all 19 results at
+one, two and four workers.

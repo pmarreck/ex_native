@@ -85,7 +85,10 @@ impl Effects {
             ExprKind::Cond(_) => {
                 self.raw_classes.insert("CondClauseError");
             }
-            ExprKind::BifArgumentError { .. } | ExprKind::DynamicTupleElement { .. } => {
+            ExprKind::ListAccess(..)
+            | ExprKind::ListLength { .. }
+            | ExprKind::BifArgumentError { .. }
+            | ExprKind::DynamicTupleElement { .. } => {
                 self.raw_classes.insert("ArgumentError");
             }
             ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
@@ -211,7 +214,7 @@ impl HandlerInput {
         {
             return false;
         }
-        self.slot = Some(shapes.bind_catch_union(self.slot, body));
+        self.slot = Some(shapes.bind_recursive_union(self.slot, body));
         true
     }
 }

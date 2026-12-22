@@ -1291,3 +1291,34 @@ alternating rounds with two jobs, median user plus system CPU for
 these eight programs was 39.486 seconds from source and 13.326
 seconds packaged. All 40 pairs matched under the same path check.
 This measures frame collection with the frontend already built.
+
+### CPU cost of reference sharing and Cargo reuse on December 19, 2026
+
+The comparison measured every affected command in the suite inventory
+on Linux AMD64 with both default and preferSafe configurations. Each
+cell sums user and system CPU seconds inside the Nix build commands.
+
+| Work | Separate | Shared | Saved |
+| --- | ---: | ---: | ---: |
+| 113 reference groups and their comparisons | 514.643 | 293.353 | 221.290 |
+| 10 Cargo sandboxes, default | 3,756.681 | 2,752.604 | 1,004.077 |
+| 10 Cargo sandboxes, preferSafe | 3,611.362 | 2,684.574 | 926.788 |
+| Total measured commands | 7,882.686 | 5,730.531 | 2,152.155 |
+
+This saves 35.9 CPU minutes, 27.3% of the work measured. The denominator
+excludes unrelated tests, building prerequisites, fetching inputs and
+the Nix scheduler. It cannot predict end-to-end elapsed time.
+
+For each reference pair run two separately built oracles and both
+comparisons, then one shared oracle and the same two comparisons. For
+Cargo, change only the target directory between one per application
+and one per sandbox. Use the same compiler and inputs on each side,
+alternate the build order, and retain the independent profile builds.
+The measurements included 791 reference and comparison commands and
+40 Cargo commands. All 20 Cargo pairs consumed less CPU with reuse.
+
+The audit checked inventory membership, exit status and matching CPU
+models. Recursive diffs and Nix path hashes matched for 452 reference
+and comparison output pairs and 40 Cargo product and script pairs.
+Two preliminary comparison outputs matched as well. Their timings are
+excluded. Every program, worker count and rejection check still runs.

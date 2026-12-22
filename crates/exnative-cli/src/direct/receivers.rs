@@ -5,6 +5,7 @@ mod apply;
 mod children;
 mod directory_roles;
 mod registrations;
+mod registry;
 mod requests;
 mod returns;
 mod source;
@@ -128,10 +129,14 @@ pub(super) struct Flow {
     returns: returns::Returns,
     directory_roles: directory_roles::Roles,
     reads: BTreeSet<Parameter>,
+    // A forwarded module may be implemented by standard library source
+    // independently of whether it has a native helper.
+    owners: BTreeMap<Parameter, BTreeSet<(usize, String)>>,
     providers: BTreeMap<Parameter, BTreeSet<(usize, super::helpers::Helper)>>,
     // The backend also specializes function names and map keys.
     // Keep those positions out of the source module report.
     specialized: BTreeSet<Parameter>,
+    apply_args: BTreeSet<Parameter>,
     forwarded: BTreeMap<Parameter, BTreeSet<Parameter>>,
     arguments: Vec<(Parameter, usize, Position, String)>,
     dispatch_sites: Vec<(usize, Position, String)>,
@@ -352,6 +357,16 @@ impl Flow {
                     // constant keys for map specialized, without treating
                     // those keys as module references.
                     match (target, function, index) {
+                        ("Elixir.Registry", "select", 1)
+                            if args.len() == 2 && !exports.defines_module(target) =>
+                        {
+                            registry::selectors(
+                                &mut self.specialized,
+                                &callee,
+                                origin(arg).unwrap_or(arg),
+                                param,
+                            );
+                        }
                         ("Elixir.Application" | "application", "get_env", 0 | 1)
                             if matches!(args.len(), 2 | 3) =>
                         {
@@ -417,6 +432,9 @@ impl Flow {
                         ));
                     }
                     if indirect {
+                        if index == 2 && function == "apply" {
+                            self.apply_args.insert(callee.clone());
+                        }
                         match index {
                             0 => {
                                 self.receivers.insert(callee.clone());
@@ -451,6 +469,12 @@ impl Flow {
                             );
                         }
                     });
+                    if let Some(owner) = atom(arg) {
+                        self.owners
+                            .entry(callee.clone())
+                            .or_default()
+                            .insert((self.file, owner.to_owned()));
+                    }
                     if let Some(provider) = atom(arg).and_then(super::helpers::provider) {
                         self.providers
                             .entry(callee.clone())

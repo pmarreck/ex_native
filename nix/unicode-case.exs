@@ -23,6 +23,9 @@ defmodule NativeCaseData do
     write_mappings(output, "UPPERCASE", uppercase)
     write_mappings(output, "LOWERCASE", lowercase)
     write_mappings(output, "TITLECASE", titlecase)
+    write_mappings(output, "OTP_UPPER", mappings(points, &:string.uppercase/1))
+    write_mappings(output, "OTP_LOWER", mappings(points, &:string.lowercase/1))
+    write_mappings(output, "OTP_FOLD", mappings(points, &:string.casefold/1))
     File.write!(Path.join(output, "greek.rs"), [intervals("CASED", cased), intervals("IGNORABLE", ignorable)])
   end
 

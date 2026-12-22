@@ -14,6 +14,13 @@ ast = File.read!("lib/native_manifest.ex") |> Code.string_to_quoted!()
   ]} = node, entries when is_atom(module) and options in [[], [[custom_options: [sort_maps: true]]]] ->
     {node, ["#{module}__#{name}__#{length(args)}" | entries]}
 
+  # A dotted unquote in a definition expands during compilation. Match
+  # the same explicit apply and arity as the generated OTP corpus.
+  {{:., _, [{:__aliases__, _, [:IO]}, :inspect]}, _, [
+    {:apply, _, [:uri_string, :unquote, [_]]}
+  ]} = node, entries ->
+    {node, ["uri_string__unquote__1" | entries]}
+
   node, entries ->
     {node, entries}
 end)

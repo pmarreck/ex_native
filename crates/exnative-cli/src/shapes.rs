@@ -1083,11 +1083,14 @@ impl Shapes {
         types: impl IntoIterator<Item = (Type, Option<&'a str>)>,
     ) -> Type {
         let mut members = join::Members::default();
-        let mut recursive_exit = None;
+        let mut recursive_slot = None;
         for (ty, explicit_tag) in types {
-            let tagged_type = match self.recursive_actor_exit_body(ty) {
+            let tagged_type = match self
+                .recursive_actor_exit_body(ty)
+                .or_else(|| self.mailbox_body(ty))
+            {
                 Some(body) if explicit_tag.is_none() => {
-                    recursive_exit = Some((ty, body));
+                    recursive_slot = Some((ty, body));
                     body
                 }
                 _ => ty,
@@ -1105,10 +1108,10 @@ impl Shapes {
             }
         }
         let members = members.finish(self);
-        // A monitor receive can join a recursive exit with an ordinary message
+        // A receive can join a recursive exit or mailbox with a message
         // whose reason is already covered. Keep the recursive name when the
         // join adds no alternatives or tags.
-        if let Some((slot, body)) = recursive_exit
+        if let Some((slot, body)) = recursive_slot
             && members.len() == self.alternatives(&body).len()
             && self.alternatives(&body).iter().all(|&member| {
                 members.get(&self.repr(member)).is_some_and(|(ty, tags)| {

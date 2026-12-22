@@ -605,6 +605,8 @@ frontend/native_helpers/erlang_gb_trees.ex
 frontend/native_helpers/erlang_map_iterator.ex
 frontend/native_helpers/erlang_sets.ex
 frontend/native_helpers/erlang_string.ex
+frontend/native_helpers/erlang_string_parts.ex
+frontend/native_helpers/erlang_uri_string.ex
 frontend/native_helpers/exception_text.ex
 frontend/native_helpers/file.ex
 frontend/native_helpers/file_error.ex

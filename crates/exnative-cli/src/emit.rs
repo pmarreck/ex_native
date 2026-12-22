@@ -958,6 +958,18 @@ pub fn package(
         rust.push('\n');
         for (capability, data) in [
             (
+                "otp-upper",
+                include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/otp_upper.rs")),
+            ),
+            (
+                "otp-lower",
+                include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/otp_lower.rs")),
+            ),
+            (
+                "otp-fold",
+                include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/otp_fold.rs")),
+            ),
+            (
                 "unicode-upcase",
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/uppercase.rs")),
             ),
@@ -6542,7 +6554,10 @@ fn expression<'a>(
             transform,
             mode,
         } => {
-            let uppercase = *transform == StringCaseTransform::Upper;
+            let uppercase = matches!(
+                transform,
+                StringCaseTransform::Upper | StringCaseTransform::OtpUpper
+            );
             let capitalize = *transform == StringCaseTransform::Capitalize;
             if *mode == StringCaseMode::Ascii {
                 if capitalize {
@@ -6556,7 +6571,13 @@ fn expression<'a>(
                 }
             } else {
                 let turkic = *mode == StringCaseMode::Turkic;
-                let table = if uppercase { "UPPERCASE" } else { "LOWERCASE" };
+                let table = match transform {
+                    StringCaseTransform::Upper => "UPPERCASE",
+                    StringCaseTransform::Lower | StringCaseTransform::Capitalize => "LOWERCASE",
+                    StringCaseTransform::OtpUpper => "OTP_UPPER",
+                    StringCaseTransform::OtpLower => "OTP_LOWER",
+                    StringCaseTransform::OtpFold => "OTP_FOLD",
+                };
                 let greek = if *mode == StringCaseMode::Greek && !uppercase {
                     "Some(GreekCase { cased: CASED, ignorable: IGNORABLE })"
                 } else {

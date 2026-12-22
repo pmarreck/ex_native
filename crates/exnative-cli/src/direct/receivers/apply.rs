@@ -32,6 +32,11 @@ impl Flow {
         // Module receivers may be bare Erlang atoms. Link the provider
         // even when the source contains no Elixir alias to report.
         for receiver in receivers.iter().chain(&registrations) {
+            if let Some(owners) = self.owners.get(receiver) {
+                for (file, owner) in owners {
+                    refs[*file].linked_modules.insert(owner.clone());
+                }
+            }
             if let Some(providers) = self.providers.get(receiver) {
                 for &(file, provider) in providers {
                     refs[file].helpers.insert(provider);
@@ -39,6 +44,7 @@ impl Flow {
             }
         }
         let specialized = propagate(self.specialized);
+        let apply_args = propagate(self.apply_args);
         // Only projects that actually read environment snapshots need
         // to specialize a forwarded Keyword.get key for this analysis.
         if !self.reads.iter().any(|p| p.name == "get_all_env") {
@@ -61,6 +67,9 @@ impl Flow {
                 };
                 if registrations.contains(&key) || returned.addresses.contains(&key) {
                     f.registration_params.push(index);
+                }
+                if apply_args.contains(&key) {
+                    f.apply_args.push(index);
                 }
                 if reads.contains(&key) {
                     f.read_params.push(index);
