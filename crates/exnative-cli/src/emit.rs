@@ -4,6 +4,7 @@ mod application;
 mod arithmetic_blame;
 mod binary_atoms;
 mod binary_pattern;
+mod binary_search;
 mod bit_build;
 mod case;
 mod comprehension;
@@ -427,6 +428,7 @@ pub fn package(
     let string_case = capabilities.contains_key("string-case-conversion");
     let unicode_normalization = capabilities.contains_key("unicode-normalization");
     let compiled_binary_pattern = capabilities.contains_key("compiled-binary-pattern");
+    let binary_first_match = capabilities.contains_key("binary-first-match");
     let regex = program.uses_regex();
     let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
     let random = program.reachability.capabilities.contains_key("random");
@@ -1030,6 +1032,10 @@ pub fn package(
     }
     if compiled_binary_pattern {
         rust.push_str(include_str!("runtime/compiled_binary_pattern.rs"));
+        rust.push('\n');
+    }
+    if binary_first_match {
+        rust.push_str(include_str!("runtime/binary_search.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -5176,6 +5182,18 @@ fn expression<'a>(
             write!(rust,
                 "; let (Some(_tag), Some(_reference)) = ({tag}, {reference}) else {{ return Err(invalid_binary_pattern(2)); }};
                  _reference.needles(_tag)? }}").unwrap();
+        }
+        ExprKind::BinaryFirstMatch(call) => {
+            rust.push_str("{ let _subject_arg = ");
+            expression(&call.args[0], indices, rust, line, mappings, representation);
+            rust.push_str("; let _patterns_arg = ");
+            expression(&call.args[1], indices, rust, line, mappings, representation);
+            rust.push_str("; let _start_arg = ");
+            expression(&call.args[2], indices, rust, line, mappings, representation);
+            rust.push_str("; let _finish_arg = ");
+            expression(&call.args[3], indices, rust, line, mappings, representation);
+            let body = binary_search::first_match(call, expr.ty, representation);
+            write!(rust, "; {body} }}").unwrap();
         }
         ExprKind::UnicodeConversion(call) => {
             rust.push_str("{ let _unicode_input = ");

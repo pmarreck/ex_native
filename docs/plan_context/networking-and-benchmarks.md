@@ -72,6 +72,16 @@ exercises. [Phoenix endpoint](https://phoenix.hexdocs.pm/Phoenix.Endpoint.html) 
 The reference run identifies three hotspots. These are starting points for
 profiling the existing workloads with the same checksums and CPU affinity:
 
+- `:binary.match/2,3`, `:binary.matches/2,3`, `:binary.split/2,3`, and
+  `:binary.replace/3,4` now lower through `:exnative_bif.binary_first_match/4`
+  to a pure safe Rust byte-slice searcher (Crochemore-Perrin Two-Way with
+  vector-skip first-byte scans for single needles and a 256-bit stack bitmap
+  for multi-needle earliest-longest matches, zero `unsafe`, zero heap
+  allocations for 1 to 8 needles). On 50,000 4 KiB HTTP-header single-needle
+  searches, 50,000 multi-needle searches, and 10,000 periodic searches
+  (440 MB scanned total), the `--release` native binary matched BEAM output
+  in 0.376 s total CPU (0.375 s user, 0.001 s sys) versus 8.679 s total CPU
+  (5.716 s user, 2.963 s sys) for precompiled BEAM.
 - Prime counting emits tagged integer operations for multiplication,
   remainder, and comparison in the trial division loop. Measure the cost of
   small-integer checks, promotion branches, and division in optimized code.

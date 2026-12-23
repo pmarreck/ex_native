@@ -6,6 +6,7 @@ defmodule ExNative.Native.ErlangBinary do
 
   @moduledoc false
   @compile {:no_warn_undefined, {:exnative_bif, :binary_pattern_needles, 2}}
+  @compile {:no_warn_undefined, {:exnative_bif, :binary_first_match, 4}}
   @compile {:no_warn_undefined, {:exnative_bif, :argument_error, 1}}
 
   def at(binary, index)
@@ -403,24 +404,8 @@ defmodule ExNative.Native.ErlangBinary do
 
   defp first_match(_binary, _patterns, start, finish) when start >= finish, do: :nomatch
 
-  defp first_match(binary, patterns, start, finish) do
-    case longest_at(patterns, binary, start, finish - start, 0) do
-      0 -> first_match(binary, patterns, start + 1, finish)
-      length -> {start, length}
-    end
-  end
-
-  defp longest_at([], _binary, _start, _remaining, longest), do: longest
-
-  defp longest_at([pattern | rest], binary, start, remaining, longest) do
-    size = byte_size(pattern)
-
-    if size > longest and size <= remaining and :erlang.binary_part(binary, start, size) === pattern do
-      longest_at(rest, binary, start, remaining, size)
-    else
-      longest_at(rest, binary, start, remaining, longest)
-    end
-  end
+  defp first_match(binary, patterns, start, finish),
+    do: :exnative_bif.binary_first_match(binary, patterns, start, finish)
 
   defp all_matches(binary, patterns, start, finish, reversed) do
     case first_match(binary, patterns, start, finish) do

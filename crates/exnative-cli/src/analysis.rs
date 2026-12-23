@@ -17,6 +17,7 @@ mod string_utf8;
 pub use strict_float::StrictFloatOperation;
 pub use string_utf8::StringUtf8Operation;
 mod binary_functions;
+mod binary_search;
 mod bit_build;
 mod bit_fold;
 mod collectable;
@@ -140,6 +141,7 @@ pub use app_env::{
     EnvironmentPersistence,
 };
 pub use application::{ApplicationMode, ApplicationPlan, ApplicationStateCase};
+pub use binary_search::BinaryFirstMatchCall;
 pub use bit_build::{BitPart, BitPartKind};
 pub use decode_packet::{DecodePacketCall, HttpLineTypes, HttpTypes, PacketType, UriTypes};
 pub use dictionary::DictAction;
@@ -561,6 +563,7 @@ pub enum Adapter {
     RegistryFunction(&'static str),
     CompileBinaryPattern,
     BinaryPatternNeedles,
+    BinaryFirstMatch,
     UnicodeNormalization(unicode_normalization::Form),
     UnicodeConversion(UnicodeConversion),
     StringMyersDifference,
@@ -1356,6 +1359,7 @@ impl Adapter {
             }
             ("binary", "compile_pattern", 1) => Some(Self::CompileBinaryPattern),
             ("exnative_bif", "binary_pattern_needles", 2) => Some(Self::BinaryPatternNeedles),
+            ("exnative_bif", "binary_first_match", 4) => Some(Self::BinaryFirstMatch),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
             ("String", "myers_difference", 2) => Some(Self::StringMyersDifference),
             ("string", "titlecase", 1) => Some(Self::UnicodeTitlecase),
@@ -2142,6 +2146,7 @@ impl Adapter {
             Self::RegistryFunction(label) => label,
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
+            Self::BinaryFirstMatch => "exnative_bif.binary_first_match/4",
             Self::UnicodeNormalization(form) => form.name(),
             Self::UnicodeConversion(conversion) => conversion.name(),
             Self::StringMyersDifference => "String.myers_difference/2",
@@ -2757,6 +2762,7 @@ impl Adapter {
             Self::StringSplitter { .. } => "string-splitter",
             Self::StringReplace { .. } => "string-replace",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
+            Self::BinaryFirstMatch => "binary-first-match",
             Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
             Self::RegexVersion { .. } => "regex-version",
@@ -3602,6 +3608,7 @@ impl TypedExpr {
             ExprKind::WriteBinaryFile { operands, .. } => (operands.as_slice(), &[], None),
             ExprKind::FileInfo(call) => (call.operands.as_slice(), &[], None),
             ExprKind::DecodePacket(call) => (call.args.as_slice(), &[], None),
+            ExprKind::BinaryFirstMatch(call) => (call.args.as_slice(), &[], None),
             ExprKind::FilesystemPairOperation { paths, .. }
             | ExprKind::SafeRelativePath { paths, .. }
             | ExprKind::WildcardFiles(WildcardCall {
@@ -5301,6 +5308,7 @@ pub enum ExprKind {
         reference: Box<TypedExpr>,
         reference_type: Type,
     },
+    BinaryFirstMatch(Box<BinaryFirstMatchCall>),
     UnicodeNormalization {
         form: unicode_normalization::Form,
         value: Box<TypedExpr>,
@@ -10723,6 +10731,7 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::BinaryFirstMatch => self.binary_first_match(args.collect()),
             Adapter::UnicodeConversion(conversion) => self.unicode_conversion(conversion, args)?,
             Adapter::UnicodeNormalization(form) => {
                 let value = args.next().expect("resolved Unicode normalization arity");
