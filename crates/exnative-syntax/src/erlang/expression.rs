@@ -2,51 +2,7 @@
 //! Erlang's precedence and operator spelling independent of Elixir's.
 use super::{Mode, Parser, Result, Term, Token};
 
-pub(super) fn builtin(name: &str, arity: usize) -> bool {
-    matches!(
-        (name, arity),
-        ("node" | "self" | "make_ref", 0)
-            | (
-                "is_atom"
-                    | "is_binary"
-                    | "is_boolean"
-                    | "is_float"
-                    | "is_function"
-                    | "is_integer"
-                    | "is_list"
-                    | "is_map"
-                    | "is_number"
-                    | "is_pid"
-                    | "is_tuple"
-                    | "length"
-                    | "byte_size"
-                    | "bit_size"
-                    | "tuple_size"
-                    | "map_size"
-                    | "hd"
-                    | "tl"
-                    | "spawn"
-                    | "abs"
-                    | "get"
-                    | "erase"
-                    | "throw"
-                    | "exit"
-                    | "error",
-                1
-            )
-            | (
-                "is_function"
-                    | "process_flag"
-                    | "put"
-                    | "element"
-                    | "map_get"
-                    | "is_map_key"
-                    | "error",
-                2
-            )
-            | ("apply", 3)
-    )
-}
+pub(super) use super::builtins::builtin;
 
 // Erlang returns the right operand verbatim. Only an invalid left operand
 // raises {badarg, Value}. The case evaluates it once and keeps the generated
@@ -85,12 +41,16 @@ fn infix(text: &str) -> Option<(u8, u8, &str)> {
         "/=" => (4, 5, "!="),
         "=<" => (4, 5, "<="),
         "++" | "--" => (5, 5, text),
-        "bxor" | "or" | "xor" => (6, 7, text),
-        "and" => (7, 8, text),
+        "bxor" | "bor" | "bsl" | "bsr" | "or" | "xor" => (6, 7, text),
+        "band" | "and" => (7, 8, text),
         "+" | "-" => (6, 7, text),
         "*" | "/" | "rem" | "div" => (7, 8, text),
         _ => return None,
     })
+}
+
+pub(super) fn is_reserved_var(name: &str) -> bool {
+    name.starts_with("__") && name.ends_with("__")
 }
 
 impl<'a> Parser<'a> {
@@ -133,7 +93,10 @@ impl<'a> Parser<'a> {
                 left = short_circuit(op, left, right);
                 continue;
             }
-            if matches!(op.text, "bxor" | "and" | "or" | "xor") {
+            if matches!(
+                op.text,
+                "band" | "bor" | "bxor" | "bsl" | "bsr" | "and" | "or" | "xor"
+            ) {
                 left = op.remote(Term::atom("erlang"), name, vec![left, right]);
                 continue;
             }
@@ -160,14 +123,25 @@ impl<'a> Parser<'a> {
             "<<" => self.binary(t, mode),
             "#" if self.eat("{") => self.map(t, mode),
             "#" => self.record_literal(t, mode),
+            "begin" if mode == Mode::Value => {
+                let value = self.sequence()?;
+                self.require("end")?;
+                Ok(value)
+            }
             "catch" if mode == Mode::Value => self.caught(t),
             "fun" if mode == Mode::Value => self.anonymous(t),
             "case" | "if" | "try" | "receive" if mode == Mode::Value => self.branch(t),
+            "bnot" => Ok(t.remote(
+                Term::atom("erlang"),
+                "bnot",
+                vec![self.expression(8, mode)?],
+            )),
             "not" | "+" | "-" => Ok(t.call(t.text, vec![self.expression(8, mode)?])),
+            s if s.starts_with('$') => self.char_literal(t),
             s if s.starts_with('"') => self.string(t),
             s if s.as_bytes()[0].is_ascii_digit() => self.number(t),
             _ if t.variable() => {
-                if t.text.starts_with("__") {
+                if is_reserved_var(t.text) {
                     return Err(t.error("reserved quoted variable name"));
                 }
                 let var = Term::call(Term::atom(t.text), t.meta(), Term::atom("nil"));

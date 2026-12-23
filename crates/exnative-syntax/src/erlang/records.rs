@@ -7,6 +7,22 @@ struct Initializers {
     fill: Option<Term>,
 }
 
+fn is_literal_default(term: &Term) -> bool {
+    match term {
+        Term::Integer(_) | Term::Atom(_) | Term::Binary(_) | Term::Float(_) => true,
+        Term::List { items, tail: None } => items.iter().all(is_literal_default),
+        Term::Tuple(parts) => match parts.as_slice() {
+            [Term::Atom(op), _, Term::List { items, tail: None }]
+                if matches!(op.as_str(), "<<>>" | "{}") =>
+            {
+                items.iter().all(is_literal_default)
+            }
+            _ => false,
+        },
+        Term::BitBinary { .. } | Term::List { .. } | Term::Map(_) => false,
+    }
+}
+
 impl Parser<'_> {
     // Bare _ fills every unmentioned field. The quoted atom '_' can
     // itself be a declared field. OTP treats the two as distinct for
@@ -70,12 +86,8 @@ impl Parser<'_> {
     // matching. Parse the supported forms instead of skipping to a comma,
     // so malformed fields and unsupported types cannot disappear.
     fn field_type(&mut self) -> Result<()> {
-        loop {
-            self.named_type("unsupported Erlang record field type")?;
-            if !self.eat("|") {
-                return Ok(());
-            }
-        }
+        let mut vars = BTreeMap::new();
+        self.spec_type_in(&mut vars, 0, "unsupported Erlang record field type")
     }
 
     pub(super) fn record_declaration(&mut self) -> Result<()> {
@@ -96,8 +108,8 @@ impl Parser<'_> {
                 } else {
                     Term::atom("undefined")
                 };
-                if !matches!(value, Term::Integer(_) | Term::Atom(_)) {
-                    return Err(at.error("expected an integer or atom record default"));
+                if !is_literal_default(&value) {
+                    return Err(at.error("expected a literal record default"));
                 }
                 if self.eat("::") {
                     self.field_type()?;

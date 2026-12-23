@@ -170,7 +170,9 @@ printf '%s\n' '-module(dependency). -include_lib("project_helper/include/data.hr
 exn check project --native
 erlang_error '-module(dependency). -export([missing/1]).' 'missing exported function missing/1'
 erlang_error '-module(dependency). f() -> inspect(ok).' 'undefined Erlang function inspect/1'
-erlang_error '-module(dependency). inspect(X) -> X.' 'conflicts with an Elixir import'
+printf '%s\n' '-module(dependency). -export([inspect/1]). inspect(X) -> X.' >project/src/dependency.erl
+exn check project --native
+erlang_error '-module(dependency). quote(X) -> X.' 'conflicts with an Elixir import'
 erlang_error '-module(dependency). f() -> #absent{}.' 'unknown record absent'
 erlang_error '-module(dependency). f() -> 1 + .' 'expected an Erlang expression'
 grep -F 'dependency.erl:1:33:' stderr

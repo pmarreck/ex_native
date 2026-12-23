@@ -132,6 +132,9 @@ pub(super) fn tokens(mut input: &str) -> Result<Vec<Token<'_>>> {
             b'0'..=b'9' => input.bytes().take_while(u8::is_ascii_digit).count(),
             b'"' => super::strings::scan(input, |_| ())
                 .map_err(|error| format!("{line}:{column}: {error}"))?,
+            b'$' => super::strings::scan_char(input)
+                .map(|(width, _)| width)
+                .map_err(|error| format!("{line}:{column}: {error}"))?,
             b'\'' => {
                 let end = input[1..]
                     .bytes()

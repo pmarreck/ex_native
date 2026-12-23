@@ -7,25 +7,45 @@ fn builtin(name: &str) -> bool {
     matches!(
         name,
         "any"
-            | "term"
+            | "arity"
             | "atom"
             | "binary"
             | "bitstring"
             | "boolean"
             | "byte"
             | "char"
+            | "dynamic"
             | "float"
+            | "function"
+            | "identifier"
             | "integer"
+            | "iodata"
+            | "iolist"
             | "list"
             | "map"
+            | "maybe_improper_list"
+            | "mfa"
+            | "module"
             | "neg_integer"
+            | "nil"
+            | "no_return"
+            | "node"
             | "non_neg_integer"
+            | "none"
+            | "nonempty_binary"
+            | "nonempty_bitstring"
+            | "nonempty_improper_list"
+            | "nonempty_list"
+            | "nonempty_maybe_improper_list"
+            | "nonempty_string"
             | "number"
             | "pid"
             | "port"
             | "pos_integer"
             | "reference"
             | "string"
+            | "term"
+            | "timeout"
             | "tuple"
     )
 }
@@ -202,28 +222,33 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn spec_type(&mut self, vars: &mut Variables<'a>, depth: usize) -> Result<()> {
+    pub(super) fn spec_type_in(
+        &mut self,
+        vars: &mut Variables<'a>,
+        depth: usize,
+        unsupported: &'static str,
+    ) -> Result<()> {
         if depth >= 128 {
             return Err(self.peek().error("Erlang type nesting limit"));
         }
         loop {
             if self.eat("[") {
                 if !self.eat("]") {
-                    self.spec_type(vars, depth + 1)?;
+                    self.spec_type_in(vars, depth + 1, unsupported)?;
                     if self.eat(",") {
                         self.require("...")?;
                     }
                     self.require("]")?;
                 }
             } else if self.eat("{") {
-                self.type_sequence("}", vars, depth + 1)?;
+                self.type_sequence_in("}", vars, depth + 1, unsupported)?;
             } else if self.eat("fun") {
                 self.require("(")?;
                 if !self.eat(")") {
                     self.require("(")?;
-                    self.type_sequence(")", vars, depth + 1)?;
+                    self.type_sequence_in(")", vars, depth + 1, unsupported)?;
                     self.require("->")?;
-                    self.spec_type(vars, depth + 1)?;
+                    self.spec_type_in(vars, depth + 1, unsupported)?;
                     self.require(")")?;
                 }
             } else if self.eat("#") {
@@ -239,14 +264,49 @@ impl<'a> Parser<'a> {
                     self.require("}")?;
                 }
             } else if self.peek().variable() {
+                if self
+                    .tokens
+                    .get(self.index + 1)
+                    .is_some_and(|next| next.text == "::")
+                {
+                    self.take()?;
+                    self.take()?;
+                    self.spec_type_in(vars, depth + 1, unsupported)?;
+                    return Ok(());
+                }
                 self.type_variable(vars)?;
             } else {
-                self.named_type("unsupported Erlang type")?;
+                self.named_type(unsupported)?;
             }
             if !self.eat("|") {
                 return Ok(());
             }
         }
+    }
+
+    fn type_sequence_in(
+        &mut self,
+        end: &str,
+        vars: &mut Variables<'a>,
+        depth: usize,
+        unsupported: &'static str,
+    ) -> Result<usize> {
+        if self.eat(end) {
+            return Ok(0);
+        }
+        let mut count = 0;
+        loop {
+            self.spec_type_in(vars, depth, unsupported)?;
+            count += 1;
+            if self.eat(end) {
+                return Ok(count);
+            }
+            self.require(",")?;
+        }
+    }
+
+    fn spec_type(&mut self, vars: &mut Variables<'a>, depth: usize) -> Result<()> {
+        self.spec_type_in(vars, depth, "unsupported Erlang type")
     }
 
     pub(super) fn named_type(&mut self, unsupported: &'static str) -> Result<()> {
@@ -322,6 +382,7 @@ mod tests {
             "f(X) -> X when A :: B, B :: A",
             "f(_) -> {ok, []}",
             "f(_Ignored) -> ok",
+            "f(Arg :: iodata() | binary()) -> module() | no_return()",
         ] {
             let parsed = module(&format!("{base}-spec {spec}.")).unwrap();
             assert_eq!(parsed.forms, terms);

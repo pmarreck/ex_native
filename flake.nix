@@ -69,6 +69,9 @@
       coreApplications = pkgs.runCommand "exnative-core-applications" {} ''
         bash ${./nix/core-applications.sh} ${beam.erlang.src} ${beam.elixir_1_20.src}
       '';
+      coreOtpHeaders = pkgs.runCommand "exnative-core-otp-headers" {} ''
+        bash ${./nix/core-otp-headers.sh} ${beam.erlang.src}
+      '';
       withMixLockBackport = package: package.overrideAttrs (previous: {
         patches = (previous.patches or [ ]) ++ [ ./nix/elixir-mix-lock-port-reuse.patch ];
       });
@@ -516,6 +519,7 @@
         EXN_ERLANG_BIN = if portable || independent then null else "${beam.erlang}/bin";
         EXN_OTP_RELEASE = otpRelease;
         EXN_CORE_APPLICATIONS = coreApplications;
+        EXN_OTP_HEADERS = coreOtpHeaders;
         EXN_APP_BUILDER = if portable then null else appBuilder;
         EXN_OTP_RYU = if portable then null else "${floatShort}/lib/libexnative_float_short.a";
         EXN_BUILD_TARGET = triple;
@@ -7510,7 +7514,7 @@
         wrapper = ./crates/exnative-expander/regex-export.c;
       };
       windowsHostCompiler = { arch, independent }: import ./nix/windows-compiler-host.nix {
-        inherit pkgs rustSpec compilerVendor unicodeCaseData otpRelease coreApplications arch independent;
+        inherit pkgs rustSpec compilerVendor unicodeCaseData otpRelease coreApplications coreOtpHeaders arch independent;
         compilerSources = sourcesFor independent;
         sources = if independent then librarySources else null;
         frontendFlags = pkgs.lib.optionalString independent " -Lnative=${(validatorFor windowsRegex).out}/lib -Lnative=${windowsExporter}/lib";

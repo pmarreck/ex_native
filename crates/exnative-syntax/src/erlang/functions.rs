@@ -50,15 +50,91 @@ impl Parser<'_> {
             vec![t.call("/", vec![function, Term::int(count as i64)])],
         ))
     }
+    fn capture_atom_or_var(&mut self) -> Result<(Option<String>, Term)> {
+        let tok = self.take()?;
+        if let Some(atom) = tok.atom() {
+            Ok((Some(atom.to_owned()), Term::atom(atom)))
+        } else if tok.variable() && tok.text != "_" {
+            if super::expression::is_reserved_var(tok.text) {
+                return Err(tok.error("reserved quoted variable name"));
+            }
+            Ok((
+                None,
+                Term::call(Term::atom(tok.text), tok.meta(), Term::atom("nil")),
+            ))
+        } else {
+            Err(tok.error("expected an Erlang atom or variable"))
+        }
+    }
+
+    fn capture_arity(&mut self) -> Result<(Option<usize>, Term)> {
+        let tok = self.take()?;
+        if tok.variable() && tok.text != "_" {
+            if super::expression::is_reserved_var(tok.text) {
+                return Err(tok.error("reserved quoted variable name"));
+            }
+            return Ok((
+                None,
+                Term::call(Term::atom(tok.text), tok.meta(), Term::atom("nil")),
+            ));
+        }
+        let n = tok
+            .text
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n <= 255)
+            .ok_or_else(|| tok.error("invalid function arity"))?;
+        Ok((Some(n), Term::int(n as i64)))
+    }
+
     pub(super) fn anonymous(&mut self, token: Token<'_>) -> Result<Term> {
+        let next_is_colon = self
+            .tokens
+            .get(self.index + 1)
+            .is_some_and(|next| next.text == ":");
+        if next_is_colon && (self.peek().atom().is_some() || self.peek().variable()) {
+            let (static_mod, mod_term) = self.capture_atom_or_var()?;
+            let separator = self.take()?;
+            let (static_fun, fun_term) = self.capture_atom_or_var()?;
+            self.require("/")?;
+            let (static_arity, arity_term) = self.capture_arity()?;
+            if let (Some(module), Some(function), Some(arity)) =
+                (static_mod, static_fun, static_arity)
+            {
+                let target = separator.remote(Term::atom(&module), &function, Vec::new());
+                return Ok(token.call(
+                    "&",
+                    vec![token.call("/", vec![target, Term::int(arity as i64)])],
+                ));
+            }
+            return Ok(token.remote(
+                Term::atom("erlang"),
+                "make_fun",
+                vec![mod_term, fun_term, arity_term],
+            ));
+        }
         if self.peek().atom().is_some() {
-            // A literal remote reference is a capture, never a call to
-            // the named function while constructing the fun.
-            let module = self.name()?;
+            // A literal local reference is a capture, never a call
+            // while constructing the fun.
+            let first_tok = self.peek();
+            let first = self.name()?;
             let separator = self.peek();
-            self.require(":")?;
-            let (function, arity) = self.signature("/")?;
-            let target = separator.remote(Term::atom(&module), &function, Vec::new());
+            self.require("/")?;
+            let arity_tok = self.take()?;
+            let arity = arity_tok
+                .text
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n <= 255)
+                .ok_or_else(|| arity_tok.error("invalid function arity"))?;
+            let target = if super::expression::builtin(&first, arity) {
+                separator.remote(Term::atom("erlang"), &first, Vec::new())
+            } else {
+                self.calls
+                    .entry((first.clone(), arity))
+                    .or_insert(first_tok);
+                Term::call(Term::atom(&first), first_tok.meta(), Term::atom("nil"))
+            };
             return Ok(token.call(
                 "&",
                 vec![token.call("/", vec![target, Term::int(arity as i64)])],
@@ -102,13 +178,8 @@ mod tests {
     use crate::{diff::elixir_like, erlang::module};
 
     #[test]
-    fn remote_capture_requires_a_static_signature() {
-        for invalid in [
-            "fun example:name/256",
-            "fun example:name/X",
-            "fun example:F/0",
-            "fun m:name",
-        ] {
+    fn remote_and_dynamic_captures_validate_arity_and_shape() {
+        for invalid in ["fun example:name/256", "fun example:_/0", "fun m:name"] {
             assert!(
                 module(&format!("-module(m). f()->{invalid}.")).is_err(),
                 "{invalid}"
@@ -116,6 +187,15 @@ mod tests {
         }
         let parsed = module("-module(m). f()->fun remote:call/2.").unwrap();
         assert_eq!(parsed.definitions.len(), 1);
+        let dynamic = module("-module(m). f(M, F, A)->fun M:F/A.").unwrap();
+        assert!(elixir_like(&dynamic.forms).contains(":make_fun"));
+        let local = module("-module(m). f()->{fun g/1, fun is_atom/1}. g(X)->X.").unwrap();
+        assert_eq!(local.definitions.len(), 2);
+        assert!(
+            module("-module(m). f()->fun missing/1.")
+                .unwrap_err()
+                .contains("undefined Erlang function missing/1")
+        );
     }
 
     #[test]

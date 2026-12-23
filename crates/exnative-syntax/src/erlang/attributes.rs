@@ -6,27 +6,78 @@ impl<'a> Parser<'a> {
     // These options have no runtime effect. Validate every named function,
     // including unreachable ones. Do not discard other compiler options,
     // such as parse transforms, which can change the program.
+    pub(super) fn file_attribute(&mut self) -> Result<()> {
+        self.require("(")?;
+        let path = self.take()?;
+        if !path.text.starts_with('"') {
+            return Err(path.error("expected Erlang filename string in -file attribute"));
+        }
+        self.require(",")?;
+        let line = self.take()?;
+        if line.text.is_empty() || !line.text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(line.error("expected Erlang line number in -file attribute"));
+        }
+        self.require(")")?;
+        self.require(".")
+    }
+
     pub(super) fn function_attribute(
         &mut self,
         attribute: Token<'a>,
         attributes: &mut Vec<(String, Term)>,
     ) -> Result<()> {
-        let option = match attribute.text {
+        let is_compile = match attribute.text {
             "spec" => return self.specification(),
             "type" => return self.type_declaration(),
             "export_type" if self.definitions.is_empty() => return self.type_exports(),
             "doc" | "moduledoc" => return self.documentation(attribute),
-            "compile" => "inline",
-            "dialyzer" => "nowarn_function",
+            "file" => return self.file_attribute(),
+            "compile" => true,
+            "dialyzer" => false,
             _ => return Err(attribute.error("unsupported Erlang attribute after function")),
         };
         self.require("(")?;
         let data = self.one_or_list(|parser| {
-            if !parser.eat("{") || !parser.eat(option) {
+            if is_compile
+                && let Some(flag) = parser.peek().atom()
+                && matches!(
+                    flag,
+                    "compressed"
+                        | "verbose"
+                        | "report_warnings"
+                        | "warn_unused_vars"
+                        | "nowarn_unused_vars"
+                        | "nowarn_unused_function"
+                        | "nowarn_shadow_vars"
+                        | "nowarn_deprecated_function"
+                        | "inline"
+                )
+            {
+                parser.take()?;
+                return Ok(Term::atom(flag));
+            }
+            if !parser.eat("{") {
                 return Err(parser
                     .peek()
                     .error(format!("unsupported Erlang {} attribute", attribute.text)));
             }
+            let option = if is_compile {
+                if parser.eat("inline") {
+                    "inline"
+                } else if parser.eat("nowarn_unused_function") {
+                    "nowarn_unused_function"
+                } else {
+                    return Err(parser
+                        .peek()
+                        .error(format!("unsupported Erlang {} attribute", attribute.text)));
+                }
+            } else if parser.eat("nowarn_function") {
+                "nowarn_function"
+            } else {
+                return Err(parser
+                    .peek()
+                    .error(format!("unsupported Erlang {} attribute", attribute.text)));
+            };
             parser.require(",")?;
             let targets = parser.one_or_list(|parser| {
                 let at = parser.peek();
@@ -121,18 +172,7 @@ impl<'a> Parser<'a> {
                     _ => Ok(value),
                 }
             }
-            "$" => {
-                let code = self.take()?;
-                let mut chars = code.text.chars();
-                if let Some(ch) = chars.next()
-                    && ch != '\\'
-                    && chars.next().is_none()
-                    && token.adjacent(code, 0)
-                {
-                    return Ok(Term::int(ch as i64));
-                }
-                Err(code.error("unsupported Erlang character literal"))
-            }
+            text if text.starts_with('$') => self.char_literal(token),
             "[" | "{" => {
                 let close = if token.text == "[" { "]" } else { "}" };
                 let mut items = Vec::new();
@@ -252,4 +292,30 @@ fn literal_versions_are_inert_terms() {
             version(vec![Term::int(1), Term::int(2)])
         ]
     );
+}
+
+#[test]
+fn file_author_and_benign_compile_attributes_are_accepted() {
+    let source = r#"
+-file("src/parser.yrl", 0).
+-module(m).
+-author("benoitc").
+-compile(compressed).
+-compile([verbose, report_warnings, warn_unused_vars]).
+-file("src/parser.erl", 10).
+-compile({nowarn_unused_function, helper/0}).
+helper() -> ok.
+"#;
+    let parsed = super::module(source).unwrap();
+    assert_eq!(parsed.name, "m");
+    assert_eq!(parsed.attributes.len(), 1);
+    assert_eq!(parsed.attributes[0].0, "author");
+
+    for rejected in [
+        "-module(m). -compile(export_all). f() -> ok.",
+        "-module(m). -compile({parse_transform, foo}). f() -> ok.",
+        "-module(m). -compile({nowarn_unused_function, missing/0}). f() -> ok.",
+    ] {
+        assert!(super::module(rejected).is_err(), "{rejected}");
+    }
 }

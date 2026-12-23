@@ -4,6 +4,7 @@
 mod attributes;
 mod bindings;
 mod branches;
+mod builtins;
 mod data;
 mod exceptions;
 mod expression;
@@ -158,6 +159,16 @@ impl<'a> Parser<'a> {
     }
 
     fn module(mut self) -> Result<Module> {
+        while self.peek().text == "-"
+            && self
+                .tokens
+                .get(self.index + 1)
+                .is_some_and(|next| next.text == "file")
+        {
+            self.take()?;
+            self.take()?;
+            self.file_attribute()?;
+        }
         let location = self.peek();
         self.require("-")?;
         self.require("module")?;
@@ -171,7 +182,14 @@ impl<'a> Parser<'a> {
             let attribute = self.take()?;
             if matches!(
                 attribute.text,
-                "dialyzer" | "compile" | "spec" | "doc" | "moduledoc" | "type" | "export_type"
+                "dialyzer"
+                    | "compile"
+                    | "spec"
+                    | "doc"
+                    | "moduledoc"
+                    | "type"
+                    | "export_type"
+                    | "file"
             ) {
                 self.function_attribute(attribute, &mut attributes)?;
                 continue;
@@ -186,7 +204,7 @@ impl<'a> Parser<'a> {
                     body.push(attribute.call("@", vec![declaration]));
                 }
                 "record" => self.record_declaration()?,
-                "import_lib" | "vsn" => {
+                "author" | "import_lib" | "vsn" => {
                     attributes.push((attribute.text.to_owned(), self.attribute_value()?))
                 }
                 _ => return Err(attribute.error("unsupported Erlang attribute")),
@@ -251,7 +269,7 @@ impl<'a> Parser<'a> {
             self.require("(")?;
             self.bound.clear();
             let args = self.arguments(")", Mode::Pattern)?;
-            if args.len() > 255 || location.text.starts_with('\'') {
+            if args.len() > 255 || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase) {
                 return Err(location.error("unsupported Erlang function head"));
             }
             self.bind();
@@ -437,6 +455,11 @@ mod boundaries {
         let tree = module("-module(m). f() -> g(1). g(X) -> X.").unwrap();
         assert_eq!(tree.name, "m");
         assert_eq!(tree.definitions.len(), 2);
+        let quoted = module(
+            "-module(m). f(X) -> 'yecc_9_!='(X). 'yecc_9_!='(__Stack0) -> begin __Stack0 end.",
+        )
+        .unwrap();
+        assert_eq!(quoted.definitions.len(), 2);
         for (source, reason) in [
             ("f() -> inspect(ok).", "undefined Erlang function inspect/1"),
             ("f() -> f(1).", "undefined Erlang function f/1"),

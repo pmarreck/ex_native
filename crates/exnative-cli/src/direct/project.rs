@@ -195,7 +195,7 @@ impl Graph {
             let relative = utf8(path.strip_prefix(&root).map_err(|e| e.to_string())?)?.to_owned();
             let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
             let (forms, attributes) = if path.extension().is_some_and(|e| e == "erl") {
-                let module = erlang_module(&path, &file, &text, self, &app)?;
+                let module = headers::erlang_module(&path, &file, &text, self, &app)?;
                 let forms = Rc::new(module.forms);
                 let attributes =
                     super::exports::ErlangAttributes::new(forms.clone(), module.attributes);
@@ -500,32 +500,4 @@ pub(super) fn bootstrap(out: &mut Compilation, file: &str, metadata: bool) -> Re
             .push(ApplicationEnv { app, key, value });
     }
     Ok(())
-}
-
-// The shared expander provides Kernel imports to Elixir source. An
-// Erlang definition must never accidentally turn into one of those
-// macros or a special form. Reject collisions until namespaces split.
-fn erlang_module(
-    path: &Path,
-    file: &str,
-    text: &str,
-    graph: &Graph,
-    app: &str,
-) -> Result<exnative_syntax::erlang::Module, String> {
-    use exnative_expander::kernel::{KERNEL_FUNCTIONS, KERNEL_MACROS, SPECIAL_FORMS, contains};
-    let module = headers::parse(graph, app, path, text).map_err(|e| format!("{file}:{e}"))?;
-    if path.file_stem().and_then(|s| s.to_str()) != Some(module.name.as_str()) {
-        return Err(format!("{file}: Erlang module must match its filename"));
-    }
-    for (name, arity) in &module.definitions {
-        if contains(KERNEL_MACROS, name, *arity)
-            || contains(KERNEL_FUNCTIONS, name, *arity)
-            || SPECIAL_FORMS.iter().any(|(special, _)| *special == name)
-        {
-            return Err(format!(
-                "{file}: Erlang function {name}/{arity} conflicts with an Elixir import or special form"
-            ));
-        }
-    }
-    Ok(module)
 }
