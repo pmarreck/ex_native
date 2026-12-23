@@ -537,15 +537,21 @@ something else uses, so it costs O(log n). A copy costs O(1).
   the removals before have paid for.
 * Maps in parts iterate in the order of insertion too.
 
-A GenServer that changes a map in its state for each of 20,000 messages, in ms of CPU
-time in a release build. The BEAM column includes about 360 ms for its start:
+A GenServer that changes a map in its state for each of 20,000 messages, in millions of
+instructions in user mode, in a release build with one worker thread. The same program
+with 0 messages takes 0.5 M, and 2,385 M on the BEAM, which are subtracted. Three runs
+differed by less than 2 M, and on the BEAM by less than 11 M:
 
 | Each message | Copying | Parts | BEAM |
 |---|---:|---:|---:|
-| adds an entry | 3,764 | 62 | 392 |
-| adds an entry with a tuple as key | 2,965 | 44 | 374 |
-| adds a session and ends an old one, of 1,000 | 365 | 52 | 360 |
-| counts one of 1,000 keys | 233 | 26 | 415 |
+| adds an entry | 13,550 | 414 | 208 |
+| adds an entry with a tuple as key | 11,642 | 273 | 201 |
+| adds a session and ends an old one, of 1,000 | 1,870 | 346 | 168 |
+| counts one of 1,000 keys | 1,403 | 198 | 136 |
+
+The BEAM still needs fewer instructions for these servers. Copies cost more time than the
+instructions suggest, as they wait for memory: the CPU time of the first server went from
+3,764 ms to 62 ms.
 
 The compiler makes code for each type of map, so a second form costs compile time. A
 first version had separate nodes for branches and entries, and an index that depended on
