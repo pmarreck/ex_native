@@ -8844,6 +8844,10 @@
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
+        monitor-tuple-tag = applicationTargetWith "actor" ./tests/m8 "monitor-tuple-tag" "NativeMonitorTupleTag.main/0" {
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
         panic = actorPanic;
         fault = applicationTargetWith "actor" ./tests/m8 "fault" "NativeActorFault.main/0" {
           inherit actorVendor;

@@ -122,10 +122,11 @@ check_process() {
     if [[ $key != pid ]]; then
         local spawn=erlang.spawn/1
         if [[ $key == lifecycle ]]; then spawn=erlang.spawn/3; fi
+        if [[ $key == monitor-tuple-tag ]]; then spawn=erlang.spawn_monitor/1; fi
         jq -e --arg spawn "$spawn" '.adapters | has($spawn) and has("erlang.send/2")' "$report" >/dev/null ||
             fail "actor graph is missing spawn and send for $key"
     fi
-    if [[ $key == selective || $key == lifecycle ]]; then
+    if [[ $key == selective || $key == lifecycle || $key == monitor-tuple-tag ]]; then
         jq -e '.capabilities | has("selective-receive")' "$report" >/dev/null ||
             fail "actor graph is missing selective receive for $key"
     fi
@@ -138,6 +139,7 @@ check_process selective "$sources/selective.ex" NativeSelective \
     $'earlier\nfirst\n17\nlater\nlast\nempty\ntimeout evaluated\ntimer expired after 2\ntimeout evaluated\nmatched with invalid timeout\ntimeout evaluated\ninvalid timeout after scan\nretained after timeout\n128\nreply from child\nroot finished\n'
 check_process list-transfer "$sources/list-transfer.ex" NativeListTransfer $'3601440080\n160026\n40000\n2400060000\n'
 check_process lifecycle "$examples/actor-lifecycle.ex" ExNativeActorLifecycle $'worker ready\nhellohello\nworker stopped\n'
+check_process monitor-tuple-tag "$sources/monitor-tuple-tag.ex" NativeMonitorTupleTag $'X\nworker down\nserver down\n'
 
 mandelbrot=$(artifact mandelbrot executable) || exit
 for actors in 1 17 64; do
