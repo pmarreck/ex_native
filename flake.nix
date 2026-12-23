@@ -8645,6 +8645,10 @@
           cargoVendor = bigintVendor;
         };
         send-queue-ends = applicationTargetWith "actor" networkFixtures "send-queue" "NativeSendQueue.ends/0" { actorVendor = networkVendor; };
+        reset-race = applicationTargetWith "actor" networkFixtures "reset-race" "NativeResetRace.main/0" {
+          actorVendor = networkVendor;
+          cargoVendor = bigintVendor;
+        };
         inet-stats = applicationTargetWith "actor" networkFixtures "inet-stats" "NativeInetStats.main/0" {
           actorVendor = networkVendor;
           cargoVendor = bigintVendor;

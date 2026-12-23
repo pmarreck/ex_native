@@ -2692,6 +2692,9 @@ networking	instructions	408534182	408844273	env EXN_WORKER_THREADS=4 exnative-ap
 networking	instructions	48879850096	48879551387	elixir -r networking/send-queue.ex -e NativeSendQueue.main()
 networking	instructions	2088682287	2088504990	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	2098541860	2097154452	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
+networking	instructions	2535174404	2533972794	elixir -r networking/reset-race.ex -e NativeResetRace.main()
+networking	instructions	44525024	44960107	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+networking	instructions	54325807	54566212	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 networking	instructions	2927326466	2927602889	elixir -r networking/http-server.ex -e NativeHttpServer.main()
 networking	instructions	19557994	20703681	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
 networking	instructions	20986388	22377705	env EXN_WORKER_THREADS=4 exnative-application-0.0.0

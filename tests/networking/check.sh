@@ -45,6 +45,7 @@ compare tcp-lines NativeTcpLines.main
 compare inet-stats NativeInetStats.main
 compare file-sendfile NativeFileSendfile.main
 compare send-queue NativeSendQueue.main
+compare reset-race NativeResetRace.main
 # The calls that do no I/O need no actors.
 compare_native() {
     local fixture=$1 executable
