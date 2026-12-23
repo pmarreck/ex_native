@@ -56,9 +56,80 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             (Some(base), Value::Int(exponent)) if *exponent >= 0 => power(&base, *exponent as u64),
             _ => unsupported("Kernel.**/2 of anything but an integer and an exponent not negative"),
         },
+        ("inspect", [value]) => Ok(Value::Binary(inspect_value(value).into_bytes())),
         _ => unsupported(format!(
             "Kernel.{function}/{}, which the evaluator does not run yet",
             args.len()
         )),
+    }
+}
+
+fn inspect_value(value: &Value) -> String {
+    match value {
+        Value::Atom(name) => match name.as_str() {
+            "nil" | "true" | "false" => name.clone(),
+            other => {
+                if let Some(rest) = other.strip_prefix("Elixir.")
+                    && rest.starts_with(|c: char| c.is_ascii_uppercase())
+                {
+                    rest.to_owned()
+                } else if other.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || c == '_' || c == '@' || c == '?' || c == '!'
+                }) && other.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+                {
+                    format!(":{other}")
+                } else {
+                    format!(":\"{other}\"")
+                }
+            }
+        },
+        Value::Int(n) => n.to_string(),
+        Value::Big(n) => n.to_decimal(),
+        Value::Float(f) => format!("{f:?}"),
+        Value::Binary(bytes) => {
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                let mut out = String::with_capacity(text.len() + 2);
+                out.push('"');
+                for ch in text.chars() {
+                    match ch {
+                        '"' => out.push_str("\\\""),
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        '\r' => out.push_str("\\r"),
+                        '\t' => out.push_str("\\t"),
+                        c => out.push(c),
+                    }
+                }
+                out.push('"');
+                out
+            } else {
+                let nums: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                format!("<<{}>>", nums.join(", "))
+            }
+        }
+        Value::Tuple(items) => {
+            let parts: Vec<String> = items.iter().map(inspect_value).collect();
+            format!("{{{}}}", parts.join(", "))
+        }
+        Value::List { items, tail: None } => {
+            let parts: Vec<String> = items.iter().map(inspect_value).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::List {
+            items,
+            tail: Some(tail),
+        } => {
+            let parts: Vec<String> = items.iter().map(inspect_value).collect();
+            format!("[{} | {}]", parts.join(", "), inspect_value(tail))
+        }
+        Value::Map(entries) => {
+            let parts: Vec<String> = entries
+                .iter()
+                .map(|(k, v)| format!("{} => {}", inspect_value(k), inspect_value(v)))
+                .collect();
+            format!("%{{{}}}", parts.join(", "))
+        }
+        Value::Bits(_) => "<<bits>>".to_owned(),
+        Value::Fun(_) => "#Function<compile_time>".to_owned(),
     }
 }

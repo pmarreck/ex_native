@@ -332,9 +332,20 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
             _ => badarg(),
         },
         ("atom_to_binary", [Value::Atom(name)]) => Ok(Value::Binary(name.as_bytes().to_vec())),
-        ("binary_to_atom", [Value::Binary(bytes), Value::Atom(encoding)]) => {
-            binary_to_atom(bytes, encoding)
+        ("atom_to_binary", [Value::Atom(name), Value::Atom(encoding)]) if encoding == "utf8" => {
+            Ok(Value::Binary(name.as_bytes().to_vec()))
         }
+        ("binary_to_atom" | "binary_to_existing_atom", [Value::Binary(bytes)]) => {
+            binary_to_atom(bytes, "utf8")
+        }
+        (
+            "binary_to_atom" | "binary_to_existing_atom",
+            [Value::Binary(bytes), Value::Atom(encoding)],
+        ) => binary_to_atom(bytes, encoding),
+        ("system_info", [Value::Atom(key)]) if key == "otp_release" => Ok(Value::list(vec![
+            Value::Int(i64::from(b'2')),
+            Value::Int(i64::from(b'8')),
+        ])),
         ("binary_to_list", [Value::Binary(bytes)]) => Ok(Value::list(
             bytes
                 .iter()

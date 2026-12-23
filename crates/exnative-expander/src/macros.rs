@@ -308,14 +308,10 @@ pub(crate) fn run_quoted(
 /// A program with `receiver`'s definitions, as `payload` holds them, and
 /// those of the modules the file defined before.
 fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
-    let mut program = e.library.program();
-    for (module, compiled) in e.compiled.iter() {
-        if module != receiver
-            && let Err(stop) = program.load(module, compiled)
-        {
-            return unsupported(format!("a module the evaluator cannot load: {}", why(stop)));
-        }
-    }
+    let mut program = e
+        .library
+        .program()
+        .with_lazy_modules(Rc::clone(&e.compiled));
     builtins::dependencies(&mut program, receiver, payload)?;
     if let Err(stop) = program.load(receiver, payload) {
         return unsupported(format!(

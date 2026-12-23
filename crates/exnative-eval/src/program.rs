@@ -54,6 +54,8 @@ type Module = BTreeMap<(String, usize), Definition>;
 #[derive(Debug, Default)]
 pub struct Program {
     modules: BTreeMap<String, Rc<Module>>,
+    lazy: Option<Rc<BTreeMap<String, Rc<Term>>>>,
+    lazy_decoded: RefCell<BTreeMap<String, Rc<Module>>>,
     depth: Cell<usize>,
     host: Option<Rc<dyn Host>>,
     /// The environment of the call a running macro was called from, which
@@ -88,8 +90,18 @@ impl Program {
     pub fn with_modules_of(other: &Self) -> Self {
         Self {
             modules: other.modules.clone(),
+            lazy: other.lazy.clone(),
             ..Self::default()
         }
+    }
+
+    /// Attach a shared map of compiled module payloads that decode on demand
+    /// when first called. Explicitly loaded modules in `self.modules` take
+    /// precedence over entries in `lazy`.
+    pub fn with_lazy_modules(mut self, lazy: Rc<BTreeMap<String, Rc<Term>>>) -> Self {
+        self.lazy = Some(lazy);
+        self.lazy_decoded.borrow_mut().clear();
+        self
     }
 
     /// The program, with `host` answering the calls it answers.
@@ -115,34 +127,35 @@ impl Program {
 
     /// Loads `module` from its payload, `{:elixir_v1, info, specs}`.
     pub fn load(&mut self, module: &str, payload: &Term) -> Evaluated<()> {
-        let Term::Tuple(parts) = payload else {
-            return unsupported("a payload that is not {:elixir_v1, info, specs}");
-        };
-        let Some(Term::Map(info)) = parts.get(1) else {
-            return unsupported("a payload without its info map");
-        };
-        let Some((_, Term::List { items, tail: None })) = info
-            .iter()
-            .find(|(key, _)| matches!(key, Term::Atom(name) if name == "definitions"))
-        else {
-            return unsupported("a payload without its definitions");
-        };
-        let mut definitions = BTreeMap::new();
-        let generated = parts
-            .get(2)
-            .and_then(crate::behaviour::Behaviour::from_specs)
-            .map(|interface| interface.definition());
-        for definition in items.iter().chain(generated.iter()) {
-            let (name, arity, definition) = definition_parts(definition)?;
-            definitions.insert((name, arity), definition);
-        }
-        self.modules.insert(module.to_owned(), Rc::new(definitions));
+        let definitions = decode_payload(payload)?;
+        self.modules.insert(module.to_owned(), definitions);
         Ok(())
+    }
+
+    fn resolve_module(&self, module: &str) -> Evaluated<Option<Rc<Module>>> {
+        if let Some(definitions) = self.modules.get(module) {
+            return Ok(Some(Rc::clone(definitions)));
+        }
+        if let Some(definitions) = self.lazy_decoded.borrow().get(module) {
+            return Ok(Some(Rc::clone(definitions)));
+        }
+        let Some(payload) = self.lazy.as_ref().and_then(|map| map.get(module)) else {
+            return Ok(None);
+        };
+        let decoded = decode_payload(payload)?;
+        self.lazy_decoded
+            .borrow_mut()
+            .insert(module.to_owned(), Rc::clone(&decoded));
+        Ok(Some(decoded))
     }
 
     /// Whether `module` is loaded.
     pub fn has(&self, module: &str) -> bool {
         self.modules.contains_key(module)
+            || self
+                .lazy
+                .as_ref()
+                .is_some_and(|map| map.contains_key(module))
     }
 
     /// Calls `module.function(args)`: the first clause whose patterns
@@ -157,7 +170,7 @@ impl Program {
         args: Vec<Value>,
         local: bool,
     ) -> Evaluated<Value> {
-        let Some(definitions) = self.modules.get(module) else {
+        let Some(definitions) = self.resolve_module(module)? else {
             return unsupported(format!(
                 "a call to {module}.{function}/{}, a module not loaded",
                 args.len()
@@ -270,8 +283,9 @@ impl Program {
 
     /// Whether `module` is loaded with a definition `name/arity`.
     pub(crate) fn defines(&self, module: &str, name: &str, arity: usize) -> bool {
-        self.modules
-            .get(module)
+        self.resolve_module(module)
+            .ok()
+            .flatten()
             .is_some_and(|definitions| definitions.contains_key(&(name.to_owned(), arity)))
     }
 
@@ -353,6 +367,31 @@ fn raise<T>(reason: Value, origin: Origin) -> Evaluated<T> {
 
 /// `{{name, arity}, kind, meta, clauses}`, each clause `{meta, args,
 /// guards, body}`.
+fn decode_payload(payload: &Term) -> Evaluated<Rc<Module>> {
+    let Term::Tuple(parts) = payload else {
+        return unsupported("a payload that is not {:elixir_v1, info, specs}");
+    };
+    let Some(Term::Map(info)) = parts.get(1) else {
+        return unsupported("a payload without its info map");
+    };
+    let Some((_, Term::List { items, tail: None })) = info
+        .iter()
+        .find(|(key, _)| matches!(key, Term::Atom(name) if name == "definitions"))
+    else {
+        return unsupported("a payload without its definitions");
+    };
+    let mut definitions = BTreeMap::new();
+    let generated = parts
+        .get(2)
+        .and_then(crate::behaviour::Behaviour::from_specs)
+        .map(|interface| interface.definition());
+    for definition in items.iter().chain(generated.iter()) {
+        let (name, arity, definition) = definition_parts(definition)?;
+        definitions.insert((name, arity), definition);
+    }
+    Ok(Rc::new(definitions))
+}
+
 fn definition_parts(definition: &Term) -> Evaluated<(String, usize, Definition)> {
     let shape = || unsupported("a definition of another shape");
     let Term::Tuple(parts) = definition else {

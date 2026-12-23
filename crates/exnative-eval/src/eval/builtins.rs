@@ -79,8 +79,57 @@ impl Frame<'_> {
                 }
                 _ => None,
             },
+            ("Elixir.String", "starts_with?", [Value::Binary(text), Value::Binary(prefix)]) => {
+                Some(Ok(Value::boolean(text.starts_with(prefix))))
+            }
             ("Elixir.String", "ends_with?", [Value::Binary(text), Value::Binary(suffix)]) => {
                 Some(Ok(Value::boolean(text.ends_with(suffix))))
+            }
+            ("Elixir.String", "split", [Value::Binary(text), Value::Binary(pattern)])
+                if !pattern.is_empty() =>
+            {
+                Some(Ok(split_binary(text, pattern)))
+            }
+            ("Elixir.Macro", "var", [Value::Atom(var_name), Value::Atom(context)]) => {
+                Some(Ok(Value::tuple(vec![
+                    Value::atom(var_name),
+                    Value::list(vec![]),
+                    Value::atom(context),
+                ])))
+            }
+            ("Elixir.Path", "join", [Value::List { items, tail: None }]) => {
+                Some(path_join_list(items))
+            }
+            ("Elixir.Path", "join", [Value::Binary(left), Value::Binary(right)]) => {
+                Some(path_join_pair(left, right))
+            }
+            ("Elixir.Path", "absname", [Value::Binary(path), Value::Binary(root)]) => {
+                if path.starts_with(b"/") {
+                    Some(Ok(Value::Binary(path.clone())))
+                } else {
+                    Some(path_join_pair(root, path))
+                }
+            }
+            ("Elixir.System", "version", []) => Some(Ok(Value::Binary(b"1.20.5".to_vec()))),
+            ("Elixir.System", "otp_release", []) => Some(Ok(Value::Binary(b"28".to_vec()))),
+            // A malformed byte is a single codepoint for String.codepoints/1.
+            // Preserve it exactly, including each byte of an incomplete suffix.
+            ("Elixir.String", "codepoints", [Value::Binary(bytes)]) => {
+                let mut points = Vec::new();
+                for chunk in bytes.utf8_chunks() {
+                    for ch in chunk.valid().chars() {
+                        points.push(Value::Binary(
+                            ch.encode_utf8(&mut [0; 4]).as_bytes().to_vec(),
+                        ));
+                    }
+                    points.extend(
+                        chunk
+                            .invalid()
+                            .iter()
+                            .map(|&byte| Value::Binary(vec![byte])),
+                    );
+                }
+                Some(Ok(Value::list(points)))
             }
             ("Elixir.Enum", "zip", [left, right]) => Some(zip(left, right)),
             ("Elixir.Enum", "with_index", [input]) => {
@@ -100,12 +149,20 @@ impl Frame<'_> {
                 Some(self.flat_map(input, callback))
             }
             ("Elixir.Enum", "map", [input, callback]) => Some(self.enum_map(input, callback)),
+            ("Elixir.Enum", "into", [input, target]) => Some(enum_into(input, target)),
             ("math", "log", [arg]) => {
                 let value = match arg {
                     Value::Float(value) => *value,
                     other => other.as_big()?.to_f64()?,
                 };
                 (value > 0.0 && value.is_finite()).then(|| Ok(Value::Float(value.ln())))
+            }
+            ("math", "log2", [arg]) => {
+                let value = match arg {
+                    Value::Float(value) => *value,
+                    other => other.as_big()?.to_f64()?,
+                };
+                (value > 0.0 && value.is_finite()).then(|| Ok(Value::Float(value.log2())))
             }
             ("crypto", "mod_pow", [base, Value::Int(exp), modulus]) if *exp >= 0 => {
                 Some(power(base.as_big()?, *exp as u64, modulus.as_big()?))
@@ -143,6 +200,83 @@ fn zip(left: &Value, right: &Value) -> Evaluated<Value> {
             .map(|(a, b)| Value::tuple(vec![a, b]))
             .collect(),
     ))
+}
+
+fn split_binary(text: &[u8], pattern: &[u8]) -> Value {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + pattern.len() <= text.len() {
+        if &text[i..i + pattern.len()] == pattern {
+            parts.push(Value::Binary(text[start..i].to_vec()));
+            i += pattern.len();
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    parts.push(Value::Binary(text[start..].to_vec()));
+    Value::list(parts)
+}
+
+fn path_join_list(items: &[Value]) -> Evaluated<Value> {
+    let mut acc = Vec::new();
+    for item in items {
+        let Value::Binary(seg) = item else {
+            return unsupported("Path.join/1 with a non-binary segment");
+        };
+        if acc.is_empty() {
+            acc.extend_from_slice(seg);
+        } else {
+            let trimmed = seg.strip_prefix(b"/").unwrap_or(seg);
+            if trimmed.is_empty() {
+                continue;
+            }
+            while acc.len() > 1 && acc.ends_with(b"/") {
+                acc.pop();
+            }
+            if !acc.ends_with(b"/") {
+                acc.push(b'/');
+            }
+            acc.extend_from_slice(trimmed);
+        }
+    }
+    Ok(Value::Binary(acc))
+}
+
+fn path_join_pair(left: &[u8], right: &[u8]) -> Evaluated<Value> {
+    path_join_list(&[Value::Binary(left.to_vec()), Value::Binary(right.to_vec())])
+}
+
+fn enum_into(input: &Value, target: &Value) -> Evaluated<Value> {
+    match target {
+        Value::List { items, tail: None } => {
+            let mut out = items.clone();
+            out.extend(elements(input.clone())?);
+            Ok(Value::list(out))
+        }
+        Value::Map(entries) => {
+            let mut map = entries.clone();
+            for item in elements(input.clone())? {
+                let Value::Tuple(pair) = item else {
+                    return unsupported("Enum.into/2 into a map with a non-pair element");
+                };
+                let [key, val] = pair.as_slice() else {
+                    return unsupported("Enum.into/2 into a map with a non-pair element");
+                };
+                if let Some(existing) = map
+                    .iter_mut()
+                    .find(|(k, _)| crate::order::exactly_equal(k, key))
+                {
+                    existing.1 = val.clone();
+                } else {
+                    map.push((key.clone(), val.clone()));
+                }
+            }
+            Ok(Value::map(map))
+        }
+        _ => unsupported("Enum.into/2 into a non-list, non-map target"),
+    }
 }
 
 // Repeated squaring keeps intermediates within twice the modulus width.
