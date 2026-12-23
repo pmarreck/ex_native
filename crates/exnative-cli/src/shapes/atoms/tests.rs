@@ -202,6 +202,39 @@ fn shared_parameters_cannot_inherit_the_first_calls_atom_facts() {
 }
 
 #[test]
+fn union_superset_additions_preserves_extra_members_from_top_level_exit_join() {
+    let mut shapes = Shapes::default();
+    let error = shapes.tuple(vec![Type::ATOM, Type::Binary]);
+    let extra = shapes.tuple(vec![Type::ATOM, Type::ATOM, Type::ATOM]);
+    let earlier = shapes.union([Type::ATOM, error]);
+    let joined = shapes.union([earlier, extra]);
+    let additions: Vec<_> = shapes
+        .union_superset_additions(joined, earlier)
+        .map(Type::canonical_key)
+        .collect();
+    assert_eq!(additions, [extra.canonical_key()]);
+    assert!(
+        shapes
+            .union_superset_additions(earlier, earlier)
+            .next()
+            .is_none()
+    );
+    let disjoint = shapes.union([Type::ATOM, extra]);
+    assert!(
+        shapes
+            .union_superset_additions(disjoint, earlier)
+            .next()
+            .is_none()
+    );
+    assert!(
+        shapes
+            .union_superset_additions(disjoint, Type::ATOM)
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
 fn prefix_facts_survive_storage_sharing_and_join_conservatively() {
     let mut shapes = Shapes::default();
     let a = shapes.atom("first");

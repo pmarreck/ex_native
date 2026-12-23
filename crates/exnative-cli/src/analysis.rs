@@ -6352,6 +6352,7 @@ fn lower_functions<'a>(
             let mut messages = Messages::default();
             let mut packet_replies = Vec::new();
             let mut reasons = CanonicalTypes::from_iter([Type::ATOM]);
+            let mut exit_transfers = CanonicalTypes::default();
             reasons.extend(analyzer.servers.recursive_reasons.iter());
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| match &expr.kind {
@@ -6394,6 +6395,7 @@ fn lower_functions<'a>(
                         reason, message, ..
                     } => {
                         reasons.insert(reason.ty);
+                        exit_transfers.insert(reason.ty);
                         messages.insert((*message, None));
                     }
                     ExprKind::SupervisorStart(plan) => {
@@ -6427,6 +6429,7 @@ fn lower_functions<'a>(
                     }
                     ExprKind::Transfer(TransferKind::Exit, reason, _) => {
                         reasons.insert(reason.ty);
+                        exit_transfers.insert(reason.ty);
                     }
                     kind => {
                         let sent = socket_active::sent_by(kind).iter();
@@ -6534,6 +6537,20 @@ fn lower_functions<'a>(
             }
             let joins_exit_cycle = !joined.is_empty();
             actor_exit_additions.extend(joined);
+            // A top-level exit transfer can join a recursive exit slot with an
+            // extra reason. Once that reason enters the recursive body, the
+            // join collapses back to the slot and `reasons.remove(actor_exit)`
+            // would drop it, oscillating on every pass. Carry the extra
+            // members forward in `actor_exit_additions`.
+            if let Some(body) = bound_exit {
+                for transfer in exit_transfers {
+                    if transfer.canonical_key() != actor_exit.canonical_key() {
+                        let widened = analyzer.shapes.parameter(transfer);
+                        actor_exit_additions
+                            .extend(analyzer.shapes.union_superset_additions(widened, body));
+                    }
+                }
+            }
             // Receives read the prior mailbox, whose exit layout can lag the
             // current approximation by one pass.
             let introduces_exit_cycle = bound_exit.is_none()

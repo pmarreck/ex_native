@@ -53,6 +53,15 @@ defmodule NativeCookedFileProtocolOracle do
     IO.puts("completed")
   end
 
+  def io_before_open do
+    IO.puts("a")
+    {:ok, device} = :file.open("io_before_open.txt", [:write, :binary])
+    :ok = :file.close(device)
+    {:ok, reader} = :file.open("io_before_open.txt", [:read, :binary])
+    :ok = :file.close(reader)
+    IO.puts("ok")
+  end
+
   defp opener_exit do
     parent = self()
     token = make_ref()

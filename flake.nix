@@ -978,6 +978,8 @@
           "NativeRawFileHandleContract.actor/0" { inherit actorVendor; };
         cookedFileActor = withOptions "actor" "cooked_file_device"
           "NativeCookedFileProtocolOracle.main/0" { actorVendor = actorBigintVendor; };
+        cookedFileIoBeforeOpenActor = withOptions "actor" "cooked_file_device"
+          "NativeCookedFileProtocolOracle.io_before_open/0" { actorVendor = actorBigintVendor; };
         dynamicFileModesApp = withOptions "actor" "dynamic_file_modes"
           "NativeDynamicFileModes.main/0" { actorVendor = actorBigintVendor; };
         rawFileAliasApp = withOptions "actor" "raw_file_alias"
@@ -1037,7 +1039,7 @@
         dynamicStructApp dateTimeConstructionApp dateTimeFromNaiveApp
         nonISODateTimeApp calendarDurationInputsApp calendarPublicShiftsApp
         calendarDateRangeApp calendarDateRangeWarningApp
-        rawFileApp rawFileActor cookedFileActor
+        rawFileApp rawFileActor cookedFileActor cookedFileIoBeforeOpenActor
         dynamicFileModesApp rawFileAliasApp fileDescriptorNative
         fileDescriptorActor publicFileOpenApp stringUtf8App
         stringUtf8CorpusApp stringByteSliceApp stringByteSliceBare
@@ -3278,6 +3280,18 @@
           diff -u "$out/$workers.beam.stderr" "$out/$workers.native.stderr"
         done
         diff -u "$out/1.native" "$out/4.native"
+        for workers in 1 4; do
+          mkdir "$workers-io-beam" "$workers-io-native"
+          (cd "$workers-io-beam"; ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir \
+            -pa "$out/beam" -e 'NativeCookedFileProtocolOracle.io_before_open()') > "$out/$workers.io.beam" 2> "$out/$workers.io.beam.stderr"
+          (cd "$workers-io-native"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${cookedFileIoBeforeOpenActor}) \
+            > "$out/$workers.io.native" 2> "$out/$workers.io.native.stderr"
+          test "$(tail -n1 "$out/$workers.io.beam")" = ok
+          test ! -s "$out/$workers.io.beam.stderr"
+          diff -u "$out/$workers.io.beam" "$out/$workers.io.native"
+          diff -u "$out/$workers.io.beam.stderr" "$out/$workers.io.native.stderr"
+        done
+        diff -u "$out/1.io.native" "$out/4.io.native"
         cp ${cookedFileActor.src}/reachability.json "$out/reachability.json"
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and

@@ -262,6 +262,41 @@ impl Shapes {
         self.layout_reaches(root, |ty| ty.canonical_key() == field.canonical_key())
     }
 
+    fn collect_superset_additions(
+        &self,
+        candidate: Type,
+        earlier: &[Type],
+        additions: &mut BTreeSet<TypeKey>,
+    ) {
+        if let Some(Shape::Union(members)) = self.get(candidate)
+            && earlier.iter().all(|member| {
+                members
+                    .iter()
+                    .any(|ty| ty.canonical_key() == member.canonical_key())
+            })
+        {
+            additions.extend(
+                members
+                    .iter()
+                    .map(|ty| ty.canonical_key())
+                    .filter(|key| !earlier.iter().any(|ty| ty.canonical_key() == *key)),
+            );
+        }
+    }
+
+    pub fn union_superset_additions(
+        &self,
+        candidate: Type,
+        earlier: Type,
+    ) -> impl Iterator<Item = Type> + use<> {
+        let earlier = self.alternatives(&earlier);
+        let mut additions = BTreeSet::new();
+        if earlier.len() > 1 {
+            self.collect_superset_additions(candidate, earlier, &mut additions);
+        }
+        additions.into_iter().map(TypeKey::ty)
+    }
+
     pub fn wrapped_union_additions(
         &self,
         root: Type,
@@ -271,20 +306,8 @@ impl Shapes {
         let mut additions = BTreeSet::new();
         if earlier.len() > 1 {
             self.layout_reaches(root, |ty| {
-                if ty.canonical_key() != root.canonical_key()
-                    && let Some(Shape::Union(members)) = self.get(ty)
-                    && earlier.iter().all(|member| {
-                        members
-                            .iter()
-                            .any(|ty| ty.canonical_key() == member.canonical_key())
-                    })
-                {
-                    additions.extend(
-                        members
-                            .iter()
-                            .map(|ty| ty.canonical_key())
-                            .filter(|key| !earlier.iter().any(|ty| ty.canonical_key() == *key)),
-                    );
+                if ty.canonical_key() != root.canonical_key() {
+                    self.collect_superset_additions(ty, earlier, &mut additions);
                 }
                 false
             });
