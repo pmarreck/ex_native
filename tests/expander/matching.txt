@@ -493,6 +493,7 @@ m7/unreached.ex Elixir.NativeUnreachedEnumerable
 m8/fault.ex Elixir.NativeActorFault
 m8/list-transfer.ex Elixir.NativeListTransfer
 m8/mailbox-loop.ex Elixir.NativeMailboxLoop
+m8/monitor-tuple-tag.ex Elixir.NativeMonitorTupleTag
 m8/pid.ex Elixir.NativeActorPid
 m8/processes.ex Elixir.NativeActorProcesses
 m8/selective.ex Elixir.NativeSelective
