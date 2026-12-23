@@ -10933,7 +10933,7 @@
       phoenixBenchmark = import ./benchmarks/http/phoenix/bench-package.nix { inherit pkgs; };
       phoenixAcceptance = import ./nix/phoenix-acceptance.nix { inherit pkgs; };
       phoenixNative = import ./nix/phoenix-native.nix {
-        inherit pkgs;
+        inherit pkgs independentCompiler;
         compiler = mixCompiler;
         acceptance = phoenixAcceptance;
         rebar3 = beam.rebar3;
@@ -11018,6 +11018,7 @@
         phoenix-reference = phoenixAcceptance.reference;
         phoenix-native-probe = phoenixNative.probe;
         phoenix-actor-probe = phoenixNative.actorProbe;
+        phoenix-rust-actor-probe = phoenixNative.rustActorProbe;
         phoenix-native-inventory = phoenixNative.inventory;
         release-check = releaseCheck;
         cross-application-probes = crossApplications;

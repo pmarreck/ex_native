@@ -1,4 +1,4 @@
-{ pkgs, acceptance, compiler, rebar3 }:
+{ pkgs, acceptance, compiler, independentCompiler, rebar3 }:
 let
   # Mix validates a Git dependency through its checkout metadata: the
   # configured origin URL and HEAD at the locked revision. fetchMixDeps keeps
@@ -65,6 +65,14 @@ let
     name = "exnative-phoenix-actor-probe";
     PROBE_TARGET = "actor";
   });
+  # Pure Rust-frontend actor probe with zero BEAM/Elixir/Mix tools in scope.
+  rustActorProbe = pkgs.runCommand "exnative-phoenix-rust-actor-probe" {
+    nativeBuildInputs = [ independentCompiler pkgs.git pkgs.jq pkgs.diffutils pkgs.bc ];
+    LANG = "C.UTF-8";
+  } ''
+    bash ${../tests/phoenix/rust-actor-probe.sh} ${acceptance.source} ${acceptance.dependencies} "$out" \
+      ${../tests/phoenix/git-assets.sh} ${gitAssetArguments}
+  '';
   # Everything the native entry reaches outside the captured Elixir code.
   inventory = pkgs.runCommand "exnative-phoenix-native-inventory" {
     nativeBuildInputs = [ acceptance.elixir ];
@@ -75,5 +83,5 @@ let
   '';
 in
 {
-  inherit gitAssets probe actorProbe inventory;
+  inherit gitAssets probe actorProbe rustActorProbe inventory;
 }

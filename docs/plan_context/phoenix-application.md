@@ -465,10 +465,16 @@ the end:
    default-handler `Logger` startup (`{Logger.Formatter, %Logger.Formatter{}}`
    vs `:logger_formatter`) compiles cleanly.
 2. **Rust-frontend Phoenix probe progress ratchet (interspersed gate):**
-   Switch the periodic Phoenix actor probe off the slow BEAM capture path
-   onto the independent Rust frontend and record remaining external call
-   counts, dynamic call sites, and the first stopping diagnostic after
-   each stdlib/OTP milestone.
+   `nix build .#phoenix-rust-actor-probe` runs the independent Rust compiler
+   (`EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser`,
+   zero Elixir/Erlang/Mix tools in its build closure) against the staged
+   `phx_new 1.8.17` source and locked dependencies for `--actor`. Baseline on
+   2026-12-22: `MIX_ENV=prod target=actor exit=1 elapsed=0.337s` (down from
+   415s on the BEAM capture probe), stopping at `EXN-FRONTEND`:
+   `mix.exs: unsupported Mix project definition (unexpected declaration)`
+   (`crates/exnative-cli/src/direct/project/manifest/computed.rs`). This gives
+   a sub-second ratchet to retire Phoenix manifest, dependency, OTP, and type
+   blockers in order.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
    Land default-handler `Logger` startup and `:logger` application spec,
    application controller metadata (`:ets.lookup_element/4`, `:ets.match/2`),
