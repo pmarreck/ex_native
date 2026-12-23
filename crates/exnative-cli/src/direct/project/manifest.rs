@@ -1,5 +1,6 @@
 //! Read Mix.Project definitions. Literal and evaluated options pass
 //! through the same closed set of supported project settings.
+mod app_src;
 mod computed;
 mod requirement;
 use super::super::{Diagnostic, Term, atom, get, list, parse, triple, tuple};
@@ -7,10 +8,76 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(super) const PROJECT_BOOL_METADATA_KEYS: &[&str] =
+    &["start_permanent", "consolidate_protocols", "build_embedded"];
+
+pub(super) const PROJECT_IGNORED_KEYS: &[&str] = &[
+    "aliases",
+    "compilers",
+    "listeners",
+    "docs",
+    "package",
+    "description",
+    "name",
+    "source_url",
+    "homepage_url",
+    "dialyzer",
+    "preferred_cli_env",
+    "elixirc_options",
+    "xref",
+    "releases",
+    "test_coverage",
+    "test_paths",
+    "test_ignore_filters",
+    "yecc_options",
+    "leex_options",
+    "erlc_options",
+    "lockfile",
+    "deps_lockfile",
+    "make_targets",
+    "make_clean",
+    "make_cwd",
+    "make_env",
+    "make_error_message",
+    "cc_precompiler",
+    "language",
+];
+
+const DEP_OPTION_KEYS: &[&str] = &[
+    "path",
+    "only",
+    "targets",
+    "env",
+    "runtime",
+    "optional",
+    "override",
+    "hex",
+    "organization",
+    "repo",
+    "manager",
+    "app",
+    "compile",
+    "system_env",
+    "subdir",
+    "git",
+    "github",
+    "ref",
+    "branch",
+    "tag",
+    "sparse",
+    "depth",
+    "submodules",
+    "in_umbrella",
+    "warn_if_outdated",
+];
+
+const DEP_SOURCE_KEYS: &[&str] = &["path", "git", "github", "hex", "in_umbrella"];
+
 pub(super) struct Manifest {
     pub app: String,
     pub version: String,
     pub config_path: PathBuf,
+    pub deps_path: Option<PathBuf>,
     elixir: Option<String>,
     pub application: Application,
     pub paths: Vec<PathBuf>,
@@ -49,9 +116,29 @@ fn flag(options: &Term, key: &str, default: bool) -> Option<bool> {
 pub(super) struct Dependency {
     pub runtime: bool,
     pub optional: bool,
+    pub compile: bool,
     pub app: String,
-    pub path: PathBuf,
+    pub path: Option<PathBuf>,
     pub profile: Profile,
+}
+
+fn flag_or_string(options: &Term, key: &str, default: bool) -> Option<bool> {
+    match get(options, key) {
+        None => Some(default),
+        Some(value) => {
+            if let Some(name) = atom(value) {
+                match name {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                }
+            } else if string(value).is_some() {
+                Some(true)
+            } else {
+                None
+            }
+        }
+    }
 }
 
 // Validate every member even when an earlier atom selected the dependency.
@@ -76,15 +163,36 @@ impl Profile {
             return Some(deps);
         };
         for entry in list(entries)? {
-            let [dep, opts] = tuple(entry) else {
-                return None;
+            let (dep, opts) = match tuple(entry) {
+                [dep, second] if string(second).is_some() => (dep, None),
+                [dep, opts] => (dep, Some((opts, true))),
+                [dep, req, opts] if string(req).is_some() => (dep, Some((opts, false))),
+                _ => return None,
             };
-            keywords(
-                opts,
-                &["path", "only", "targets", "env", "runtime", "optional"],
-            )?;
             let app = atom(dep)?;
-            let path = path(get(opts, "path")?)?;
+            let Some((opts, require_source)) = opts else {
+                deps.push(Dependency {
+                    runtime: true,
+                    optional: false,
+                    compile: true,
+                    app: app.to_owned(),
+                    path: None,
+                    profile: Profile {
+                        environment: "prod".to_owned(),
+                        target: self.target.clone(),
+                        library: self.library.clone(),
+                    },
+                });
+                continue;
+            };
+            keywords(opts, DEP_OPTION_KEYS)?;
+            if require_source && !DEP_SOURCE_KEYS.iter().any(|key| get(opts, key).is_some()) {
+                return None;
+            }
+            let path = match get(opts, "path") {
+                Some(value) => Some(path(value)?),
+                None => None,
+            };
             let environment = match get(opts, "env") {
                 Some(value) => atom(value)?,
                 None => "prod",
@@ -93,12 +201,15 @@ impl Profile {
             // evaluates its own callbacks and dependencies in its env.
             let active = selected(opts, "only", &self.environment)?;
             let targeted = selected(opts, "targets", &self.target)?;
-            let runtime = flag(opts, "runtime", true)?;
+            let compile = flag_or_string(opts, "compile", true)?;
+            let app_flag = flag_or_string(opts, "app", true)?;
+            let runtime = compile && app_flag && flag(opts, "runtime", true)?;
             let optional = flag(opts, "optional", false)?;
             if active && targeted {
                 deps.push(Dependency {
                     runtime,
                     optional,
+                    compile,
                     app: app.to_owned(),
                     path,
                     profile: Profile {
@@ -281,18 +392,22 @@ fn literal(defs: &[Term], profile: &Profile) -> Option<Manifest> {
 }
 
 fn validate(project: &Term, app_options: Application, profile: &Profile) -> Option<Manifest> {
-    keywords(
-        project,
-        &[
-            "app",
-            "version",
-            "elixir",
-            "config_path",
-            "deps",
-            "elixirc_paths",
-            "erlc_paths",
-        ],
-    )?;
+    let mut allowed = vec![
+        "app",
+        "version",
+        "elixir",
+        "config_path",
+        "deps",
+        "elixirc_paths",
+        "erlc_paths",
+        "deps_path",
+    ];
+    allowed.extend_from_slice(PROJECT_BOOL_METADATA_KEYS);
+    allowed.extend_from_slice(PROJECT_IGNORED_KEYS);
+    keywords(project, &allowed)?;
+    for key in PROJECT_BOOL_METADATA_KEYS {
+        flag(project, key, false)?;
+    }
     let app = atom(get(project, "app")?)?.to_owned();
     let version = string(get(project, "version")?)?.to_owned();
     let directories = |key, default: &str| match get(project, key) {
@@ -303,6 +418,10 @@ fn validate(project: &Term, app_options: Application, profile: &Profile) -> Opti
         config_path: match get(project, "config_path") {
             None => PathBuf::from(super::DEFAULT_CONFIG),
             Some(value) => path(value)?,
+        },
+        deps_path: match get(project, "deps_path") {
+            None => None,
+            Some(value) => Some(path(value)?),
         },
         elixir: match get(project, "elixir") {
             None => None,
@@ -319,12 +438,23 @@ fn validate(project: &Term, app_options: Application, profile: &Profile) -> Opti
 
 pub(super) fn read(
     root: &Path,
-    application_source: bool,
+    expected: Option<&str>,
     profile: &Profile,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Manifest, String> {
-    let file = root.join("mix.exs");
-    let file = file.to_str().ok_or("project path must be UTF-8")?;
+    let application_source = expected.is_none();
+    let file_path = root.join("mix.exs");
+    if let Some(dep_name) = expected
+        && (!file_path.try_exists().map_err(|e| e.to_string())?
+            || root
+                .join("rebar.config")
+                .try_exists()
+                .map_err(|e| e.to_string())?)
+        && let Some(manifest) = app_src::read(root, dep_name)?
+    {
+        return Ok(manifest);
+    }
+    let file = file_path.to_str().ok_or("project path must be UTF-8")?;
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let (forms, diagnostics) = parse(file, &text)?;
     warnings.extend(diagnostics);

@@ -472,9 +472,17 @@ the end:
    2026-12-22: `MIX_ENV=prod target=actor exit=1 elapsed=0.337s` (down from
    415s on the BEAM capture probe), stopping at `EXN-FRONTEND`:
    `mix.exs: unsupported Mix project definition (unexpected declaration)`
-   (`crates/exnative-cli/src/direct/project/manifest/computed.rs`). This gives
-   a sub-second ratchet to retire Phoenix manifest, dependency, OTP, and type
-   blockers in order.
+   (`crates/exnative-cli/src/direct/project/manifest/computed.rs`).
+   On 2026-12-23, adding locked Hex/Git/rebar3 (`.app.src`) dependency loading,
+   Mix metadata key pruning, host-assisted manifest expansion, alias-valued
+   module attributes, and module-body conditional definitions (`if`/`unless`
+   around `def`/`defp`) cleared the root `mix.exs`, `deps/phoenix/mix.exs`,
+   `deps/plug/mix.exs`, `deps/mime/mix.exs`, `deps/plug_crypto/mix.exs`, and
+   `deps/telemetry/src/telemetry.app.src`. The probe now advances into Erlang
+   source parsing (`elapsed=0.422s`), stopping at
+   `deps/telemetry/src/telemetry.hrl:13:2: unknown Erlang header application kernel, found include_lib`.
+   This gives a sub-second ratchet to retire Phoenix manifest, dependency, OTP,
+   and type blockers in order.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
    Land default-handler `Logger` startup and `:logger` application spec,
    application controller metadata (`:ets.lookup_element/4`, `:ets.match/2`),

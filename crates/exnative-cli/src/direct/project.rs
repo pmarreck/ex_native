@@ -70,6 +70,7 @@ fn utf8(path: &Path) -> Result<&str, String> {
 struct Graph {
     // Only the root project loads build and runtime configuration.
     config_path: PathBuf,
+    deps_root: PathBuf,
     optional: BTreeMap<String, Vec<String>>,
     paths: BTreeMap<String, PathBuf>,
     header_apps: BTreeMap<String, BTreeSet<String>>,
@@ -108,9 +109,13 @@ impl Graph {
             }
             return Ok(name.to_owned());
         }
-        let manifest = manifest::read(&root, expected.is_none(), profile, &mut self.warnings)?;
+        let manifest = manifest::read(&root, expected, profile, &mut self.warnings)?;
         if expected.is_none() {
             self.config_path = manifest.config_path;
+            self.deps_root = match env::var_os("MIX_DEPS_PATH").filter(|v| !v.is_empty()) {
+                Some(dir) => PathBuf::from(dir),
+                None => root.join(manifest.deps_path.unwrap_or_else(|| PathBuf::from("deps"))),
+            };
         }
         let app = manifest.app;
         if let Some(name) = expected
@@ -127,6 +132,9 @@ impl Graph {
             if !selected.insert(name) {
                 return Err(format!("duplicate dependency {name}").into());
             }
+            if !dep.compile {
+                continue;
+            }
             // A transitive optional edge is recorded in the resource but
             // leaves selection to another edge in the project graph.
             if expected.is_some() && dep.optional {
@@ -134,7 +142,11 @@ impl Graph {
             }
             // Compile-only dependencies still provide modules, resources
             // and application defaults, even when absent from startup.
-            self.load(&root.join(&dep.path), Some(name), &dep.profile)?;
+            let dep_dir = match &dep.path {
+                Some(rel) => root.join(rel),
+                None => self.deps_root.join(&dep.app),
+            };
+            self.load(&dep_dir, Some(name), &dep.profile)?;
             header_apps.extend(self.header_apps[&dep.app].iter().cloned());
         }
         self.header_apps.insert(app.clone(), header_apps);
