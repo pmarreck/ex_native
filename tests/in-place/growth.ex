@@ -4,6 +4,8 @@
 # `aliases` has values that are still in use when something adds to them. Those
 # must not change.
 defmodule NativeInPlaceGrowth do
+  defstruct buffer: "", count: 0
+
   @shapes [
     "plain",
     "case",
@@ -25,7 +27,19 @@ defmodule NativeInPlaceGrowth do
     "measured",
     "tuple",
     "guarded_tuple",
-    "map"
+    "map",
+    "state",
+    "state_field",
+    "state_bound",
+    "state_matched",
+    "state_put",
+    "state_branch",
+    "state_reduce",
+    "struct",
+    "struct_matched",
+    "struct_fields",
+    "put_elem",
+    "inner_map"
   ]
 
   def main do
@@ -48,6 +62,28 @@ defmodule NativeInPlaceGrowth do
     IO.inspect(sent(data))
     IO.inspect(rescued(data))
     IO.inspect(fallen_back(data))
+    state = %{buffer: data, count: 0, seen: %{}}
+    # Fields one by one, as the order of a map's keys is not the same as in OTP.
+    for one <- [state(1, state), state_field(1, state), state_matched(1, state), state] do
+      IO.inspect({one.buffer, one.count})
+    end
+
+    for one <- [state_bound(1, state), state_put(1, state), state_branch(1, state), state] do
+      IO.inspect({one.buffer, one.count})
+    end
+
+    IO.inspect(both_states(state))
+    IO.inspect({inner_map(1, state).seen, state.seen})
+    struct = %__MODULE__{buffer: data}
+
+    for one <- [struct_matched(1, struct), struct_fields(1, struct), struct] do
+      IO.inspect({one.buffer, one.count})
+    end
+
+    pair = {data, 0}
+    IO.inspect({put_pair(1, pair), pair})
+    IO.inspect(failed_update(state))
+    IO.inspect(failed_step(state))
     map = %{one: 1}
     IO.inspect({put_twice(map), map})
 
@@ -91,6 +127,32 @@ defmodule NativeInPlaceGrowth do
       data <> failing(byte_size(data))
     rescue
       _ in ArgumentError -> data <> "r"
+    end
+  end
+
+  # The old state is still in use after the new one exists.
+  defp both_states(state) do
+    next = %{state | buffer: state.buffer <> "n"}
+    {next.buffer, state.buffer, %{next | buffer: next.buffer <> state.buffer}.buffer}
+  end
+
+  # The update fails after the value that it would store exists.
+  defp failed_update(state) do
+    try do
+      without_key(Map.delete(state, :count))
+    rescue
+      error in KeyError -> {error.key, state.buffer}
+    end
+  end
+
+  defp without_key(state), do: %{state | buffer: state.buffer <> "u", count: 1}
+
+  # A later part of the step fails.
+  defp failed_step(state) do
+    try do
+      %{state | buffer: state.buffer <> failing(byte_size(state.buffer))}
+    rescue
+      _ in ArgumentError -> state.buffer
     end
   end
 
@@ -149,6 +211,27 @@ defmodule NativeInPlaceGrowth do
   defp run("guarded_tuple", n), do: byte_size(elem(guarded_tuple(n, {"", 0}), 0))
   defp run("tuple", n), do: byte_size(elem(tuple(n, {"", 0}), 0))
   defp run("map", n), do: map_size(put(n, %{}))
+  defp run("state", n), do: byte_size(state(n, new_state()).buffer)
+  defp run("state_field", n), do: byte_size(state_field(n, new_state()).buffer)
+  defp run("state_bound", n), do: byte_size(state_bound(n, new_state()).buffer)
+  defp run("state_matched", n), do: byte_size(state_matched(n, new_state()).buffer)
+  defp run("state_put", n), do: byte_size(state_put(n, new_state()).buffer)
+  defp run("state_branch", n), do: byte_size(state_branch(n, new_state()).buffer)
+
+  defp run("state_reduce", n) do
+    state =
+      Enum.reduce(1..n, new_state(), fn number, state ->
+        %{state | buffer: state.buffer <> piece(number)}
+      end)
+
+    byte_size(state.buffer)
+  end
+
+  defp run("struct", n), do: byte_size(struct_state(n, %__MODULE__{}).buffer)
+  defp run("struct_matched", n), do: byte_size(struct_matched(n, %__MODULE__{}).buffer)
+  defp run("struct_fields", n), do: byte_size(struct_fields(n, %__MODULE__{}).buffer)
+  defp run("put_elem", n), do: byte_size(elem(put_pair(n, {"", 0}), 0))
+  defp run("inner_map", n), do: map_size(inner_map(n, new_state()).seen)
 
   defp run("reduce", n) do
     Enum.reduce(1..n, "", fn number, data ->
@@ -305,6 +388,67 @@ defmodule NativeInPlaceGrowth do
       _ -> map
     end
   end
+
+  # The buffer of a process that reads from a connection is usually part of a
+  # larger state.
+  defp new_state, do: %{buffer: "", count: 0, seen: %{}}
+
+  defp state(0, state), do: state
+
+  defp state(n, state) do
+    state(n - 1, %{state | buffer: state.buffer <> piece(n), count: state.count + 1})
+  end
+
+  defp state_field(0, state), do: state
+  defp state_field(n, state), do: state_field(n - 1, %{state | buffer: state.buffer <> piece(n)})
+
+  defp state_bound(0, state), do: state
+
+  defp state_bound(n, state) do
+    buffer = state.buffer <> piece(n)
+    state_bound(n - 1, %{state | buffer: buffer})
+  end
+
+  defp state_matched(0, state), do: state
+
+  defp state_matched(n, %{buffer: buffer} = state) do
+    state_matched(n - 1, %{state | buffer: buffer <> piece(n)})
+  end
+
+  defp state_put(0, state), do: state
+
+  defp state_put(n, state),
+    do: state_put(n - 1, Map.put(state, :buffer, state.buffer <> piece(n)))
+
+  defp state_branch(n, state) do
+    case fetch(n) do
+      {:ok, more} -> state_branch(n - 1, %{state | buffer: state.buffer <> more})
+      _ -> state
+    end
+  end
+
+  defp struct_state(0, state), do: state
+
+  defp struct_state(n, state),
+    do: struct_state(n - 1, %{state | buffer: state.buffer <> piece(n)})
+
+  defp struct_matched(0, state), do: state
+
+  defp struct_matched(n, %__MODULE__{buffer: buffer} = state) do
+    struct_matched(n - 1, %{state | buffer: buffer <> piece(n)})
+  end
+
+  defp struct_fields(0, state), do: state
+
+  defp struct_fields(n, state) do
+    struct_fields(n - 1, %{state | buffer: state.buffer <> piece(n), count: state.count + 1})
+  end
+
+  defp put_pair(0, pair), do: pair
+  defp put_pair(n, pair), do: put_pair(n - 1, put_elem(pair, 0, elem(pair, 0) <> piece(n)))
+
+  defp inner_map(0, state), do: state
+  defp inner_map(n, state), do: inner_map(n - 1, %{state | seen: Map.put(state.seen, n, true)})
 
   defp fetch(0), do: {:error, :closed}
   defp fetch(n), do: {:ok, piece(n)}

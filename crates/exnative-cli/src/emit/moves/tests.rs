@@ -131,3 +131,97 @@ fn tells_a_binding_from_a_variable_that_it_hides() {
     assert_eq!(reads.first(), Some(&(0, false)));
     assert_eq!(reads.last(), Some(&(0, true)));
 }
+
+fn atom(name: &str) -> TypedExpr {
+    expr(ExprKind::Atom(name.into()))
+}
+
+/// `variable.name`
+fn field(binding: u32, name: &str) -> TypedExpr {
+    expr(ExprKind::MapField {
+        value: Box::new(read(binding)),
+        name: name.into(),
+        members: Vec::new(),
+        missing: None,
+        bad_map: None,
+    })
+}
+
+/// `%{variable | name: value}`
+fn update(binding: u32, name: &str, value: TypedExpr) -> TypedExpr {
+    expr(ExprKind::MapPut {
+        map: Box::new(read(binding)),
+        key: Box::new(atom(name)),
+        value: Box::new(value),
+        map_first: true,
+        require_present: true,
+    })
+}
+
+/// The fields that reads empty, in the order of the source.
+fn emptied(body: &TypedExpr) -> Vec<(Place, Field)> {
+    let parameters = [(0, Type::Binary), (1, Type::Binary)];
+    let _scope = FunctionScope::enter(&Shapes::default(), body, &parameters);
+    let mut fields = Vec::new();
+    body.walk(&mut |expr| {
+        fields.extend(take_vacated(expr).map(|vacated| (vacated.place, vacated.field)));
+    });
+    fields
+}
+
+fn buffer() -> (Place, Field) {
+    (Some(0), Field::Name("buffer".into()))
+}
+
+#[test]
+fn empties_a_field_that_an_update_replaces() {
+    let step = update(0, "buffer", field(0, "buffer"));
+    assert_eq!(emptied(&step), [buffer()]);
+    // Only the last of its reads may do so.
+    let twice = update(
+        0,
+        "buffer",
+        block(vec![field(0, "buffer"), field(0, "buffer")]),
+    );
+    assert_eq!(emptied(&twice), [buffer()]);
+    // Another field may still be read in between.
+    let other = update(
+        0,
+        "buffer",
+        block(vec![field(0, "buffer"), field(0, "count")]),
+    );
+    assert_eq!(emptied(&other), [buffer()]);
+}
+
+#[test]
+fn keeps_a_field_that_something_still_reads() {
+    // The update replaces another field.
+    assert_eq!(emptied(&update(0, "count", field(0, "buffer"))), []);
+    // The old value is needed after the update.
+    let later = block(vec![update(0, "buffer", field(0, "buffer")), read(0)]);
+    assert_eq!(emptied(&later), []);
+    let later = block(vec![
+        update(0, "buffer", field(0, "buffer")),
+        field(0, "buffer"),
+    ]);
+    assert_eq!(emptied(&later), []);
+    // All of the old value is read before the update takes it.
+    let whole = update(0, "buffer", block(vec![field(0, "buffer"), read(0)]));
+    assert_eq!(emptied(&whole), []);
+    // The read may run again, or in a closure.
+    let repeated = expr(ExprKind::BooleanNot(Box::new(field(0, "buffer"))));
+    assert_eq!(emptied(&update(0, "buffer", repeated)), []);
+}
+
+#[test]
+fn keeps_a_field_that_one_branch_still_needs() {
+    let branches = |other| {
+        let updated = clause(&[], Vec::new(), update(0, "buffer", read(1)));
+        block(vec![
+            field(0, "buffer"),
+            case(read(1), vec![updated, clause(&[], Vec::new(), other)]),
+        ])
+    };
+    assert_eq!(emptied(&branches(read(0))), []);
+    assert_eq!(emptied(&branches(update(0, "buffer", read(1)))), [buffer()]);
+}

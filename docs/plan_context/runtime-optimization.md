@@ -401,7 +401,28 @@ A loop, and any expression that may emit a closure, cannot move a variable from
 outside. Rust rejects a use after a move, so a mistake in the analysis stops the
 build and does not change a value.
 
-`tests/in-place/growth.ex` has the 21 kinds of loops. `inPlaceUpdates` counts the
+### Fields that an update replaces
+
+In `%{state | buffer: state.buffer <> more}` the old state holds the buffer while
+the longer one is built. Nothing reads the field of the old state after that,
+because the update replaces it. `emit/moves/fields.rs` finds such reads, and the
+state gives the field up once it has been read, if nothing else holds the state.
+Maps, structs, tuples, `Map.put/3`, `put_elem/3` and clause heads such as
+`%{buffer: buffer} = state` are covered.
+
+Rust does not check this, unlike a move. A field that something still needs would
+silently be empty. The analysis has its own unit tests, and
+`tests/in-place/random-states.lua` writes random programs that share, branch on and
+update states. `inPlaceUpdates` compares eight of them with pinned Elixir, which
+was enough to find each of four planted faults. 500 others gave the same results
+before this was added. Run the generator with other seeds after a change to the
+analysis.
+
+The Elixir side needs `no_ssa_opt_update_tuple`. OTP 28.5.0.8 compiles
+`setelement(1, setelement(1, T, first), second)` to code that returns `first`
+([OTP issue 12487](https://github.com/erlang/otp/issues/12487)).
+
+`tests/in-place/growth.ex` has 33 kinds of loops. `inPlaceUpdates` counts the
 bytes that they allocate at two sizes, and fails if one of them copies. It also
 compares values that are still in use with BEAM.
 
@@ -411,8 +432,10 @@ Two cases still copy at each step:
   `case add(data) do {:ok, longer} -> loop(longer); _ -> data end`. On BEAM both
   are views of one buffer that grows at its end. That needs a buffer that some
   readers share while one writer extends it, which safe Rust does not have.
-* A value in a field, such as `%{state | buffer: state.buffer <> more}`. The map
-  still holds the buffer while the longer one is built.
+* The state of a GenServer. The server keeps the old state while a callback runs,
+  as the report of a crash prints it and `terminate/2` gets it. In a release
+  build, 20,000 messages of 100 bytes took 829 ms of CPU time, and 20,000 entries
+  of a map 1,911 ms. BEAM took 536 and 442 ms, with its start.
 
 Not covered yet: accumulators of comprehensions are still cloned into their
 callbacks, and a `KeyError` from `maps:get/2` carries no

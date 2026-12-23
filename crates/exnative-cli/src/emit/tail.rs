@@ -71,8 +71,14 @@ pub(super) fn dispatchers<'a>(
                 indices[member]
             )
             .unwrap();
+            let _moves = super::moves::FunctionScope::enter(
+                representation.shapes,
+                &function.body,
+                &function.params,
+            );
             for (version, _) in &function.params {
-                write!(rust, "v{version}, ").unwrap();
+                let mutability = super::moves::mutability(*version);
+                write!(rust, "{mutability}v{version}, ").unwrap();
             }
             rust.push_str(") => return Ok(");
             if representation.track_function {
@@ -86,11 +92,6 @@ pub(super) fn dispatchers<'a>(
             if widen {
                 rust.push_str("{ let _result = ");
             }
-            let _moves = super::moves::FunctionScope::enter(
-                representation.shapes,
-                &function.body,
-                &function.params,
-            );
             expression(
                 &function.body,
                 indices,

@@ -72,6 +72,7 @@ mod tuple_set;
 mod udp;
 mod unicode_conversion;
 mod unique_integer;
+mod vacate;
 mod view;
 mod wildcard;
 mod window;
@@ -1579,11 +1580,19 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     );
     for (id, function) in &program.functions {
         let looping = matches!(function.tail, FunctionTail::Loop);
+        // A dispatcher has the body of its functions, and what moves in them.
+        let _moves = (!matches!(function.tail, FunctionTail::Dispatch(_))).then(|| {
+            moves::FunctionScope::enter(representation.shapes, &function.body, &function.params)
+        });
         let params = function
             .params
             .iter()
             .map(|(version, ty)| {
-                let mutable = if looping { "mut " } else { "" };
+                let mutable = if looping || moves::is_changed(*version) {
+                    "mut "
+                } else {
+                    ""
+                };
                 format!("{mutable}v{version}: {}", representation.rust_type(*ty))
             })
             .chain(
@@ -1682,11 +1691,6 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     write!(rust, "let _client = actor_runtime::gen_server::waiting(_actor, None, actor_runtime::gen_server::CallApi::{api}, false); ").unwrap();
                 }
                 rust.push_str(if looping { "return Ok(" } else { "    Ok(" });
-                let _moves = moves::FunctionScope::enter(
-                    representation.shapes,
-                    &function.body,
-                    &function.params,
-                );
                 expression(
                     &function.body,
                     indices,
@@ -3907,6 +3911,14 @@ fn expression<'a>(
         node: &expr.id,
         source: &expr.span,
     });
+    if let Some(vacated) = moves::take_vacated(expr) {
+        rust.push_str("{ let _taken = ");
+        expression(expr, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+        rust.push_str(&vacate::field(&vacated, representation));
+        rust.push_str("_taken }");
+        return;
+    }
     match &expr.kind {
         ExprKind::ForeignCall {
             prototype,
@@ -4888,7 +4900,7 @@ fn expression<'a>(
             for (index, clause) in clauses.iter().enumerate() {
                 write!(rust, "Some(ReceiveArm::Case{index}(").unwrap();
                 for (version, _) in &clause.bindings {
-                    write!(rust, "v{version}, ").unwrap();
+                    write!(rust, "{}v{version}, ", moves::mutability(*version)).unwrap();
                 }
                 rust.push_str(")) => ");
                 emit_rescue_result(
@@ -7775,7 +7787,7 @@ fn expression<'a>(
             map_first,
             require_present,
         } => {
-            let operands = if *map_first {
+            let operands = if *map_first && !moves::has_late_base(expr) {
                 [("_map", map), ("_key", key), ("_value", value)]
             } else {
                 [("_key", key), ("_value", value), ("_map", map)]
@@ -8324,21 +8336,18 @@ fn expression<'a>(
             let Some(Shape::Tuple(fields)) = representation.shapes.get(tuple.ty) else {
                 unreachable!("analysis requires one tuple layout");
             };
-            write!(
-                rust,
-                "{{ let _product: {} = ",
-                representation.rust_type(tuple.ty)
-            )
-            .unwrap();
-            expression(tuple, indices, rust, line, mappings, representation);
-            write!(
-                rust,
-                "; let _value: {} = ",
-                representation.rust_type(value.ty)
-            )
-            .unwrap();
-            expression(value, indices, rust, line, mappings, representation);
-            rust.push_str("; crate::ExnShared::new((");
+            let mut operands = [("_product", tuple), ("_value", value)];
+            if moves::has_late_base(expr) {
+                operands.reverse();
+            }
+            rust.push_str("{ ");
+            for (name, operand) in operands {
+                let ty = representation.rust_type(operand.ty);
+                write!(rust, "let {name}: {ty} = ").unwrap();
+                expression(operand, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("crate::ExnShared::new((");
             for position in 0..fields.len() {
                 if position == *index {
                     rust.push_str("_value, ");
@@ -8626,6 +8635,7 @@ fn expression<'a>(
             // A segment slice already produces an owned value.
             if needs_clone(expr.ty, representation)
                 && !matches!(steps.last(), Some(MatchStep::Slice { .. }))
+                && !moves::is_moved(expr)
             {
                 rust.push_str(".clone()");
             }

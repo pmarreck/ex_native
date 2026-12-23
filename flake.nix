@@ -8912,6 +8912,20 @@
       } ''
         exnative emit-rust ${./tests/in-place/growth.ex} --entry NativeInPlaceGrowth.aliases/0 --actor --out-dir "$out"
       '';
+      # Eight programs find each fault that was planted in the analysis
+      # (tests/in-place/random-states.lua).
+      inPlaceRandomStates = pkgs.runCommand "exnative-in-place-random-states" {
+        nativeBuildInputs = [ pkgs.luajit ];
+      } ''
+        mkdir "$out"
+        luajit ${./tests/in-place/random-states.lua} 1 8 > "$out/random-states.ex"
+      '';
+      inPlaceRandomSource = independentGeneratedRust "in-place-random-states" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${inPlaceRandomStates}/random-states.ex --entry NativeRandomStates.main/0 --native --out-dir "$out"
+      '';
       inPlaceUpdates = let
         executable = src: builder {
           inherit src actorVendor;
@@ -8925,7 +8939,8 @@
         nativeBuildInputs = [ elixir beam.erlang ];
       } ''
         bash ${./tests/in-place}/check.sh ${cliHelpersFor "in-place-updates"}/cli-helpers.sh ${updates} \
-          ${executable inPlaceGrowthSource} ${executable inPlaceAliasesSource} > "$out" && cat "$out"
+          ${executable inPlaceGrowthSource} ${executable inPlaceAliasesSource} \
+          ${builder { src = inPlaceRandomSource; cargoVendor = bigintVendor; }} ${inPlaceRandomStates}/random-states.ex > "$out" && cat "$out"
       '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"

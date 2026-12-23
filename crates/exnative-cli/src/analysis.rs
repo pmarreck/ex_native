@@ -28,6 +28,7 @@ pub mod dictionary;
 mod enumerable;
 mod etf;
 pub use ets::{EtsCall, EtsOperation};
+pub(crate) use map_replacement::{MapReplacement, Replacement, ReplacementOrigin};
 pub use tuple_set::DynamicTupleSet;
 mod ets;
 mod global_names;

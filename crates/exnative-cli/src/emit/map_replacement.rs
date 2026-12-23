@@ -25,7 +25,7 @@ pub(super) fn replace<'a>(
     let shapes = representation.shapes;
     rust.push_str("{ ");
     let syntax = replacement.origin == ReplacementOrigin::Syntax;
-    let operands = if syntax {
+    let operands = if syntax && !super::moves::has_late_base(expr) {
         [("_map", map), ("_key", key), ("_value", value)]
     } else {
         [("_key", key), ("_value", value), ("_map", map)]

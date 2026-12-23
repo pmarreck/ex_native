@@ -28,7 +28,8 @@ pub(super) fn emit<'a>(
         super::moves::simple_assignment(representation.shapes, expr)
     {
         let name = representation.rust_type(subject.ty);
-        write!(rust, "{{ let v{binding}: {name} = ").unwrap();
+        let mutability = super::moves::mutability(binding);
+        write!(rust, "{{ let {mutability}v{binding}: {name} = ").unwrap();
         expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
         expression(&clause.body, indices, rust, line, mappings, representation);
@@ -75,7 +76,12 @@ fn emit_case<'a>(
     } else {
         clauses.iter().flat_map(super::moves::released).collect()
     };
-    for (index, subject) in subjects.iter().enumerate() {
+    let late = super::moves::late_subject(clauses);
+    let order = (0..subjects.len())
+        .filter(|index| Some(*index) != late)
+        .chain(late);
+    for index in order {
+        let subject = &subjects[index];
         if released.contains(&index) && !super::moves::is_borrowed_in_place(subject) {
             let name = representation.rust_type(subject.ty);
             write!(rust, "let _case_owner{index}: {name} = ").unwrap();
@@ -180,6 +186,9 @@ fn emit_case<'a>(
                     _ => write!(rust, "drop(_case_owner{index}); "),
                 }
                 .unwrap();
+            }
+            for vacated in super::moves::vacated_by_clause(clause) {
+                rust.push_str(&super::vacate::field(&vacated, representation));
             }
         }
         if select {
@@ -1053,7 +1062,8 @@ fn emit_bindings<'a>(
     for (version, value) in bindings {
         write!(
             rust,
-            "let v{version}: {} = ",
+            "let {}v{version}: {} = ",
+            super::moves::mutability(*version),
             representation.rust_type(value.ty)
         )
         .unwrap();
