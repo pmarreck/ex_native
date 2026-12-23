@@ -1228,9 +1228,12 @@
         export EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser
         mkdir -p "$scriptSources"
         capture_parser_source() {
-          local dir="$scriptSources/$1" file=$2
+          local dir="$scriptSources/$1" file=$2 hash tmp
           mkdir -p "$dir"
-          cp "$file" "$dir/$(sha256sum "$file" | cut -d' ' -f1).''${file##*.}"
+          hash="$(sha256sum "$file" | cut -d' ' -f1)"
+          tmp="$dir/.tmp-$hash-$$-$RANDOM"
+          cp "$file" "$tmp"
+          mv -f "$tmp" "$dir/$hash.''${file##*.}"
         }
         export -f capture_parser_source
         source ${./tests/m0/independent-build.sh}

@@ -100,5 +100,3 @@ for entry in all default insert; do
   tail -n1 stderr | jq -er '"error[\(.code)]: \(.message)"' >actual
   diff -u expected actual
 done
-
-source "$(dirname "${BASH_SOURCE[0]}")/independent-closure-receivers.sh"

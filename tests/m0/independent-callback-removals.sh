@@ -165,5 +165,3 @@ for mode in native actor; do
     diff -u expected actual
   done
 done
-
-source "$(dirname "${BASH_SOURCE[0]}")/independent-registry-callbacks.sh"

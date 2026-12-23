@@ -265,16 +265,122 @@ jq -e '.source_aliases |
 
 bash "$3" "$decision"
 bash "$sources/m0/independent-directories.sh"
-bash "$sources/m0/independent-computed-directories.sh"
-bash "$sources/m0/independent-configured-callbacks.sh"
-bash "$4"
-bash "$sources/m0/independent-imports.sh"
-bash "$5"
-bash "$7"
-bash "$8"
-bash "$9"
-bash "${10}" "$fixtures/positions.ex"
-bash "$6"
+
+# Run the remaining independent project test groups in parallel across a
+# bounded worker pool (up to 8 slots, matching NIX_BUILD_CORES). Each slot
+# starts from a copy of the warmed shared cargo-target so builds never contend
+# on Cargo locks and every job runs in an isolated working directory.
+root_dir="$PWD"
+pool="$root_dir/.parallel-jobs"
+mkdir -p "$pool"
+workers="${NIX_BUILD_CORES:-4}"
+if (( workers > 8 )); then workers=8; fi
+if (( workers < 1 )); then workers=1; fi
+for ((s = 1; s <= workers; s++)); do
+  mkdir -p "$pool/slot-$s"
+  cp -r --reflink=auto "$EXN_INDEPENDENT_ARTIFACTS" "$pool/slot-$s/cargo-target"
+done
+mkfifo "$pool/slots.fifo"
+exec 3<>"$pool/slots.fifo"
+for ((s = 1; s <= workers; s++)); do
+  printf '%s\n' "$s" >&3
+done
+
+declare -a job_pids=()
+declare -a job_names=()
+run_parallel_job() {
+  local name=$1
+  shift
+  local slot
+  read -r -u 3 slot
+  local job_dir="$pool/job-$name"
+  local log="$pool/$name.log"
+  mkdir -p "$job_dir"
+  cp -r "$root_dir/configured-handler" "$job_dir/configured-handler"
+  cp "$root_dir/expected-config-error" "$root_dir/expected-unbounded-directory" "$job_dir/"
+  (
+    set -euo pipefail
+    trap 'printf "%s\n" "$slot" >&3' EXIT
+    cd "$job_dir"
+    export EXN_INDEPENDENT_ARTIFACTS="$pool/slot-$slot/cargo-target"
+    "$@"
+  ) >"$log" 2>&1 &
+  job_pids+=("$!")
+  job_names+=("$name")
+}
+
+run_config_chain() {
+  local m0=$1
+  for script in \
+    independent-config-written-pairs.sh \
+    independent-config-mixed.sh \
+    independent-config-refill.sh \
+    independent-config-forwarded.sh \
+    independent-config-scalars.sh \
+    independent-config-absent.sh \
+    independent-config-backup.sh \
+    independent-config-remote.sh \
+    independent-config-incoming.sh \
+    independent-config-projected.sh \
+    independent-config-updates.sh \
+    independent-config-bound.sh \
+    independent-config-present.sh \
+    independent-config-numeric.sh \
+    independent-config-slots.sh \
+    independent-config-entries.sh \
+    independent-config-branches.sh; do
+    bash -euo pipefail "$m0/$script"
+  done
+}
+
+run_selectors_chain() {
+  local sel=$1 m0=$2 br=$3 dest=$4
+  bash -euo pipefail "$sel"
+  bash -euo pipefail "$m0/independent-imports.sh"
+  bash -euo pipefail "$br"
+  bash -euo pipefail "$dest"
+}
+
+run_two_scripts() {
+  bash -euo pipefail "$1"
+  bash -euo pipefail "$2"
+}
+
+# Schedule longest chains and build-heavy scripts first.
+run_parallel_job config-chain run_config_chain "$sources/m0"
+run_parallel_job configured-callbacks bash -euo pipefail "$sources/m0/independent-configured-callbacks.sh"
+run_parallel_job selectors-chain run_selectors_chain "$4" "$sources/m0" "$7" "$6"
+run_parallel_job config-local-pairs bash -euo pipefail "$sources/m0/independent-config-local-pairs.sh"
+run_parallel_job config-mailbox-server-self run_two_scripts "$sources/m0/independent-config-mailbox.sh" "$sources/m0/independent-server-self.sh"
+run_parallel_job closure-receivers bash -euo pipefail "$sources/m0/independent-closure-receivers.sh"
+run_parallel_job closure-defaults bash -euo pipefail "$sources/m0/independent-closure-defaults.sh"
+run_parallel_job registry-callbacks bash -euo pipefail "$sources/m0/independent-registry-callbacks.sh"
+run_parallel_job computed-directories bash -euo pipefail "$sources/m0/independent-computed-directories.sh"
+run_parallel_job stored bash -euo pipefail "$8"
+run_parallel_job positions bash -euo pipefail "${10}" "$fixtures/positions.ex"
+run_parallel_job fetched bash -euo pipefail "$5"
+run_parallel_job overwrite bash -euo pipefail "$9"
+run_parallel_job read-order bash -euo pipefail "$sources/m0/independent-read-order.sh"
+run_parallel_job fetch-callbacks bash -euo pipefail "$sources/m0/independent-fetch-callbacks.sh"
+run_parallel_job fetch-snapshots-defaults run_two_scripts "$sources/m0/independent-fetch-snapshots.sh" "$sources/m0/independent-fetch-defaults.sh"
+run_parallel_job runtime-fetch bash -euo pipefail "$sources/m0/independent-runtime-fetch.sh"
+run_parallel_job callback-message bash -euo pipefail "$sources/m0/independent-callback-message.sh"
+run_parallel_job config-map-rows bash -euo pipefail "$sources/m0/independent-config-map-rows.sh"
+run_parallel_job config-pair-rows bash -euo pipefail "$sources/m0/independent-config-pair-rows.sh"
+run_parallel_job config-endpoints bash -euo pipefail "$sources/m0/independent-config-endpoints.sh"
+
+failed=0
+for i in "${!job_pids[@]}"; do
+  if ! wait "${job_pids[$i]}"; then
+    echo "=== FAILED independent-projects job: ${job_names[$i]} ===" >&2
+    cat "$pool/${job_names[$i]}.log" >&2
+    failed=1
+  fi
+done
+exec 3>&-
+if (( failed != 0 )); then
+  exit 1
+fi
 
 # The dependency declares two defaults. The project overrides only one.
 cp -r --no-preserve=mode,ownership "$sources/project/appenv" appenv

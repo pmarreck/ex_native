@@ -443,5 +443,3 @@ for project in otp-closures otp-apply; do
     diff -u expected actual
   done
 done
-
-source "$(dirname "${BASH_SOURCE[0]}")/independent-closure-defaults.sh"
