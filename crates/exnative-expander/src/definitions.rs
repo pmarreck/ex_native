@@ -325,6 +325,36 @@ fn top_level(
             }
             Ok(None)
         }
+        "if" | "unless" => {
+            let [cond, opts] = args else {
+                return unsupported(format!("a top-level {name}"));
+            };
+            let Some(then_branch) = meta::get(opts, "do") else {
+                return unsupported(format!("a top-level {name} without do"));
+            };
+            let else_branch = meta::get(opts, "else");
+            let mut cond_env = top.clone();
+            if cond_env.module.is_none() {
+                cond_env.module = Some("Elixir.Kernel".to_owned());
+            }
+            let (expanded_cond, next_s, _) = expand(cond, s.clone(), cond_env)?;
+            *s = next_s;
+            let value = crate::attributes::run("Elixir.Kernel", top, &expanded_cond)
+                .map_err(|err| Stop::Unsupported(format!("top-level {name} condition: {err:?}")))?;
+            let truthy = !matches!(
+                value,
+                exnative_eval::Value::Atom(ref atom) if atom == "false" || atom == "nil"
+            );
+            let chosen = if truthy ^ (name == "unless") {
+                Some(then_branch)
+            } else {
+                else_branch
+            };
+            if let Some(branch) = chosen {
+                return top_level(branch, false, s, top, pending);
+            }
+            Ok(None)
+        }
         "alias" | "require" | "import" if !args.is_empty() => {
             match directives::expand_directive(name, meta, args, s.clone(), top.clone()) {
                 Ok((_, next_s, next_e)) => {

@@ -8,8 +8,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(super) const PROJECT_BOOL_METADATA_KEYS: &[&str] =
-    &["start_permanent", "consolidate_protocols", "build_embedded"];
+pub(super) const PROJECT_BOOL_METADATA_KEYS: &[&str] = &[
+    "start_permanent",
+    "consolidate_protocols",
+    "build_embedded",
+    "build_per_environment",
+];
 
 pub(super) const PROJECT_IGNORED_KEYS: &[&str] = &[
     "aliases",
@@ -29,6 +33,7 @@ pub(super) const PROJECT_IGNORED_KEYS: &[&str] = &[
     "test_coverage",
     "test_paths",
     "test_ignore_filters",
+    "test_options",
     "yecc_options",
     "leex_options",
     "erlc_options",
@@ -39,6 +44,10 @@ pub(super) const PROJECT_IGNORED_KEYS: &[&str] = &[
     "make_cwd",
     "make_env",
     "make_error_message",
+    "make_precompiler",
+    "make_precompiler_filename",
+    "make_precompiler_nif_versions",
+    "make_precompiler_url",
     "cc_precompiler",
     "language",
 ];
@@ -311,10 +320,22 @@ fn names(options: &Term, key: &str) -> Option<Vec<String>> {
     let Some(items) = get(options, key) else {
         return Some(vec![]);
     };
-    list(items)?
-        .iter()
-        .map(|item| atom(item).map(str::to_owned))
-        .collect()
+    let mut out = Vec::new();
+    for item in list(items)? {
+        if let Some(name) = atom(item) {
+            out.push(name.to_owned());
+        } else if let [name, mode] = tuple(item)
+            && let Some(app) = atom(name)
+            && matches!(atom(mode), Some("optional" | "required"))
+        {
+            if atom(mode) == Some("required") {
+                out.push(app.to_owned());
+            }
+        } else {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 fn application(options: &Term) -> Option<Application> {

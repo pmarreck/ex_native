@@ -5,8 +5,93 @@ use super::{
     Env, ExState, Expanded, Library, Settings, Stop, Term, Value, expand, merge, unsupported,
 };
 use crate::meta::{atom, get, list, triple};
-use exnative_eval::{Program, evaluate_in, value::Bindings};
+use exnative_eval::{Evaluated, Host, Program, evaluate_in, value::Bindings};
 use std::collections::BTreeSet;
+use std::rc::Rc;
+
+#[derive(Debug)]
+struct ConfigHost {
+    build_path: String,
+}
+
+fn expand_posix_path(path: &str, base: &str) -> String {
+    let combined = if path.starts_with('/') {
+        path.to_owned()
+    } else if base.ends_with('/') {
+        format!("{base}{path}")
+    } else {
+        format!("{base}/{path}")
+    };
+    let absolute = combined.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in combined.split('/') {
+        match seg {
+            "" | "." => continue,
+            ".." => {
+                if !parts.is_empty() && parts.last() != Some(&"..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if absolute {
+        format!("/{}", parts.join("/"))
+    } else if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    }
+}
+
+fn join_posix_paths(left: &str, right: &str) -> String {
+    if right.starts_with('/') || left.is_empty() {
+        right.to_owned()
+    } else if right.is_empty() {
+        left.to_owned()
+    } else {
+        format!(
+            "{}/{}",
+            left.trim_end_matches('/'),
+            right.trim_start_matches('/')
+        )
+    }
+}
+
+impl Host for ConfigHost {
+    fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+        let value = match (module, function, args) {
+            ("Elixir.Mix.Project", "build_path", []) => {
+                Value::Binary(self.build_path.as_bytes().to_vec())
+            }
+            ("Elixir.Path", "expand", [Value::Binary(path), Value::Binary(base)]) => {
+                let path = std::str::from_utf8(path).ok()?;
+                let base = std::str::from_utf8(base).ok()?;
+                Value::Binary(expand_posix_path(path, base).into_bytes())
+            }
+            ("Elixir.Path", "join", [Value::Binary(left), Value::Binary(right)]) => {
+                let left = std::str::from_utf8(left).ok()?;
+                let right = std::str::from_utf8(right).ok()?;
+                Value::Binary(join_posix_paths(left, right).into_bytes())
+            }
+            ("Elixir.Path", "join", [Value::List { items, tail: None }]) => {
+                let mut acc = String::new();
+                for item in items {
+                    let Value::Binary(bytes) = item else {
+                        return None;
+                    };
+                    let seg = std::str::from_utf8(bytes).ok()?;
+                    acc = join_posix_paths(&acc, seg);
+                }
+                Value::Binary(acc.into_bytes())
+            }
+            _ => return None,
+        };
+        Some(Ok(value))
+    }
+}
 
 /// Keep source provenance in lockstep with evaluation. The application
 /// and key are evaluated atoms, while the value retains its syntax.
@@ -46,7 +131,7 @@ impl Scope {
         self.state = next;
         self.env = env;
         let value = evaluate_in(program, "Elixir.Config", &expr, &mut self.bindings)
-            .map_err(|_| Stop::Unsupported(reason.into()))?;
+            .map_err(|err| Stop::Unsupported(format!("{reason} ({err:?})")))?;
         Ok((self, value))
     }
 }
@@ -55,6 +140,7 @@ pub struct ConfigFile {
     current: Scope,
     parents: Vec<Scope>,
     profile: (String, String),
+    build_path: Option<String>,
 }
 
 impl ConfigFile {
@@ -70,7 +156,13 @@ impl ConfigFile {
             },
             parents: Vec::new(),
             profile: (environment.to_owned(), target.to_owned()),
+            build_path: None,
         }
+    }
+
+    pub fn with_build_path(mut self, build_path: String) -> Self {
+        self.build_path = Some(build_path);
+        self
     }
 
     /// Yield at each import, retaining the continuation even inside a
@@ -80,7 +172,12 @@ impl ConfigFile {
         settings: &mut Settings,
         mut observe: impl FnMut(ConfigStep<'_>),
     ) -> Expanded<Option<(String, Self)>> {
-        let program = self.current.env.library.program();
+        let mut program = self.current.env.library.program();
+        if let Some(build_path) = &self.build_path {
+            program = program.with_host(Rc::new(ConfigHost {
+                build_path: build_path.clone(),
+            }));
+        }
         loop {
             let Some(form) = self.current.forms.next() else {
                 let Some(parent) = self.parents.pop() else {

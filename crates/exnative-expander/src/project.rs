@@ -48,6 +48,80 @@ pub struct Source<'a> {
     pub relative: &'a str,
 }
 
+/// Statically collect module/protocol names declared in a source file so a
+/// blocked file does not prevent `Code.ensure_loaded?` from answering `false`
+/// for unrelated absent optional dependencies on the final pass.
+fn collect_declared_modules(
+    term: &Term,
+    prefix: Option<&str>,
+    out: &mut BTreeSet<String>,
+    incomplete: &mut bool,
+) {
+    let Some((Term::Atom(name), _, args)) = crate::meta::triple(term) else {
+        return;
+    };
+    let args = crate::meta::list(args).unwrap_or_default();
+    match name.as_str() {
+        "__block__" => {
+            for item in args {
+                collect_declared_modules(item, prefix, out, incomplete);
+            }
+        }
+        "if" | "unless" => {
+            if let Some([_, opts]) = args.get(..2) {
+                for key in ["do", "else"] {
+                    if let Some(branch) = crate::meta::get(opts, key) {
+                        collect_declared_modules(branch, prefix, out, incomplete);
+                    }
+                }
+            }
+        }
+        "defmodule" | "defprotocol" => {
+            let Some([alias, opts]) = args.get(..2) else {
+                return;
+            };
+            let full = if let Some(atom) = crate::meta::atom(alias) {
+                Some(atom.to_owned())
+            } else if let Some((Term::Atom(tag), _, parts)) = crate::meta::triple(alias)
+                && tag == "__aliases__"
+                && let Some(segments) = crate::meta::list(parts)
+            {
+                let mut names = Vec::with_capacity(segments.len());
+                let mut ok = true;
+                for seg in segments {
+                    if let Some(a) = crate::meta::atom(seg) {
+                        names.push(a);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok && !names.is_empty() {
+                    let joined = names.join(".");
+                    Some(match prefix {
+                        Some(p) => format!("{p}.{joined}"),
+                        None => format!("Elixir.{joined}"),
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            match full {
+                Some(module_name) => {
+                    out.insert(module_name.clone());
+                    if let Some(body) = crate::meta::get(opts, "do") {
+                        collect_declared_modules(body, Some(&module_name), out, incomplete);
+                    }
+                }
+                None => *incomplete = true,
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Project {
     /// Resolve forward references without relying on the order in which
     /// the directory lists its files. Each round must finish at least
@@ -71,22 +145,53 @@ impl Project {
             let mut blocked = Vec::new();
             let mut queries = Queries::default();
             let before = waiting.len();
+            let mut published_new = false;
             for source in waiting {
                 let Ok(Expansion::Modules { modules, .. }) =
                     project.expand(library, source, loader.clone())
                 else {
-                    queries.incomplete = true;
+                    collect_declared_modules(
+                        source.forms,
+                        None,
+                        &mut queries.pending,
+                        &mut queries.incomplete,
+                    );
                     blocked.push(source);
                     continue;
                 };
                 has_protocol |= modules.iter().any(|m| m.is_protocol());
-                if modules
+                let any_failed = modules
                     .iter()
-                    .any(|m| m.payload.is_err() || m.exports.is_none())
-                {
-                    queries
-                        .pending
-                        .extend(modules.iter().map(|m| m.name.clone()));
+                    .any(|m| m.payload.is_err() || m.exports.is_none());
+                if any_failed {
+                    for module in modules {
+                        let implemented = module.implements().map(str::to_owned);
+                        if let (Ok(payload), Some(exports)) = (module.payload, module.exports) {
+                            if let Some(other) = project.modules.get(&module.name)
+                                && other.file != source.file
+                            {
+                                return unsupported(format!(
+                                    "duplicate project module {}",
+                                    module.name
+                                ));
+                            }
+                            if let Some(protocol) = implemented {
+                                changed.insert(protocol);
+                            }
+                            published_new |= !project.modules.contains_key(&module.name);
+                            project.modules.insert(
+                                module.name,
+                                Module {
+                                    file: source.file.to_owned(),
+                                    exports,
+                                    protocol: module.protocol,
+                                    payload: Rc::new(payload),
+                                },
+                            );
+                        } else {
+                            queries.pending.insert(module.name);
+                        }
+                    }
                     blocked.push(source);
                     continue;
                 }
@@ -118,7 +223,7 @@ impl Project {
                     project.relink(library, loader.clone(), std::mem::take(&mut changed))?;
                 }
             }
-            if blocked.len() == before {
+            if blocked.len() == before && !published_new {
                 // A negative impl_for result or an Any fallback can become
                 // stale in a transitive caller. Let defimpl files finish
                 // before allowing attributes or macros to call dispatchers.
@@ -207,5 +312,74 @@ impl Project {
             self.modules.get_mut(&name).unwrap().payload = Rc::new(linked.payload?);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exnative_syntax::parse::{Options, string_to_quoted};
+
+    #[test]
+    fn nested_struct_published_before_enclosing_module_breaks_cross_file_cycle() {
+        let query_src = r#"
+defmodule CycleQuery do
+  defmodule Expr do
+    defstruct [:value]
+  end
+
+  defmacro build(v), do: CycleBuilder.make(v)
+
+  def sample, do: build(42)
+end
+"#;
+        let builder_src = r#"
+defmodule CycleBuilder do
+  def make(v) do
+    quote do
+      %CycleQuery.Expr{value: unquote(v)}
+    end
+  end
+end
+"#;
+        let query_forms = string_to_quoted(query_src, "query.ex", Options::default()).unwrap();
+        let builder_forms =
+            string_to_quoted(builder_src, "builder.ex", Options::default()).unwrap();
+        let sources = [
+            Source {
+                forms: &query_forms,
+                file: "query.ex",
+                relative: "query.ex",
+            },
+            Source {
+                forms: &builder_forms,
+                file: "builder.ex",
+                relative: "builder.ex",
+            },
+        ];
+        let loader = Loader(Rc::new(|_| None));
+        let library = Library::default();
+        let project = Project::prepare(
+            &library,
+            &sources,
+            loader.clone(),
+            crate::settings::Settings::default(),
+        )
+        .unwrap();
+        for source in &sources {
+            let Expansion::Modules { modules, .. } =
+                project.expand(&library, source, loader.clone()).unwrap()
+            else {
+                panic!("expected modules for {}", source.file);
+            };
+            for module in modules {
+                assert!(
+                    module.payload.is_ok(),
+                    "{} failed: {:?}",
+                    module.name,
+                    module.payload
+                );
+            }
+        }
     }
 }

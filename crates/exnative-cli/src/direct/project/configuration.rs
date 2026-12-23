@@ -44,9 +44,19 @@ fn load(
         let sites = runtime::SettingSites::new(&refs.source);
         let reference = out.references.len();
         out.references.push(refs);
+        let build_path = std::env::var("MIX_BUILD_PATH")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                root.join("_build")
+                    .join(&profile.environment)
+                    .to_string_lossy()
+                    .into_owned()
+            });
         Ok(Input {
             sites,
-            file: ConfigFile::new(forms, file, &profile.environment, &profile.target, library),
+            file: ConfigFile::new(forms, file, &profile.environment, &profile.target, library)
+                .with_build_path(build_path),
             path,
             reference,
         })
@@ -98,10 +108,11 @@ pub(super) fn apply(
 ) -> Result<Settings, String> {
     let source = root.join(relative);
     if relative.as_os_str() == DEFAULT_CONFIG && !source.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Settings::default());
+        return Ok(Settings::default().with_environment(profile.environment.clone()));
     }
     let file = utf8(&source)?;
-    let settings = load(root, &source, profile, lib, out)?;
+    let settings =
+        load(root, &source, profile, lib, out)?.with_environment(profile.environment.clone());
     let span = Span {
         file: file.into(),
         line: 1,

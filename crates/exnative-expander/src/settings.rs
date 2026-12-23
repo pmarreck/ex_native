@@ -18,9 +18,17 @@ use crate::state::{Env, ExState};
 use crate::{Expanded, Stop, unsupported};
 
 #[derive(Debug, Default)]
-pub struct Settings(BTreeMap<(String, String), Value>);
+pub struct Settings(BTreeMap<(String, String), Value>, Option<String>);
 
 impl Settings {
+    pub fn with_environment(mut self, environment: String) -> Self {
+        self.1 = Some(environment);
+        self
+    }
+
+    pub fn environment(&self) -> Option<&str> {
+        self.1.as_deref()
+    }
     /// The two config forms from Config's public interface. Require
     /// explicit import before interpreting local calls as Config macros.
     pub fn read(source: &str, environment: &str, library: &Library) -> Expanded<Self> {
@@ -67,20 +75,43 @@ impl Settings {
     }
 
     pub(crate) fn lookup(&self, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
-        let (app, key, default) = match (function, args) {
-            ("compile_env", [_, Value::Atom(app), key, default]) => (app, key, Some(default)),
-            ("compile_env!", [_, Value::Atom(app), key]) => (app, key, None),
-            _ => return None,
-        };
-        Some(
-            self.fetch(app, key)
-                .and_then(|found| match found.or(default) {
+        match (function, args) {
+            ("compile_env", [_, Value::Atom(app), key, default]) => Some(
+                self.fetch(app, key)
+                    .map(|found| found.cloned().unwrap_or_else(|| default.clone())),
+            ),
+            ("compile_env!", [_, Value::Atom(app), key]) => {
+                Some(self.fetch(app, key).and_then(|found| match found {
                     Some(value) => Ok(value.clone()),
                     None => {
                         exnative_eval::unsupported("missing application setting for compile_env!")
                     }
-                }),
-        )
+                }))
+            }
+            ("get_env", [Value::Atom(app), key]) => Some(
+                self.fetch(app, key)
+                    .map(|found| found.cloned().unwrap_or_else(Value::nil)),
+            ),
+            ("get_env", [Value::Atom(app), key, default]) => Some(
+                self.fetch(app, key)
+                    .map(|found| found.cloned().unwrap_or_else(|| default.clone())),
+            ),
+            ("fetch_env", [Value::Atom(app), key]) => {
+                Some(self.fetch(app, key).map(|found| match found {
+                    Some(value) => Value::tuple(vec![Value::atom("ok"), value.clone()]),
+                    None => Value::atom("error"),
+                }))
+            }
+            ("fetch_env!", [Value::Atom(app), key]) => {
+                Some(self.fetch(app, key).and_then(|found| match found {
+                    Some(value) => Ok(value.clone()),
+                    None => {
+                        exnative_eval::unsupported("missing application setting for fetch_env!")
+                    }
+                }))
+            }
+            _ => None,
+        }
     }
 }
 
