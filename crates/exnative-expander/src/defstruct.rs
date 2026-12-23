@@ -56,8 +56,8 @@ pub(crate) fn define(
     };
     let mut fields = parse(&value)?;
     let required = enforce_keys::require(e, &mut fields)?;
-    if fields.len() >= 32 {
-        // A map of more than 32 keys is in its hash's order.
+    if fields.len() >= 32 && matches!(e.library.host, crate::library::HostModules::Elixir(_)) {
+        // A map of more than 32 keys is in its hash's order on BEAM.
         return unsupported("a struct of more than 31 fields");
     }
     for arity in [0, 1] {

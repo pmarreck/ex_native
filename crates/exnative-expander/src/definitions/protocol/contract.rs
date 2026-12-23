@@ -54,10 +54,18 @@ impl Contract {
                 continue;
             }
             if kind == "@"
-                && matches!(function.as_str(), "moduledoc" | "doc")
                 && matches!(
-                    list(parameters),
-                    Some([Term::Binary(_)]) | Some([Term::Atom(_)])
+                    function.as_str(),
+                    "moduledoc"
+                        | "doc"
+                        | "typedoc"
+                        | "type"
+                        | "typep"
+                        | "opaque"
+                        | "spec"
+                        | "since"
+                        | "deprecated"
+                        | "dialyzer"
                 )
             {
                 continue;

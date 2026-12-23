@@ -40,8 +40,8 @@ use crate::{Expanded, unsupported};
 const ACCUMULATED: &[&str] = &["compile", "behaviour", "external_resource"];
 
 /// The attributes whose value `Module` keeps as `{line, doc}`, of those
-/// the expander sets: module and function documentation. Neither warns when unused.
-const DOCS: &[&str] = &["moduledoc", "doc"];
+/// the expander sets: module, type and function documentation. None warns when unused.
+const DOCS: &[&str] = &["moduledoc", "doc", "typedoc"];
 
 #[derive(Debug, Default)]
 pub struct Attributes {
@@ -255,30 +255,52 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
     let Some(term) = result.to_term() else {
         return unsupported("an attribute whose value holds a function");
     };
-    if name == "external_resource" && !matches!(term, Term::Binary(_)) {
-        return unsupported("a non-binary @external_resource");
-    }
-    if matches!(name, "behaviour" | "impl") && meta::atom(&term).is_none() {
-        return unsupported(format!("a non-atom @{name}"));
-    }
-    let term = if DOCS.contains(&name) {
-        // `preprocess_attribute/2`: a doc is a string, `false` or `nil`;
-        // a keyword list is metadata, kept apart.
-        match &term {
-            Term::Binary(_) => {}
-            Term::Atom(atom) if atom == "false" || atom == "nil" => {}
-            _ => {
-                return unsupported(format!(
-                    "@{name} set to anything but a string, false or nil"
-                ));
-            }
+    e.attributes.borrow_mut().apply_set(name, term, line)
+}
+
+impl Attributes {
+    pub(crate) fn apply_set(&mut self, name: &str, term: Term, line: i64) -> Expanded<()> {
+        let name = if name == "behavior" {
+            "behaviour"
+        } else {
+            name
+        };
+        if matches!(name, "dialyzer" | "deprecated" | "vsn") {
+            self.implicit(name, term);
+            return Ok(());
         }
-        Term::tuple(vec![Term::int(line), term])
-    } else {
-        term
-    };
-    e.attributes.borrow_mut().put(name, term, line);
-    Ok(())
+        if name == "external_resource" && !matches!(term, Term::Binary(_)) {
+            return unsupported("a non-binary @external_resource");
+        }
+        if matches!(name, "behaviour" | "impl") && meta::atom(&term).is_none() {
+            return unsupported(format!("a non-atom @{name}"));
+        }
+        let term = if DOCS.contains(&name) {
+            // `preprocess_attribute/2`: a doc is a string, `false` or `nil`;
+            // a keyword list is metadata, kept apart without replacing the doc.
+            match &term {
+                Term::Binary(_) => {}
+                Term::Atom(atom) if atom == "false" || atom == "nil" => {}
+                Term::List { items, tail: None }
+                    if items.iter().all(|item| {
+                        matches!(item, Term::Tuple(pair) if pair.len() == 2 && meta::atom(&pair[0]).is_some())
+                    }) =>
+                {
+                    return Ok(());
+                }
+                _ => {
+                    return unsupported(format!(
+                        "@{name} set to anything but a string, false, nil or keyword metadata"
+                    ));
+                }
+            }
+            Term::tuple(vec![Term::int(line), term])
+        } else {
+            term
+        };
+        self.put(name, term, line);
+        Ok(())
+    }
 }
 
 /// Compile-time module services shared by the evaluator and macros,
@@ -300,10 +322,11 @@ pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
 }
 
 pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
-    let mut program = e.library.program().with_host(host(module, e));
-    for (name, payload) in e.compiled.iter() {
-        program.load(name, payload)?;
-    }
+    let program = e
+        .library
+        .program()
+        .with_lazy_modules(Rc::clone(&e.compiled))
+        .with_host(host(module, e));
     evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())
 }
 

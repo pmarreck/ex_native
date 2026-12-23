@@ -82,4 +82,25 @@ defmodule ExNative.Std.Logger do
     %{level: level} = :logger.get_primary_config()
     level
   end
+
+  def __do_log__(level, message_or_fun, metadata, location) do
+    meta = to_meta_map(metadata)
+
+    case message_or_fun do
+      fun when is_function(fun, 0) ->
+        case fun.() do
+          {msg, extra} ->
+            :logger.macro_log(location, level, msg, Map.merge(meta, to_meta_map(extra)))
+
+          msg ->
+            :logger.macro_log(location, level, msg, meta)
+        end
+
+      msg ->
+        :logger.macro_log(location, level, msg, meta)
+    end
+  end
+
+  defp to_meta_map(map) when is_map(map), do: map
+  defp to_meta_map(list) when is_list(list), do: :maps.from_list(list)
 end

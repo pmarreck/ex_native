@@ -32,11 +32,58 @@ pub(super) fn template(form: &Term) -> Expanded<Term> {
     }
     match form {
         Term::Tuple(items) => Ok(brace(items.iter().map(template).collect::<Expanded<_>>()?)),
-        Term::List { items, tail: None } => Ok(Term::list(
-            items.iter().map(template).collect::<Expanded<_>>()?,
-        )),
+        Term::List { items, tail: None } => template_list(items, None),
+        Term::List {
+            items,
+            tail: Some(tail),
+        } => template_list(items, Some(tail)),
         _ => attributes::quote(form),
     }
+}
+
+fn template_list(items: &[Term], tail: Option<&Term>) -> Expanded<Term> {
+    let has_splice = items.iter().any(|item| {
+        matches!(
+            triple(item),
+            Some((Term::Atom(name), _, args)) if name == "unquote_splicing" && matches!(list(args), Some([_]))
+        )
+    });
+    if !has_splice && tail.is_none() {
+        return Ok(Term::list(
+            items.iter().map(template).collect::<Expanded<_>>()?,
+        ));
+    }
+    let mut parts: Vec<Term> = Vec::new();
+    let mut chunk: Vec<Term> = Vec::new();
+    for item in items {
+        if let Some((Term::Atom(name), _, args)) = triple(item)
+            && name == "unquote_splicing"
+            && let Some([spliced]) = list(args)
+        {
+            if !chunk.is_empty() {
+                parts.push(Term::list(std::mem::take(&mut chunk)));
+            }
+            parts.push(spliced.clone());
+        } else {
+            chunk.push(template(item)?);
+        }
+    }
+    if !chunk.is_empty() {
+        parts.push(Term::list(chunk));
+    }
+    let mut result = match tail {
+        Some(tail) => template(tail)?,
+        None => parts.pop().unwrap_or_else(|| Term::list(vec![])),
+    };
+    while let Some(left) = parts.pop() {
+        let dot = Term::call(
+            Term::atom("."),
+            Term::list(vec![]),
+            Term::list(vec![Term::atom("erlang"), Term::atom("++")]),
+        );
+        result = Term::call(dot, Term::list(vec![]), Term::list(vec![left, result]));
+    }
+    Ok(result)
 }
 
 /// A module-level comprehension with a suffix of definitions. Replace

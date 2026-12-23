@@ -37,24 +37,30 @@ impl Host for Module {
                 }
                 return Some(Ok(Value::atom("ok")));
             }
-            ("Elixir.Path", "join", [Value::Binary(parent), Value::Binary(child)]) => {
-                let parent = std::str::from_utf8(parent).ok()?;
-                let child = std::str::from_utf8(child).ok()?;
-                if parent.is_empty()
-                    || child.is_empty()
-                    || child.starts_with('/')
-                    || child.contains('/')
-                    || matches!(child, "." | "..")
-                {
-                    return Some(unsupported("Path.join outside a single relative component"));
-                }
-                let parent = parent.trim_end_matches('/');
-                return Some(Ok(Value::Binary(format!("{parent}/{child}").into_bytes())));
-            }
             ("Elixir.File", "read!", [path]) => return Some(self.read(path)),
             ("Elixir.Application", _, _) => return self.settings.as_ref()?.lookup(function, args),
-            ("Elixir.Code", "ensure_compiled", [Value::Atom(name)]) => {
+            ("Elixir.Mix", "env", []) => {
+                if let Some(env) = self.settings.as_ref().and_then(|s| s.environment()) {
+                    return Some(Ok(Value::atom(env)));
+                }
+            }
+            ("Elixir.Code", "ensure_compiled" | "ensure_loaded", [Value::Atom(name)]) => {
                 return Some(self.ensure_compiled(name));
+            }
+            ("Elixir.Code", "ensure_loaded?" | "ensure_compiled?", [Value::Atom(name)]) => {
+                return Some(self.ensure_loaded_bool(name));
+            }
+            (
+                "Elixir.Kernel",
+                "function_exported?",
+                [Value::Atom(target), Value::Atom(func), Value::Int(arity)],
+            )
+            | (
+                "erlang",
+                "function_exported",
+                [Value::Atom(target), Value::Atom(func), Value::Int(arity)],
+            ) => {
+                return Some(self.function_exported(target, func, *arity));
             }
             ("Elixir.Kernel.ParallelCompiler", "pmap", [items, fun]) => {
                 return Some(exnative_eval::compiler_map(
@@ -113,19 +119,51 @@ impl Module {
 
     fn ensure_compiled(&self, name: &str) -> Evaluated<Value> {
         if matches!(self.loaded.get(name), Some(Some(_)))
-            || crate::modules_table::MODULES
-                .iter()
-                .any(|(module, ..)| *module == name)
+            || crate::kernel::exports(name).is_some()
+            || is_otp_erlang_module(name)
         {
             return Ok(Value::tuple(vec![Value::atom("module"), Value::atom(name)]));
         }
-        if name != self.name && self.queries.as_ref().is_some_and(|q| q.missing(name)) {
+        if name == "zstd"
+            || (name != self.name && self.queries.as_ref().is_some_and(|q| q.missing(name)))
+        {
             return Ok(Value::tuple(vec![
                 Value::atom("error"),
                 Value::atom("nofile"),
             ]));
         }
         unsupported(format!("Code.ensure_compiled awaiting {name}"))
+    }
+
+    fn ensure_loaded_bool(&self, name: &str) -> Evaluated<Value> {
+        match self.ensure_compiled(name)? {
+            Value::Tuple(parts) if matches!(parts.first(), Some(Value::Atom(tag)) if tag == "module") => {
+                Ok(Value::boolean(true))
+            }
+            _ => Ok(Value::boolean(false)),
+        }
+    }
+
+    fn function_exported(&self, target: &str, func: &str, arity: i64) -> Evaluated<Value> {
+        let Ok(arity) = usize::try_from(arity) else {
+            return Ok(Value::boolean(false));
+        };
+        if let Some(Some(exports)) = self.loaded.get(target) {
+            return Ok(Value::boolean(
+                exports.iter().any(|(n, a)| n == func && *a == arity),
+            ));
+        }
+        if let Some((funcs, _)) = crate::kernel::exports(target) {
+            return Ok(Value::boolean(
+                funcs.iter().any(|(n, a)| *n == func && *a == arity),
+            ));
+        }
+        if target != self.name && self.queries.as_ref().is_some_and(|q| q.missing(target)) {
+            return Ok(Value::boolean(false));
+        }
+        unsupported(format!(
+            "function_exported? awaiting {target}.{func}/{arity}"
+        ))
     }
 
     fn defines(&self, key: &[Value], kind: Option<&str>) -> Evaluated<Value> {
@@ -141,6 +179,58 @@ impl Module {
     }
 }
 
+fn is_otp_erlang_module(name: &str) -> bool {
+    matches!(
+        name,
+        "application"
+            | "array"
+            | "atomics"
+            | "binary"
+            | "calendar"
+            | "code"
+            | "counters"
+            | "crypto"
+            | "dets"
+            | "digraph"
+            | "erlang"
+            | "ets"
+            | "file"
+            | "filename"
+            | "gb_sets"
+            | "gb_trees"
+            | "gen_server"
+            | "gen_statem"
+            | "gen_tcp"
+            | "gen_udp"
+            | "inet"
+            | "io"
+            | "io_lib"
+            | "lists"
+            | "logger"
+            | "maps"
+            | "math"
+            | "net"
+            | "orddict"
+            | "ordsets"
+            | "os"
+            | "persistent_term"
+            | "pg"
+            | "proplists"
+            | "public_key"
+            | "queue"
+            | "rand"
+            | "re"
+            | "socket"
+            | "ssl"
+            | "string"
+            | "supervisor"
+            | "timer"
+            | "unicode"
+            | "uri_string"
+            | "zlib"
+    )
+}
+
 impl Attributes {
     fn call(&mut self, function: &str, name: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         Some(match (function, args) {
@@ -149,6 +239,9 @@ impl Attributes {
             ("get_last_attribute", []) => self.get(name, true, None),
             ("get_last_attribute", [default]) => self.get(name, true, Some(default)),
             ("has_attribute?", []) => Ok(Value::boolean(self.has(name))),
+            ("__put_attribute__", [value, Value::Int(line), _]) => {
+                self.put_macro_attribute(name, value, *line)
+            }
             ("put_attribute", [value]) => self.put_value(name, value),
             ("delete_attribute", []) => self.delete(name),
             ("register_attribute", [options]) => self.register(name, options),
@@ -176,6 +269,17 @@ impl Attributes {
                 Stop::Unsupported("an attribute whose value the evaluator cannot hold".into())
             }),
             None => Ok(default.cloned().unwrap_or_else(Value::nil)),
+        }
+    }
+
+    fn put_macro_attribute(&mut self, name: &str, value: &Value, line: i64) -> Evaluated<Value> {
+        let Some(term) = value.to_term() else {
+            return unsupported("an attribute holding a function");
+        };
+        match self.apply_set(name, term, line) {
+            Ok(()) => Ok(Value::atom("ok")),
+            Err(crate::Stop::Unsupported(why)) => unsupported(why),
+            Err(other) => unsupported(format!("setting @{name}: {other:?}")),
         }
     }
 

@@ -200,6 +200,68 @@ pub const BITWISE_FUNCTIONS: &[(&str, usize)] = &[
 
 pub const BITWISE_MACROS: &[(&str, usize)] = &[("__using__", 1)];
 
+/// Public functions and macros of OTP's `:logger` Elixir application module.
+pub const LOGGER_FUNCTIONS: &[(&str, usize)] = &[
+    ("__do_log__", 4),
+    ("add_backend", 1),
+    ("add_backend", 2),
+    ("add_handlers", 1),
+    ("add_translator", 1),
+    ("app_stop", 0),
+    ("bare_log", 2),
+    ("bare_log", 3),
+    ("compare_levels", 2),
+    ("configure", 1),
+    ("configure_backend", 2),
+    ("delete_all_module_levels", 0),
+    ("delete_application_level", 1),
+    ("delete_module_level", 1),
+    ("delete_process_level", 1),
+    ("disable", 1),
+    ("enable", 1),
+    ("flush", 0),
+    ("get_module_level", 0),
+    ("get_module_level", 1),
+    ("get_process_level", 1),
+    ("level", 0),
+    ("levels", 0),
+    ("metadata", 0),
+    ("metadata", 1),
+    ("put_application_level", 2),
+    ("put_module_level", 2),
+    ("put_process_level", 2),
+    ("remove_backend", 1),
+    ("remove_backend", 2),
+    ("remove_translator", 1),
+    ("reset_metadata", 0),
+    ("reset_metadata", 1),
+];
+
+pub const LOGGER_MACROS: &[(&str, usize)] = &[
+    ("alert", 1),
+    ("alert", 2),
+    ("bare_log", 2),
+    ("bare_log", 3),
+    ("critical", 1),
+    ("critical", 2),
+    ("debug", 1),
+    ("debug", 2),
+    ("emergency", 1),
+    ("emergency", 2),
+    ("error", 1),
+    ("error", 2),
+    ("info", 1),
+    ("info", 2),
+    ("log", 2),
+    ("log", 3),
+    ("notice", 1),
+    ("notice", 2),
+    ("warn", 1),
+    ("warn", 2),
+    ("warning", 1),
+    ("warning", 2),
+];
+
 pub const SPECIAL_FORMS: &[(&str, usize)] = &[
     ("%", 2),
     ("%{}", 1),
@@ -262,6 +324,7 @@ pub fn exports(module: &str) -> Option<(Table, Table)> {
     match module {
         "Elixir.Kernel" => Some((KERNEL_FUNCTIONS, KERNEL_MACROS)),
         "Elixir.Bitwise" => Some((BITWISE_FUNCTIONS, BITWISE_MACROS)),
+        "Elixir.Logger" => Some((LOGGER_FUNCTIONS, LOGGER_MACROS)),
         _ => MODULES
             .binary_search_by(|&(name, _, _)| name.as_bytes().cmp(module.as_bytes()))
             .ok()
@@ -302,6 +365,8 @@ mod tests {
             APPLICATION_MACROS,
             BITWISE_FUNCTIONS,
             BITWISE_MACROS,
+            LOGGER_FUNCTIONS,
+            LOGGER_MACROS,
             SPECIAL_FORMS,
         ] {
             assert!(

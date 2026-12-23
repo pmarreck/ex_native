@@ -72,13 +72,21 @@ end
 
 #[test]
 fn missing_protocol_and_unhandled_declarations_fail_closed() {
+    let documented = lower(
+        "ok.ex",
+        "defprotocol Scale do\n @moduledoc ~S\"docs\"\n @type t :: term()\n @spec value(t) :: term()\n def value(x)\nend",
+        Some(Default::default()),
+    );
+    if let Err(failure) = documented {
+        panic!("{}", failure.0.message);
+    }
     for (source, reason) in [
         (
             format!("{INTEGER}\n{PROTOCOL}"),
             "unavailable protocol Elixir.Scale",
         ),
         (
-            "defprotocol Scale do\n @type t :: term()\n def value(x)\nend".into(),
+            "defprotocol Scale do\n @before_compile Hook\n def value(x)\nend".into(),
             "protocol head",
         ),
         (

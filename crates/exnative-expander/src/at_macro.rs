@@ -122,14 +122,23 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
     if !function
         && matches!(
             name.as_str(),
-            "spec" | "callback" | "macrocallback" | "optional_callbacks"
+            "spec"
+                | "callback"
+                | "macrocallback"
+                | "optional_callbacks"
+                | "type"
+                | "typep"
+                | "opaque"
         )
         && let Some([value]) = list(rest)
     {
         return Ok(At::Spec { name, value });
     }
     if !function
-        && matches!(name.as_str(), "doc" | "before_compile")
+        && matches!(
+            name.as_str(),
+            "doc" | "typedoc" | "deprecated" | "dialyzer" | "vsn" | "behavior" | "before_compile"
+        )
         && let Some([value]) = list(rest)
     {
         return Ok(At::Set { name, value });
@@ -148,18 +157,49 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
     }
 }
 
-/// `@` called within code: a read. In a function, the value the attribute
-/// has, escaped and put in the code at the call's line; elsewhere, a call
-/// that reads the attribute as the module's body runs
-/// (`Module.__get_attribute__/4`, which the evaluator's host answers).
+/// `@` called within code: a read or a module-body attribute set inside a
+/// control-flow or comprehension expression. In a function, a read puts the
+/// attribute's escaped value at the call's line; elsewhere in a module body,
+/// reads and sets emit `Module.__get_attribute__/4` and
+/// `Module.__put_attribute__/5`, which the evaluator's host answers.
 pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Expanded<Out> {
+    let line = meta::line(meta);
     let name = match at(args, &e)? {
         At::Read { name } => name,
-        At::Set { .. } | At::Spec { .. } => {
-            return unsupported("an attribute set within code, outside the module's body");
+        At::Set { name, value } => {
+            if name == "before_compile" {
+                return unsupported("@before_compile within code, outside the module's body");
+            }
+            let Some(module) = e.module.clone() else {
+                return unsupported("@ outside a module, which raises");
+            };
+            let (expanded, s, e) = expand(value, s, e)?;
+            e.counter.set(e.counter.get() + 1);
+            e.tracker
+                .borrow_mut()
+                .remote_dispatch("Elixir.Module", Mode::Compile);
+            let at_line = Term::keywords(vec![("line", Term::int(line))]);
+            let dot = Term::call(
+                Term::atom("."),
+                at_line.clone(),
+                Term::list(vec![
+                    Term::atom("Elixir.Module"),
+                    Term::atom("__put_attribute__"),
+                ]),
+            );
+            let call_args = vec![
+                Term::atom(&module),
+                Term::atom(name),
+                expanded,
+                Term::int(line),
+                Term::list(vec![]),
+            ];
+            return Ok((Term::call(dot, at_line, Term::list(call_args)), s, e));
+        }
+        At::Spec { .. } => {
+            return unsupported("a typespec attribute set within code, outside the module's body");
         }
     };
-    let line = meta::line(meta);
     if e.function.is_none() {
         if name == "moduledoc" {
             return unsupported("@moduledoc read outside a function");
@@ -245,8 +285,22 @@ mod tests {
         let e = module_env();
         let doc = [call("doc", Term::list(vec![Term::binary("hi")]))];
         assert!(matches!(at(&doc, &e), Ok(At::Set { name: "doc", .. })));
+        let typedoc = [call("typedoc", Term::list(vec![Term::binary("hi")]))];
+        assert!(matches!(
+            at(&typedoc, &e),
+            Ok(At::Set {
+                name: "typedoc",
+                ..
+            })
+        ));
+        let type_attr = [call("type", Term::list(vec![Term::atom("t")]))];
+        assert!(matches!(
+            at(&type_attr, &e),
+            Ok(At::Spec { name: "type", .. })
+        ));
         assert!(at(&[call("doc", Term::atom("nil"))], &e).is_err());
-        assert!(at(&[call("typedoc", Term::list(vec![Term::binary("hi")]))], &e).is_err());
+        assert!(at(&[call("typedoc", Term::atom("nil"))], &e).is_err());
+        assert!(at(&[call("on_load", Term::list(vec![Term::atom("init")]))], &e).is_err());
         let mut in_function = module_env();
         in_function.function = Some(("f".into(), 0));
         let set = [call("x", Term::list(vec![Term::int(1)]))];

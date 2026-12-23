@@ -13,6 +13,7 @@ thread_local! {
     static INTEGER: Option<Rc<Term>> = integer_guards();
     static SERVER: Option<Rc<Term>> = builtin("Elixir.GenServer", "gen_server.ex", include_str!("gen_server.ex"));
     static APPLICATION: Option<Rc<Term>> = builtin("Elixir.Application", "application.ex", include_str!("application.ex"));
+    static LOGGER: Option<Rc<Term>> = builtin("Elixir.Logger", "logger.ex", include_str!("logger.ex"));
     static TREES: std::collections::BTreeMap<String,Rc<Term>> = builtin_modules("children.ex", include_str!("children.ex"))
         .expect("bundled macro source children.ex must expand");
 }
@@ -22,6 +23,7 @@ pub(super) fn provider(receiver: &str) -> Option<Rc<Term>> {
         "Elixir.Integer" => INTEGER.with(Clone::clone),
         "Elixir.GenServer" => SERVER.with(Clone::clone),
         "Elixir.Application" => APPLICATION.with(Clone::clone),
+        "Elixir.Logger" => LOGGER.with(Clone::clone),
         name if CHILDREN.contains(&name) => TREES.with(|m| m.get(name).cloned()),
         _ => None,
     }
@@ -99,4 +101,11 @@ fn child_macro_sources_and_registration_agree() {
             assert!(super::defines_macro(payload, "__using__", 1));
         }
     });
+    let logger = provider("Elixir.Logger").expect("bundled Logger macros must expand");
+    for (name, arity) in crate::kernel::LOGGER_MACROS {
+        assert!(
+            super::defines_macro(&logger, name, *arity),
+            "missing Logger.{name}/{arity}"
+        );
+    }
 }

@@ -1,5 +1,7 @@
-//! Function specifications in debug information. The forms here follow
-//! the Erlang abstract type format as recorded by the expansion oracle.
+//! Function and type specifications in debug information. The forms here
+//! follow the Erlang abstract type format as recorded by the expansion oracle.
+
+mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,15 +9,27 @@ use exnative_syntax::term::Term;
 
 use super::payload::annotation;
 use crate::functions::Definition;
-use crate::meta::{line, list, triple};
+use crate::meta::{atom, line, list, triple};
 use crate::state::Env;
 use crate::{Expanded, unsupported};
+use types::{TypeContext, atom_node, ty, type_form, types};
 
 #[derive(Default)]
 pub(super) struct Specs {
     callbacks: BTreeMap<(String, usize), Signature>,
     optional: BTreeSet<(String, usize)>,
     entries: BTreeMap<(String, usize), Signature>,
+    types: Vec<TypeDeclaration>,
+    declared_types: BTreeSet<(String, usize)>,
+    pending_bare: Vec<String>,
+}
+
+struct TypeDeclaration {
+    kind: String,
+    line: i64,
+    name: String,
+    params: Vec<Term>,
+    body: Term,
 }
 
 enum Alternative {
@@ -24,6 +38,7 @@ enum Alternative {
         position: Term,
         args: Vec<Term>,
         result: Term,
+        constraints: Vec<Term>,
     },
 }
 
@@ -35,16 +50,23 @@ impl Alternative {
                 position,
                 mut args,
                 result,
+                constraints,
             } => {
                 if macro_callback {
                     args.insert(0, ty(position.clone(), "term", vec![]));
                 }
                 let input = ty(position.clone(), "product", args);
-                ty(position, "fun", vec![input, result])
+                let fun = ty(position.clone(), "fun", vec![input, result]);
+                if constraints.is_empty() {
+                    fun
+                } else {
+                    ty(position, "bounded_fun", vec![fun, Term::list(constraints)])
+                }
             }
         }
     }
 }
+
 struct Signature {
     line: i64,
     macro_callback: bool,
@@ -81,9 +103,8 @@ impl Specs {
     }
 
     pub(super) fn add(&mut self, kind: &str, spec: &Term, e: &Env) -> Expanded<()> {
-        let entries = match kind {
-            "spec" => &mut self.entries,
-            "callback" | "macrocallback" => &mut self.callbacks,
+        match kind {
+            "type" | "typep" | "opaque" => return self.add_type(kind, spec, e),
             "optional_callbacks" => {
                 let Some(keys) = crate::imports::keyword_list(spec) else {
                     return unsupported("computed optional callback keys");
@@ -95,21 +116,82 @@ impl Specs {
                 }
                 return Ok(());
             }
+            "spec" | "callback" | "macrocallback" => {}
             _ => return unsupported("unknown typespec attribute"),
+        }
+        let (spec_body, guard_terms) = match triple(spec) {
+            Some((Term::Atom(op), _, parts)) if op == "when" => {
+                let Some([body, guards]) = list(parts) else {
+                    return unsupported("a spec with an invalid when clause");
+                };
+                let Some(guards) = list(guards) else {
+                    return unsupported("a spec with non-keyword when constraints");
+                };
+                (body, guards)
+            }
+            _ => (spec, &[][..]),
         };
-        let Some((Term::Atom(op), _, terms)) = triple(spec) else {
+        let Some((Term::Atom(op), _, terms)) = triple(spec_body) else {
             return unsupported("a spec without a return type");
         };
         let Some([head, result]) = list(terms).filter(|_| op == "::") else {
             return unsupported("a spec with constraints or an invalid head");
         };
-        let Some((Term::Atom(name), meta, args)) = triple(head) else {
+        let Some((Term::Atom(name), meta, args_term)) = triple(head) else {
             return unsupported("a spec without a named function");
         };
-        let Some(args) = list(args) else {
-            return unsupported("a spec without an argument list");
+        let raw_args = match args_term {
+            Term::Atom(_) => &[][..],
+            _ => match list(args_term) {
+                Some(args) => args,
+                None => return unsupported("a spec without an argument list"),
+            },
         };
-        let args = types(args, e)?;
+        let mut vars = BTreeSet::new();
+        for guard in guard_terms {
+            let Term::Tuple(pair) = guard else {
+                return unsupported("a spec with a non-keyword when constraint");
+            };
+            let [Term::Atom(var), _] = pair.as_slice() else {
+                return unsupported("a spec with a non-atom when constraint key");
+            };
+            vars.insert(var.clone());
+        }
+        let mut ctx = TypeContext {
+            env: e,
+            vars,
+            allow_pending_bare: true,
+            pending_bare: &mut self.pending_bare,
+        };
+        let position = annotation(meta)?;
+        let args = types(raw_args, &mut ctx)?;
+        let result = type_form(result, &mut ctx)?;
+        let mut constraints = Vec::new();
+        for guard in guard_terms {
+            let Term::Tuple(pair) = guard else { continue };
+            let [Term::Atom(var), bound] = pair.as_slice() else {
+                continue;
+            };
+            if triple(bound)
+                .is_some_and(|(h, _, t)| atom(h) == Some("var") && matches!(t, Term::Atom(_)))
+            {
+                continue;
+            }
+            let var_node = Term::tuple(vec![Term::atom("var"), position.clone(), Term::atom(var)]);
+            let bound = type_form(bound, &mut ctx)?;
+            constraints.push(ty(
+                position.clone(),
+                "constraint",
+                vec![
+                    atom_node(position.clone(), "is_subtype"),
+                    Term::list(vec![var_node, bound]),
+                ],
+            ));
+        }
+        let entries = match kind {
+            "spec" => &mut self.entries,
+            _ => &mut self.callbacks,
+        };
         let target = entries
             .entry((name.clone(), args.len()))
             .or_insert_with(|| Signature {
@@ -119,9 +201,58 @@ impl Specs {
             });
         target.macro_callback |= kind == "macrocallback";
         target.alternatives.push(Alternative::Source {
-            position: annotation(meta)?,
+            position,
             args,
-            result: type_form(result, e)?,
+            result,
+            constraints,
+        });
+        Ok(())
+    }
+
+    fn add_type(&mut self, kind: &str, spec: &Term, e: &Env) -> Expanded<()> {
+        let Some((Term::Atom(op), _, terms)) = triple(spec) else {
+            return unsupported("a type declaration without ::");
+        };
+        let Some([head, body]) = list(terms).filter(|_| op == "::") else {
+            return unsupported("a type declaration without ::");
+        };
+        let Some((Term::Atom(name), meta, params_term)) = triple(head) else {
+            return unsupported("a type declaration without a name");
+        };
+        let raw_params = match params_term {
+            Term::Atom(_) => &[][..],
+            _ => match list(params_term) {
+                Some(params) => params,
+                None => return unsupported("a type declaration with invalid parameters"),
+            },
+        };
+        let mut vars = BTreeSet::new();
+        let mut params = Vec::with_capacity(raw_params.len());
+        for param in raw_params {
+            let Some((Term::Atom(var), var_meta, Term::Atom(_))) = triple(param) else {
+                return unsupported("a type parameter that is not a variable");
+            };
+            vars.insert(var.clone());
+            params.push(Term::tuple(vec![
+                Term::atom("var"),
+                annotation(var_meta)?,
+                Term::atom(var),
+            ]));
+        }
+        self.declared_types.insert((name.clone(), params.len()));
+        let mut ctx = TypeContext {
+            env: e,
+            vars,
+            allow_pending_bare: true,
+            pending_bare: &mut self.pending_bare,
+        };
+        let body = type_form(body, &mut ctx)?;
+        self.types.push(TypeDeclaration {
+            kind: kind.to_owned(),
+            line: line(meta),
+            name: name.clone(),
+            params,
+            body,
         });
         Ok(())
     }
@@ -133,7 +264,24 @@ impl Specs {
         definitions: &BTreeMap<(String, usize), Definition>,
         unreachable: &[(String, usize)],
     ) -> Expanded<Term> {
+        for bare in &self.pending_bare {
+            if !self.declared_types.contains(&(bare.clone(), 0)) {
+                return unsupported(format!("type {bare} in a specification"));
+            }
+        }
         let mut specs = Vec::new();
+        for decl in self.types.into_iter().rev() {
+            specs.push(Term::tuple(vec![
+                Term::atom("attribute"),
+                Term::int(decl.line),
+                Term::atom(&decl.kind),
+                Term::tuple(vec![
+                    Term::atom(&decl.name),
+                    decl.body,
+                    Term::list(decl.params),
+                ]),
+            ]));
+        }
         // Erlang groups alternatives by key. An optional flag is a
         // separate attribute at the first signature's source line.
         for (key, signature) in self.callbacks.into_iter().rev() {
@@ -198,148 +346,70 @@ impl Signature {
     }
 }
 
-fn ty(position: Term, name: &str, args: Vec<Term>) -> Term {
-    Term::tuple(vec![
-        Term::atom("type"),
-        position,
-        Term::atom(name),
-        Term::list(args),
-    ])
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::definitions::{Expansion, expand_file};
+    use exnative_syntax::parse::{Options, string_to_quoted};
 
-fn types(items: &[Term], e: &Env) -> Expanded<Vec<Term>> {
-    items.iter().map(|arg| type_form(arg, e)).collect()
-}
-
-fn type_form(form: &Term, e: &Env) -> Expanded<Term> {
-    // Neither [t] nor the literal pair {s, t} carries a source position.
-    if let Some([item]) = list(form) {
-        return Ok(ty(Term::int(0), "list", vec![type_form(item, e)?]));
-    }
-    if let Term::Tuple(parts) = form
-        && parts.len() == 2
-    {
-        return Ok(ty(Term::int(0), "tuple", types(parts, e)?));
-    }
-    let Some((callee, meta, terms)) = triple(form) else {
-        return unsupported("a type outside the supported built-in types");
-    };
-    let pos = annotation(meta)?;
-    // A bare name such as integer has a variable context in quoted
-    // syntax. Only the zero-argument built-ins below can accept it.
-    let args = match (callee, terms) {
-        (Term::Atom(_), Term::Atom(_)) => &[][..],
-        _ => match list(terms) {
-            Some(items) => items,
-            None => return unsupported("a type without an argument list"),
-        },
-    };
-    if let Some((Term::Atom(dot), dot_meta, parts)) = triple(callee)
-        && dot == "."
-        && let Some([target, name @ Term::Atom(_)]) = list(parts)
-    {
-        let module = super::module_name(target, e)?;
-        crate::lexical::alias_reference(&module, e);
-        let atom = |value| Term::tuple(vec![Term::atom("atom"), Term::int(0), value]);
-        return Ok(Term::tuple(vec![
-            Term::atom("remote_type"),
-            annotation(dot_meta)?,
-            Term::list(vec![
-                atom(Term::atom(&module)),
-                atom(name.clone()),
-                Term::list(types(args, e)?),
-            ]),
-        ]));
-    }
-    let Term::Atom(name) = callee else {
-        return unsupported("a dynamic type");
-    };
-    match (name.as_str(), args) {
-        (
-            "atom" | "binary" | "float" | "integer" | "number" | "pid" | "reference"
-            | "non_neg_integer" | "pos_integer" | "neg_integer" | "term",
-            [],
-        ) => Ok(ty(pos, name, vec![])),
-        ("list", [item]) => Ok(ty(pos, "list", vec![type_form(item, e)?])),
-        ("{}", items) => Ok(ty(pos, "tuple", types(items, e)?)),
-        ("map" | "tuple", []) => Ok(Term::tuple(vec![
-            Term::atom("type"),
-            pos,
-            Term::atom(name),
-            Term::atom("any"),
-        ])),
-        ("%{}", items) => {
-            let fields = items
-                .iter()
-                .map(|item| map_field(item, e))
-                .collect::<Expanded<_>>()?;
-            Ok(ty(pos, "map", fields))
-        }
-        ("|", [left, right]) => {
-            let mut members = Vec::new();
-            union_members(left, &mut members, e)?;
-            union_members(right, &mut members, e)?;
-            Ok(ty(pos, "union", members))
-        }
-        ("::", [var, ty]) => {
-            let Some((name @ Term::Atom(_), meta, Term::Atom(_))) = triple(var) else {
-                return unsupported("a type annotation without a variable");
-            };
-            let var = Term::tuple(vec![Term::atom("var"), annotation(meta)?, name.clone()]);
-            Ok(Term::tuple(vec![
-                Term::atom("ann_type"),
-                pos,
-                Term::list(vec![var, type_form(ty, e)?]),
-            ]))
-        }
-        _ => unsupported(format!("type {name} in a specification")),
-    }
-}
-
-fn map_field(form: &Term, e: &Env) -> Expanded<Term> {
-    if let Term::Tuple(pair) = form
-        && let [key, value] = pair.as_slice()
-        && let Some((Term::Atom(mode), meta, terms)) = triple(key)
-        && let Some([key]) = list(terms)
-    {
-        let field = match mode.as_str() {
-            "optional" => "map_field_assoc",
-            "required" => "map_field_exact",
-            _ => return unsupported("a map type key without required or optional"),
+    #[test]
+    fn bare_builtin_types_keep_their_annotation() {
+        let env = Env::new("test.ex");
+        let meta = Term::keywords(vec![("line", Term::int(3)), ("column", Term::int(12))]);
+        let bare = |name: &str| Term::call(Term::atom(name), meta.clone(), Term::atom("nil"));
+        let pos = Term::tuple(vec![Term::int(3), Term::int(12)]);
+        let mut pending = Vec::new();
+        let mut ctx = TypeContext {
+            env: &env,
+            vars: BTreeSet::new(),
+            allow_pending_bare: false,
+            pending_bare: &mut pending,
         };
-        return Ok(ty(
-            annotation(meta)?,
-            field,
-            vec![type_form(key, e)?, type_form(value, e)?],
-        ));
+        for name in ["integer", "pos_integer", "non_neg_integer"] {
+            assert_eq!(
+                type_form(&bare(name), &mut ctx).unwrap(),
+                ty(pos.clone(), name, vec![])
+            );
+        }
+        assert!(type_form(&bare("not_a_builtin"), &mut ctx).is_err());
     }
-    unsupported("a map type field without required or optional")
-}
 
-fn union_members(form: &Term, members: &mut Vec<Term>, e: &Env) -> Expanded<()> {
-    if let Some((Term::Atom(name), _, parts)) = triple(form)
-        && name == "|"
-        && let Some([left, right]) = list(parts)
-    {
-        union_members(left, members, e)?;
-        union_members(right, members, e)?;
-    } else {
-        members.push(type_form(form, e)?);
-    }
-    Ok(())
-}
+    #[test]
+    fn module_typespecs_support_types_when_functions_structs_and_reject_unknown_bare() {
+        let source = r#"
+defmodule SpecRich do
+  @typedoc "A rich type"
+  @typedoc since: "1.0.0"
+  @type t :: %__MODULE__{id: pos_integer(), mode: :fast | :slow}
+  @typep pair(a) :: {a, [binary(), ...]}
+  @opaque handle :: (t, keyword(any()) -> {:ok, iodata()} | {:error, 1..10})
+  @dialyzer {:nowarn_function, build: 1}
+  @deprecated "Use build/2 instead"
+  @doc since: "1.0.0"
+  defstruct [:id, :mode]
 
-#[test]
-fn bare_builtin_types_keep_their_annotation() {
-    let env = Env::new("test.ex");
-    let meta = Term::keywords(vec![("line", Term::int(3)), ("column", Term::int(12))]);
-    let bare = |name: &str| Term::call(Term::atom(name), meta.clone(), Term::atom("nil"));
-    let pos = Term::tuple(vec![Term::int(3), Term::int(12)]);
-    for name in ["integer", "pos_integer", "non_neg_integer"] {
-        assert_eq!(
-            type_form(&bare(name), &env).unwrap(),
-            ty(pos.clone(), name, vec![])
-        );
+  @spec build(x) :: {:ok, pair(x)} | <<_::8, _::_*8>> when x: var
+  def build(x), do: {:ok, {x, ["a"]}}
+end
+"#;
+        let forms = string_to_quoted(source, "spec_rich.ex", Options::default()).unwrap();
+        let Expansion::Modules { modules, .. } = expand_file(&forms, "spec_rich.ex").unwrap()
+        else {
+            panic!("expected expanded modules");
+        };
+        assert_eq!(modules.len(), 1);
+        assert!(modules[0].payload.is_ok(), "{:?}", modules[0].payload);
+
+        let bad = r#"
+defmodule SpecBad do
+  @spec f(unknown_bare_type) :: :ok
+  def f(x), do: x
+end
+"#;
+        let forms = string_to_quoted(bad, "spec_bad.ex", Options::default()).unwrap();
+        let Expansion::Modules { modules, .. } = expand_file(&forms, "spec_bad.ex").unwrap() else {
+            panic!("expected expanded modules");
+        };
+        assert!(modules[0].payload.is_err());
     }
-    assert!(type_form(&bare("not_a_builtin"), &env).is_err());
 }
