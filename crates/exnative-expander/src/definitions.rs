@@ -121,6 +121,17 @@ pub fn expand_file_with(forms: &Term, file: &str, loader: Loader) -> Expanded<Ex
     expand_in(forms, top)
 }
 
+/// `expand_file/2` with extra host callbacks for isolated manifest expansion.
+pub fn expand_file_with_host(
+    forms: &Term,
+    file: &str,
+    host: Rc<dyn exnative_eval::Host>,
+) -> Expanded<Expansion> {
+    let mut top = Env::new(file);
+    top.host = Some(crate::state::ExtraHost(host));
+    expand_in(forms, top)
+}
+
 /// `expand_file/2` with the environment `top` the file starts in.
 pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     // `elixir_compiler:compile/4` expands every top-level form before any

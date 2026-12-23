@@ -30,7 +30,7 @@ use exnative_eval::order::compare;
 use exnative_eval::{Evaluated, Stop, Value, evaluate_in};
 use exnative_syntax::term::{Integer, Term};
 
-use crate::meta::{self, list, triple};
+use crate::meta::{self, list};
 use crate::state::Env;
 use crate::warnings::{self, Reason};
 use crate::{Expanded, unsupported};
@@ -287,6 +287,7 @@ pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
     let host = Module {
         diagnostics: e.warnings.clone(),
         loader: e.loader.clone(),
+        host: e.host.clone(),
         name: module.to_owned(),
         attributes: Rc::clone(&e.attributes),
         defined: Rc::clone(&e.defined),
@@ -304,25 +305,6 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
         program.load(name, payload)?;
     }
     evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())
-}
-
-/// Whether `value`, the argument of `@name value`, names an alias where
-/// `Macro.expand_literals/3` finds one: Kernel's `@` expands it there and
-/// traces it each time the attribute is read, which the expander does not.
-pub(crate) fn names_alias(value: &Term) -> bool {
-    match triple(value) {
-        Some((Term::Atom(name), _, _)) if name == "__aliases__" => true,
-        Some((Term::Atom(name), _, args)) if name == "%" || name == "%{}" || name == "{}" => {
-            list(args).is_some_and(|args| args.iter().any(names_alias))
-        }
-        _ => match value {
-            Term::Tuple(pair) if pair.len() == 2 => pair.iter().any(names_alias),
-            Term::List { items, tail } => {
-                items.iter().any(names_alias) || tail.as_deref().is_some_and(names_alias)
-            }
-            _ => false,
-        },
-    }
 }
 
 /// `Macro.escape(value, generated: true)`: the code that builds `value`,

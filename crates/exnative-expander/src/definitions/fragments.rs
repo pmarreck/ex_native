@@ -169,3 +169,78 @@ pub(super) fn each(form: &Term, e: &Env) -> Expanded<Option<(Term, Box<Env>)>> {
     );
     Ok(Some((call, Box::new(captured))))
 }
+
+/// A module-body `if`/`unless` whose branches contain declarations. Only the
+/// condition is expanded up front; the taken branch is collected after it runs.
+pub(super) struct Conditional {
+    pub condition: Term,
+    negated: bool,
+    then_branch: Option<Term>,
+    else_branch: Option<Term>,
+}
+
+impl Conditional {
+    pub(super) fn parse(name: &str, args: &Term) -> Option<Self> {
+        let [cond, opts] = list(args)? else {
+            return None;
+        };
+        let then_branch = crate::meta::get(opts, "do").cloned();
+        let else_branch = crate::meta::get(opts, "else").cloned();
+        let declares = then_branch.as_ref().is_some_and(has_declaration)
+            || else_branch.as_ref().is_some_and(has_declaration);
+        (declares && then_branch.is_some()).then(|| Self {
+            condition: cond.clone(),
+            negated: name == "unless",
+            then_branch,
+            else_branch,
+        })
+    }
+
+    pub(super) fn select(self, module: &str, e: &Env) -> Expanded<Option<Term>> {
+        let value = match attributes::run(module, e, &self.condition) {
+            Ok(value) => value,
+            Err(stop) => return unsupported(format!("a module expression stopped: {stop:?}")),
+        };
+        let truthy = !matches!(
+            value,
+            exnative_eval::Value::Atom(ref atom) if atom == "false" || atom == "nil"
+        );
+        Ok(if truthy ^ self.negated {
+            self.then_branch
+        } else {
+            self.else_branch
+        })
+    }
+}
+
+fn has_declaration(form: &Term) -> bool {
+    let Some((Term::Atom(name), _, args)) = triple(form) else {
+        return false;
+    };
+    if name == "__block__" {
+        return list(args).is_some_and(|items| items.iter().any(has_declaration));
+    }
+    matches!(
+        name.as_str(),
+        "def"
+            | "defp"
+            | "defmacro"
+            | "defmacrop"
+            | "defguard"
+            | "defguardp"
+            | "defmodule"
+            | "defimpl"
+            | "defstruct"
+            | "defexception"
+            | "defdelegate"
+            | "defoverridable"
+            | "use"
+            | "alias"
+            | "require"
+            | "import"
+            | "@"
+            | "for"
+            | "if"
+            | "unless"
+    )
+}

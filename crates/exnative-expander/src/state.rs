@@ -253,6 +253,8 @@ pub struct Env {
     /// What reads the files `Code.require_file/2` requires, when the
     /// expander's caller gives one (crate::require_file).
     pub loader: Option<Loader>,
+    /// Extra host callbacks provided for isolated manifest expansion.
+    pub host: Option<ExtraHost>,
     /// The independent library available to expressions run at compile time.
     pub library: crate::library::Library,
     /// The files being required, the latest last, none of which is
@@ -272,6 +274,17 @@ pub type ReadSource = dyn Fn(&str) -> Option<String>;
 impl std::fmt::Debug for Loader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Loader")
+    }
+}
+
+/// Extra evaluator host callbacks attached by an isolated caller (such as
+/// Mix manifest evaluation).
+#[derive(Clone)]
+pub struct ExtraHost(pub Rc<dyn exnative_eval::Host>);
+
+impl std::fmt::Debug for ExtraHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExtraHost")
     }
 }
 
@@ -313,6 +326,7 @@ impl Env {
             warnings: Rc::new(RefCell::new(Warnings::default())),
             tracker: Rc::new(RefCell::new(Tracker::default())),
             loader: None,
+            host: None,
             library: crate::library::Library::default(),
             requiring: Rc::new(Vec::new()),
         }

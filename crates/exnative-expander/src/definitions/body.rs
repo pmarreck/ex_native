@@ -126,7 +126,8 @@ pub(super) fn compile(
     loop {
         let (steps, next) = collect(module, &form, e, &mut specs)?;
         e = next;
-        for mut step in steps {
+        let mut queue: std::collections::VecDeque<Step> = steps.into();
+        while let Some(mut step) = queue.pop_front() {
             // Keep each declaration's lexical snapshot, but make every child
             // compiled up to this point available to the code that runs now.
             match &mut step {
@@ -143,7 +144,11 @@ pub(super) fn compile(
                         env.compiled = e.compiled.clone();
                     }
                 }
-                Step::Override(..) | Step::Eval(_) | Step::Set { .. } | Step::Struct { .. } => {}
+                Step::Override(..)
+                | Step::Eval(_)
+                | Step::Set { .. }
+                | Step::Struct { .. }
+                | Step::Conditional { .. } => {}
             }
             match step {
                 Step::Nested(declaration, captured) => {
@@ -221,6 +226,15 @@ pub(super) fn compile(
                         store(&form, &def_env, &mut definitions)?;
                     }
                 }
+                Step::Conditional(conditional) => {
+                    if let Some(branch) = conditional.select(module, &e)? {
+                        let (branch_steps, next_e) = collect(module, &branch, e, &mut specs)?;
+                        e = next_e;
+                        for sub in branch_steps.into_iter().rev() {
+                            queue.push_front(sub);
+                        }
+                    }
+                }
             }
         }
 
@@ -287,6 +301,7 @@ enum Step {
         fields: Term,
         line: i64,
     },
+    Conditional(fragments::Conditional),
 }
 
 fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
@@ -437,6 +452,18 @@ fn collect(
                     steps.push(Step::Eval(value));
                 }
             }
+            Some((Term::Atom(name), _, args)) if matches!(name.as_str(), "if" | "unless") => {
+                if let Some(mut conditional) = fragments::Conditional::parse(name, args) {
+                    let (condition, next_s, next_e) = expand(&conditional.condition, s, e)?;
+                    (s, e) = (next_s, next_e);
+                    conditional.condition = condition;
+                    steps.push(Step::Conditional(conditional));
+                } else {
+                    let (value, next_s, next_e) = expand(form, s, e)?;
+                    (s, e) = (next_s, next_e);
+                    steps.push(Step::Eval(value));
+                }
+            }
             Some((Term::Atom(name), form_meta, args)) if name == "@" => {
                 let args = list(args).unwrap_or_default();
                 if !matches!(
@@ -459,22 +486,6 @@ fn collect(
                     }
                     At::Set { name, value } => (name, value),
                 };
-                // Compile options are consumed by the compiler. The module
-                // alias in no_warn_undefined resolves where it is written.
-                let module_option = name == "compile"
-                    && matches!(value, Term::Tuple(pair)
-                    if matches!(pair.as_slice(), [Term::Atom(key), _] if key == "no_warn_undefined"));
-                let struct_literal =
-                    matches!(triple(value), Some((Term::Atom(op), _, _)) if op == "%");
-                if !module_option
-                    && !struct_literal
-                    && !matches!(name, "behaviour" | "impl" | "before_compile")
-                    && attributes::names_alias(value)
-                {
-                    return unsupported(
-                        "an attribute whose value names an alias, which Elixir traces at each read",
-                    );
-                }
                 e.counter.set(e.counter.get() + 1);
                 let (value, next_s, next_e) = expand(value, s, e)?;
                 (s, e) = (next_s, next_e);

@@ -15,6 +15,7 @@ use crate::meta;
 pub(super) struct Module {
     pub diagnostics: Rc<RefCell<crate::warnings::Warnings>>,
     pub loader: Option<crate::state::Loader>,
+    pub host: Option<crate::state::ExtraHost>,
     pub name: String,
     pub attributes: Rc<RefCell<Attributes>>,
     pub(crate) defined: crate::functions::SharedDefinitions,
@@ -66,7 +67,10 @@ impl Host for Module {
             _ => {}
         }
         if module != "Elixir.Module" {
-            return None;
+            return self
+                .host
+                .as_ref()
+                .and_then(|host| host.0.call(module, function, args));
         }
         let [Value::Atom(target), rest @ ..] = args else {
             return None;
