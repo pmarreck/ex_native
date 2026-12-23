@@ -86,6 +86,11 @@ pub(super) fn dispatchers<'a>(
             if widen {
                 rust.push_str("{ let _result = ");
             }
+            let _moves = super::moves::FunctionScope::enter(
+                representation.shapes,
+                &function.body,
+                &function.params,
+            );
             expression(
                 &function.body,
                 indices,

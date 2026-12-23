@@ -1682,11 +1682,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     write!(rust, "let _client = actor_runtime::gen_server::waiting(_actor, None, actor_runtime::gen_server::CallApi::{api}, false); ").unwrap();
                 }
                 rust.push_str(if looping { "return Ok(" } else { "    Ok(" });
-                let _moved = moves::ClauseScope::enter(moves::single_use_parameters(
+                let _moves = moves::FunctionScope::enter(
                     representation.shapes,
                     &function.body,
                     &function.params,
-                ));
+                );
                 expression(
                     &function.body,
                     indices,
@@ -7429,11 +7429,7 @@ fn expression<'a>(
             if accumulator.is_none() {
                 rust.push_str("let _ = ");
             }
-            {
-                let _accumulator = moves::AccumulatorScope::enter(false);
-                let _reduction = moves::ReductionScope::enter(body);
-                expression(body, indices, rust, line, mappings, representation);
-            }
+            expression(body, indices, rust, line, mappings, representation);
             if accumulator.is_none() {
                 rust.push_str("; _for_accumulator");
             }
@@ -7467,16 +7463,7 @@ fn expression<'a>(
                 representation.rust_type(value.ty)
             )
             .unwrap();
-            {
-                // The update reassigns the accumulator, so a single read
-                // moves it and leaves the value uniquely owned.
-                let _accumulator = moves::AccumulatorScope::enter(moves::accumulator_movable(
-                    representation.shapes,
-                    expr,
-                    value,
-                ));
-                expression(value, indices, rust, line, mappings, representation);
-            }
+            expression(value, indices, rust, line, mappings, representation);
             let next = representation
                 .shapes
                 .convert("_next", value.ty, *destination);
@@ -7484,7 +7471,7 @@ fn expression<'a>(
         }
         ExprKind::ForAccumulator => {
             rust.push_str("_for_accumulator");
-            if needs_clone(expr.ty, representation) && !moves::accumulator_moved() {
+            if needs_clone(expr.ty, representation) && !moves::is_moved(expr) {
                 rust.push_str(".clone()");
             }
         }
@@ -8618,7 +8605,7 @@ fn expression<'a>(
         }
         ExprKind::Variable(binding) => {
             let place = optional_guard_place(*binding, representation);
-            let moved = place.is_none() && moves::is_moved(*binding);
+            let moved = place.is_none() && moves::is_moved(expr);
             if let Some(place) = place {
                 rust.push_str(&place);
             } else {

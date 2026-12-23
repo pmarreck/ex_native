@@ -1969,6 +1969,11 @@ ffi	instructions	2751579081	2751578068	exnative-0.1.0/bin/exn check callbacks.ex
 ffi	backstop	120	-	ten times the longest command, 2 s: exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
 in-place-updates	instructions	1427804	1431209	exnative-application-0.0.0 1000
 in-place-updates	instructions	13754114	13758268	exnative-application-0.0.0 10000
+in-place-updates	instructions	22812031	21758263	exnative-application-0.0.0 all 500
+in-place-updates	instructions	90694434	85385192	exnative-application-0.0.0 all 2000
+in-place-updates	instructions	2630659126	2629949138	elixir -r in-place/growth.ex -e NativeInPlaceGrowth.aliases()
+in-place-updates	instructions	7696827	7708504	env EXN_WORKER_THREADS=1 exnative-application-0.0.0
+in-place-updates	instructions	7785234	7785942	env EXN_WORKER_THREADS=4 exnative-application-0.0.0
 in-place-updates	backstop	120	-	ten times the longest command, 0 s: exnative-application-0.0.0 1000
 local-processes	instructions	2138656137	2138932728	elixir -r m9/references.ex -e NativeActorReferences.main() --
 local-processes	instructions	148909	150833	exnative-application-0.0.0

@@ -375,8 +375,47 @@ closure environment) rather than copying. Trie leaves of 4, 8 and 16 entries
 measured 138, 140 and 153 ms on the large map row before this change, so
 the leaf size stays 8.
 
-Not covered yet: accumulators of reductions and comprehensions are still
-cloned into their callbacks, and a `KeyError` from `maps:get/2` carries no
+### The last read on each path
+
+That rule counted the reads of a whole clause, so a value that two branches read
+was cloned in both, although only one of them runs. This is the usual shape of a
+loop that reads a response:
+
+```elixir
+case :gen_tcp.recv(socket, 0) do
+  {:ok, more} -> read_all(socket, data <> more)
+  _ -> data
+end
+```
+
+Each step copied all that had arrived. In a release build, 20,000 pieces of 100
+bytes took 7 seconds of CPU time. BEAM takes under 0.4, with its start. Of 21 kinds
+of loops, only one without a branch, guard or tuple was linear.
+
+`emit/moves.rs` now follows each function once from its end to its start, and
+keeps what is still needed on each path. The last read of a variable on its path
+moves it. A clause also drops the value that it matched if its body only needs the
+bindings, as they would otherwise share their parts with it. That covers `case`,
+`if`, `cond`, `with`, `receive`, guards, tuples, results of calls and reductions.
+A loop, and any expression that may emit a closure, cannot move a variable from
+outside. Rust rejects a use after a move, so a mistake in the analysis stops the
+build and does not change a value.
+
+`tests/in-place/growth.ex` has the 21 kinds of loops. `inPlaceUpdates` counts the
+bytes that they allocate at two sizes, and fails if one of them copies. It also
+compares values that are still in use with BEAM.
+
+Two cases still copy at each step:
+
+* A branch that needs the old value after the longer one exists, such as
+  `case add(data) do {:ok, longer} -> loop(longer); _ -> data end`. On BEAM both
+  are views of one buffer that grows at its end. That needs a buffer that some
+  readers share while one writer extends it, which safe Rust does not have.
+* A value in a field, such as `%{state | buffer: state.buffer <> more}`. The map
+  still holds the buffer while the longer one is built.
+
+Not covered yet: accumulators of comprehensions are still cloned into their
+callbacks, and a `KeyError` from `maps:get/2` carries no
 payload, so a `rescue KeyError` does not catch it (the uncaught banner matches
 BEAM).
 
@@ -477,7 +516,7 @@ Each order has a runtime template with the same interface and its own tests:
   every other position and so the index, and compacts once tombstones
   outnumber live entries, so removal from a uniquely owned map is amortized
   constant time; a map of at most sixteen entries shifts instead. The
-  emitter moves a function parameter or a reduction accumulator at its only
+  emitter moves a function parameter or a reduction accumulator at its last
   read (`emit/moves.rs`), so an update reaches a uniquely owned map. Deleting
   50,000 keys in insertion order took 70.4 s with shifting and a copy per
   deletion, 43.0 s with tombstones alone, and 5 ms with both, against 21 ms

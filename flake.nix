@@ -8887,9 +8887,9 @@
       } ''
         bash ${./tests/m8/transfers.sh} ${cliHelpersFor "actor-transfers-${profile}"}/cli-helpers.sh ${executable} ${profile} > "$out" && cat "$out"
       '';
-      # Updates that reach a uniquely owned map change it in place: the
-      # allocation count of the in-place program grows far slower than its
-      # number of updates (tests/in-place/check.sh).
+      # Programs change a value in place if nothing else uses it: what they
+      # allocate grows far slower than a copy at each step would
+      # (tests/in-place/check.sh).
       inPlaceSource = independentGeneratedRust "in-place-measurement" {
         nativeBuildInputs = [ independentCompiler ];
         ERL_FLAGS = "+S 2:2";
@@ -8898,13 +8898,34 @@
         substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn measured_main() ->'
         cat ${./tests/m8/allocations.rs} >> "$out/src/main.rs"
       '';
+      inPlaceGrowthSource = independentGeneratedRust "in-place-growth" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/in-place/growth.ex} --entry NativeInPlaceGrowth.main/0 --actor --out-dir "$out"
+        substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn measured_main() ->'
+        cat ${./tests/in-place/bytes.rs} >> "$out/src/main.rs"
+      '';
+      inPlaceAliasesSource = independentGeneratedRust "in-place-aliases" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/in-place/growth.ex} --entry NativeInPlaceGrowth.aliases/0 --actor --out-dir "$out"
+      '';
       inPlaceUpdates = let
-        executable = builder {
+        executable = src: builder {
+          inherit src actorVendor;
+          cargoVendor = bigintVendor;
+        };
+        updates = builder {
           src = inPlaceSource;
           cargoVendor = bigintVendor;
         };
-      in pkgs.runCommand "exnative-in-place-updates" { } ''
-        bash ${./tests/in-place/check.sh} ${cliHelpersFor "in-place-updates"}/cli-helpers.sh ${executable} > "$out" && cat "$out"
+      in pkgs.runCommand "exnative-in-place-updates" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+      } ''
+        bash ${./tests/in-place}/check.sh ${cliHelpersFor "in-place-updates"}/cli-helpers.sh ${updates} \
+          ${executable inPlaceGrowthSource} ${executable inPlaceAliasesSource} > "$out" && cat "$out"
       '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"

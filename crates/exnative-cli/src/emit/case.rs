@@ -13,7 +13,7 @@ use crate::compare::Comparison;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use crate::wire::{BitEncoding, GuardHead, GuardOperator};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 pub(super) fn emit<'a>(
@@ -31,10 +31,6 @@ pub(super) fn emit<'a>(
         write!(rust, "{{ let v{binding}: {name} = ").unwrap();
         expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
-        let _moved = super::moves::ClauseScope::enter(super::moves::single_use_bindings(
-            representation.shapes,
-            clause,
-        ));
         expression(&clause.body, indices, rust, line, mappings, representation);
         rust.push_str(" }");
         return;
@@ -73,7 +69,24 @@ fn emit_case<'a>(
         unreachable!("case emitter requires an ordered case");
     };
     rust.push_str("{ ");
+    // A subject that a clause drops before its body needs a name.
+    let released: BTreeSet<usize> = if select {
+        BTreeSet::new()
+    } else {
+        clauses.iter().flat_map(super::moves::released).collect()
+    };
     for (index, subject) in subjects.iter().enumerate() {
+        if released.contains(&index) && !super::moves::is_borrowed_in_place(subject) {
+            let name = representation.rust_type(subject.ty);
+            write!(rust, "let _case_owner{index}: {name} = ").unwrap();
+            expression(subject, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                "; let _case_subject{index}: &{name} = &_case_owner{index}; "
+            )
+            .unwrap();
+            continue;
+        }
         write!(rust, "let _case_subject{index}").unwrap();
         if !matches!(
             subject.kind,
@@ -102,7 +115,6 @@ fn emit_case<'a>(
         })
         .collect();
     let views = super::view::Scope::enter(views);
-    let _case_moves = super::moves::CaseScope::enter();
     let view_at = rust.len();
     rust.push_str("'exn_case: { ");
     for (index, clause) in clauses.iter().enumerate() {
@@ -136,15 +148,7 @@ fn emit_case<'a>(
             rust.push_str(" { ");
         }
         let movable = !select && append.is_none() && cursor.is_none();
-        if movable {
-            super::moves::set_subjects(super::moves::movable_subjects(clause, subjects, failure));
-        }
-        let _moved = movable.then(|| {
-            super::moves::ClauseScope::enter(super::moves::single_use_bindings(
-                representation.shapes,
-                clause,
-            ))
-        });
+        let binding_moves = super::moves::BindingScope::enter(movable.then_some(clause));
         emit_bindings(
             clause.bindings.iter().filter(|(version, _)| {
                 cursor
@@ -158,7 +162,7 @@ fn emit_case<'a>(
             mappings,
             representation,
         );
-        super::moves::set_subjects(Default::default());
+        drop(binding_moves);
         if guarded {
             rust.push_str("if ");
             for (index, guard) in clause.guards.iter().enumerate() {
@@ -168,6 +172,15 @@ fn emit_case<'a>(
                 emit_guard(guard, indices, rust, line, mappings, representation);
             }
             rust.push_str("{ ");
+        }
+        if movable {
+            for index in super::moves::released(clause) {
+                match subjects[index].kind {
+                    ExprKind::Variable(binding) => write!(rust, "drop(v{binding}); "),
+                    _ => write!(rust, "drop(_case_owner{index}); "),
+                }
+                .unwrap();
+            }
         }
         if select {
             write!(rust, "break 'exn_case Some(ReceiveArm::Case{index}(").unwrap();
@@ -400,6 +413,11 @@ fn emit_case<'a>(
         .map(|(index, _)| format!("let _case_view{index} = _case_subject{index}.bit_view(); "))
         .collect();
     rust.insert_str(view_at, &declarations);
+}
+
+/// Whether a clause changes the parameter that it matches in place.
+pub(super) fn changes_parameter(subjects: &[TypedExpr], clause: &CaseClause) -> bool {
+    tail_append(subjects, clause).is_some() || tail_cursor(subjects, clause).is_some()
 }
 
 struct TailCursor {
