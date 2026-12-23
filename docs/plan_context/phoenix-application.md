@@ -478,11 +478,33 @@ the end:
    module attributes, and module-body conditional definitions (`if`/`unless`
    around `def`/`defp`) cleared the root `mix.exs`, `deps/phoenix/mix.exs`,
    `deps/plug/mix.exs`, `deps/mime/mix.exs`, `deps/plug_crypto/mix.exs`, and
-   `deps/telemetry/src/telemetry.app.src`. The probe now advances into Erlang
-   source parsing (`elapsed=0.422s`), stopping at
-   `deps/telemetry/src/telemetry.hrl:13:2: unknown Erlang header application kernel, found include_lib`.
-   This gives a sub-second ratchet to retire Phoenix manifest, dependency, OTP,
-   and type blockers in order.
+   `deps/telemetry/src/telemetry.app.src` (`490c6029`).
+   Later on 2026-12-23, embedding pinned OTP 28 standard Erlang headers
+   (`kernel`, `stdlib`, `public_key`, `ssl`), completing Erlang reader support
+   for all 25 third-party `.erl`/`.hrl` files (`telemetry`, `telemetry_poller`,
+   `plug_multipart`, `idna`, `mint_shims`, and `expo` yecc parsers), adding
+   `Mix.Project.build_path/0` + `Path.expand/2` to build-config evaluation,
+   supporting `@type`/`@spec` in `defprotocol`, supporting top-level
+   `if`/`unless` with `Code.ensure_loaded?`/`function_exported?`/`Mix.env`,
+   and making `exnative-eval` decode compiled modules lazily (`449.4s` ->
+   `15.92s`, ~22x faster) cleared **100% of manifest loading, source parsing,
+   and `config/config.exs` + `config/prod.exs` evaluation across the entire
+   Phoenix app and all 44 locked dependencies**. Extending `exnative-expander`
+   with `@type`/`@typep`/`@opaque`/`@typedoc`/`@deprecated`/`@dialyzer`/`@vsn`/`@behavior`
+   and full Elixir typespec forms, `unquote_splicing` in definition fragments,
+   built-in `Logger` macros, `Module.__put_attribute__` for `@attr` inside
+   module-body code, compile-time stdlib evaluator builtins (`Macro.var/2`,
+   `Path.join/1,2`, `Path.absname/2`, `System.version/0`, `System.otp_release/0`,
+   `Kernel.inspect/1`, `String.split/2`, `Enum.into/2`, `math.log2/1`,
+   `:erlang.binary_to_existing_atom/1,2`, `:erlang.system_info(:otp_release)`),
+   >31-field structs in independent mode, and partial-file module publication
+   in `Project::prepare` (breaking cross-file nested-struct cycles such as
+   `Ecto.Query` <-> `Ecto.Query.Builder.OrderBy`) cleared `Ecto.Query`,
+   `Ecto.Query.Builder`, `Ecto.Association`, `Ecto.Changeset`, `Phoenix.Router`,
+   `Phoenix.LiveView`, and `Jason`. The probe now completes in `20.74s` and
+   reaches `deps/ecto/lib/ecto/json.ex: unsupported a top-level for`.
+   This gives a fast ratchet to retire Phoenix expander, OTP, and type
+   blockers in order.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
    Land default-handler `Logger` startup and `:logger` application spec,
    application controller metadata (`:ets.lookup_element/4`, `:ets.match/2`),

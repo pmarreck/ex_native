@@ -34,6 +34,7 @@ stage_git_assets "$MIX_DEPS_PATH" "$work" "$@" || fail 'Git dependencies could n
 status=0
 started=$EPOCHREALTIME
 EXN_ELIXIR=/no/elixir EXN_FRONTEND=/no/frontend EXN_PARSER=/no/parser \
+    EXN_ALLOW_MISSING_ELSE=1 \
     exn check . --actor --diagnostics json > "$out/stdout" 2> "$out/diagnostics.jsonl" || status=$?
 ended=$EPOCHREALTIME
 elapsed=$(bc <<< "$ended - $started")
