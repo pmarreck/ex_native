@@ -1967,6 +1967,18 @@ ffi	instructions	2303950761	2303952025	exnative-0.1.0/bin/exn check callbacks.ex
 ffi	instructions	2303861343	2303864218	exnative-0.1.0/bin/exn check callbacks.ex --native --entry NativeCCallback.missing_context/0 --diagnostics json
 ffi	instructions	2751579081	2751578068	exnative-0.1.0/bin/exn check callbacks.ex --actor --entry NativeCCallback.main/0 --diagnostics json
 ffi	backstop	120	-	ten times the longest command, 2 s: exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
+binary-pieces	instructions	4108576620	4108887027	elixir -r binary-pieces/operations.ex -e NativeBinaryOperations.main() -- 400 1 2 3 4
+binary-pieces	instructions	2154426453	2602306582	exnative-application-0.0.0 400 1 2 3 4
+binary-pieces	instructions	2192348419	2639202770	exnative-application-0.0.0 400 1 2 3 4
+binary-pieces	instructions	30448498	30471360	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 collect 2000
+binary-pieces	instructions	101612378	101701302	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 collect 8000
+binary-pieces	instructions	31870138	31892979	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 header 2000
+binary-pieces	instructions	107300659	107389702	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 header 8000
+binary-pieces	instructions	29801812	29824759	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 packets 2000
+binary-pieces	instructions	97782176	97871121	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 packets 8000
+binary-pieces	instructions	33826481	33849304	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tail 2000
+binary-pieces	instructions	115162619	115251561	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tail 8000
+binary-pieces	backstop	120	-	ten times the longest command, 2 s: elixir -r binary-pieces/operations.ex -e NativeBinaryOperations.main() -- 400 1 2 3 4
 in-place-updates	instructions	1427804	1431209	exnative-application-0.0.0 1000
 in-place-updates	instructions	13754114	13758268	exnative-application-0.0.0 10000
 in-place-updates	instructions	36450449	36353477	exnative-application-0.0.0 all 500
@@ -4033,8 +4045,8 @@ project-string-io-eof-pattern	backstop	120	-	ten times the longest command, 1 s:
 project-string-io-get-until	instructions	2285902704	2286244548	elixirc -o WORK/reference project/string-io-get-until/get_until.ex
 project-string-io-get-until	instructions	1289388262	1289374282	elixir -pa WORK/reference -e NativeStringIoGetUntil.main()
 project-string-io-get-until	instructions	5228185100	5228176066	exnative emit-rust project/string-io-get-until/get_until.ex --actor --entry NativeStringIoGetUntil.main/0 --diagnostics json --out-dir WORK/string-io-get-until
-project-string-io-get-until	instructions	28427446536	28470983551	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
-project-string-io-get-until	rust-bytes	1024559	1024559	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
+project-string-io-get-until	instructions	34360732280	34602292673	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
+project-string-io-get-until	rust-bytes	1287178	1287178	env CARGO_HOME=WORK/cargo-actor CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/string-io-get-until/Cargo.toml ...(213 bytes)
 project-string-io-get-until	instructions	12860400	12868349	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
 project-string-io-get-until	instructions	13326797	13345635	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)
 project-string-io-get-until	instructions	13246290	13303151	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/string-io-get-until/target/x86_64-unknown-l...(86 bytes)

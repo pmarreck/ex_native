@@ -426,21 +426,95 @@ The Elixir side needs `no_ssa_opt_update_tuple`. OTP 28.5.0.8 compiles
 bytes that they allocate at two sizes, and fails if one of them copies. It also
 compares values that are still in use with BEAM.
 
-Two cases still copy at each step:
+Two cases have a second owner that ownership analysis cannot remove:
 
 * A branch that needs the old value after the longer one exists, such as
-  `case add(data) do {:ok, longer} -> loop(longer); _ -> data end`. On BEAM both
-  are views of one buffer that grows at its end. That needs a buffer that some
-  readers share while one writer extends it, which safe Rust does not have.
+  `case add(data) do {:ok, longer} -> loop(longer); _ -> data end`.
 * The state of a GenServer. The server keeps the old state while a callback runs,
-  as the report of a crash prints it and `terminate/2` gets it. In a release
-  build, 20,000 messages of 100 bytes took 829 ms of CPU time, and 20,000 entries
-  of a map 1,911 ms. BEAM took 536 and 442 ms, with its start.
+  as the report of a crash prints it and `terminate/2` gets it.
+
+Binaries in these cases are kept in pieces, as the next section describes. Maps
+are still copied: in a release build, a server that added 20,000 entries to a map,
+one per message, took 1,911 ms of CPU time. BEAM took 442 ms, with its start.
 
 Not covered yet: accumulators of comprehensions are still cloned into their
 callbacks, and a `KeyError` from `maps:get/2` carries no
 payload, so a `rescue KeyError` does not catch it (the uncaught banner matches
 BEAM).
+
+## Long binaries that grow while the old value is in use
+
+BEAM gives a binary spare room at its end, and lets the value that ends there grow
+into it. Old values are views that end before. Safe Rust cannot share a buffer
+between readers and one writer like that without a lock.
+
+`runtime/binary_pieces.rs` does it without shared writes. When something appends to
+a binary of at least 2,048 bytes that has another owner, the result keeps the old
+bytes as a piece and the new ones as another. Pieces never change. An append merges
+the last pieces while they are not more than twice as long as what follows, as in a
+binary counter. A value has a logarithmic number of pieces, and appending copies
+each byte a logarithmic number of times.
+
+* `as_bytes` joins the pieces when it is first called and keeps the result. Code
+  that borrows bytes did not have to change.
+* Pattern matching, slices and `byte_size` do not join. `BitView::bytes` is the
+  first piece, and a field that goes beyond it is gathered from the pieces.
+* An operation that needs all bytes after each append, such as a search, still
+  copies all of them each time.
+* A view of less than half of its buffer is copied, so that a piece does not keep a
+  much larger buffer alive.
+
+A GenServer that adds 20,000 messages of 100 bytes to its state, in ms of CPU time
+in a release build. The BEAM column includes about 350 ms for its start:
+
+| After each message | Copying | Pieces | BEAM |
+|---|---:|---:|---:|
+| nothing | 2,834 | 35 | 372 |
+| match a header in front | 2,825 | 36 | 12,056 |
+| read the last 20 bytes | 2,878 | 37 | 381 |
+| take 4,000-byte packets off | 30 | 29 | 373 |
+
+Alternatives, measured in a model of the server with the same sizes:
+
+* One growing buffer behind a lock was the fastest with one thread. With 12 threads
+  reading, a read of one byte took 600 ns instead of 3, and nearly every append had
+  to copy because a reader held the lock.
+* Fragments that each read joins took 18.5 s, and copying 7.0 s.
+* A variant of `Binary` for pieces made matching slower than a field in
+  `BinarySlice`, which only the rare paths look at.
+
+The limit of 2,048 bytes is from a sweep from 64 bytes to 16 KiB, with buffers of
+512 bytes to 32 KB and appends of 16 to 1,000 bytes. Lower limits were up to 16%
+slower for buffers of 2,000 bytes, and higher ones did not help.
+
+Two things keep this cheap for the binaries that never have pieces, which are
+nearly all of them:
+
+* `BitView::integer` is always inlined. Extra branches in it had stopped rustc from
+  doing that, and even before, it did not do so everywhere.
+* A function that reads all bits, such as `count_ones`, passes a joined view to a
+  second function. When it called itself with that view instead, rustc no longer
+  inlined it, and counting the ones of one byte took more than twice as many
+  instructions.
+
+Instructions for work without pieces:
+
+| Work | Before | Now | Change |
+|---|---:|---:|---:|
+| decode 12-byte records | 404.6 M | 228.6 M | -43% |
+| loop over bytes | 2,520.6 M | 1,704.6 M | -32% |
+| loop over 4-bit fields | 228.6 M | 154.6 M | -32% |
+| sort short texts | 150.8 M | 150.9 M | 0% |
+| count ones in 4 bytes | 595.4 M | 603.4 M | +1% |
+| build and compare short texts | 2,840.5 M | 2,882.5 M | +1% |
+| append 16-bit integers | 219.9 M | 224.0 M | +2% |
+| order short binaries | 850.2 M | 866.9 M | +2% |
+| match a text prefix | 150.7 M | 160.4 M | +6% |
+
+`binary_runtime.rs` compares random edits with plain vectors, and found each of
+eight planted faults. The `binaryPieces` check compares random operations with
+Elixir, with the usual limit and with one of two bytes, and requires that the
+servers above allocate linearly.
 
 ## Safe versus unsafe list cell (pass 6)
 

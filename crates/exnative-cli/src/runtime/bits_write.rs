@@ -67,9 +67,18 @@ fn grow_integer_bytes(bytes: &mut Vec<u8>, count: usize) -> Result<(), RuntimeEr
 struct BitWriter {
     bytes: Vec<u8>,
     bits: usize,
+    start: WriterStart,
+}
+
+#[derive(Default)]
+enum WriterStart {
+    #[default]
+    Nothing,
     // The allocation that held an exclusively owned buffer, kept so that an
     // append loop does not free and reallocate it on every step.
-    shell: Option<crate::ExnShared<Vec<u8>>>,
+    Shell(crate::ExnShared<Vec<u8>>),
+    // A long value that the bytes will follow, and that does not count in `bits`.
+    Front(Binary),
 }
 
 impl BitWriter {
@@ -86,15 +95,22 @@ impl BitWriter {
                     return Ok(Self {
                         bytes,
                         bits,
-                        shell: Some(shell),
+                        start: WriterStart::Shell(shell),
                     });
                 }
                 None => Binary::Buffer(shell),
             },
             binary => binary,
         };
+        let view = binary.bit_view();
+        if view.bits >= SHORTEST_IN_PIECES * 8 && binary.can_be_front() {
+            return Ok(Self {
+                start: WriterStart::Front(binary),
+                ..Self::default()
+            });
+        }
         let mut writer = Self::default();
-        writer.append(binary.bit_view())?;
+        writer.append(view)?;
         Ok(writer)
     }
 
@@ -137,6 +153,7 @@ impl BitWriter {
     }
 
     fn append(&mut self, view: BitView<'_>) -> Result<(), RuntimeError> {
+        let view = view.whole();
         let start = self.reserve_bits(view.bits)?;
         let mut offset = 0;
         if start.is_multiple_of(8) && view.start.is_multiple_of(8) {
@@ -181,22 +198,29 @@ impl BitWriter {
     #[inline(always)]
     fn into_binary(self) -> Binary {
         debug_assert!(self.bits.is_multiple_of(8));
-        if let Some(mut shell) = self.shell
-            && !self.bytes.is_empty()
-            && let Some(slot) = crate::ExnShared::get_mut(&mut shell)
-        {
-            *slot = self.bytes;
-            return Binary::Buffer(shell);
+        match self.start {
+            WriterStart::Shell(mut shell) if !self.bytes.is_empty() => {
+                if let Some(slot) = crate::ExnShared::get_mut(&mut shell) {
+                    *slot = self.bytes;
+                    return Binary::Buffer(shell);
+                }
+                Binary::from_buffer(self.bytes)
+            }
+            WriterStart::Front(front) => front.with_piece(self.bytes),
+            _ => Binary::from_buffer(self.bytes),
         }
-        Binary::from_buffer(self.bytes)
     }
 
     fn into_bitstring(self) -> Bitstring {
         debug_assert!(!self.bits.is_multiple_of(8));
+        let front = match self.start {
+            WriterStart::Front(front) => front,
+            _ => Binary::Literal(&[]),
+        };
         Bitstring {
-            backing: Binary::Owned(self.bytes.into()),
+            backing: Binary::Owned([front.as_bytes(), &self.bytes].concat().into()),
             start: 0,
-            bits: self.bits,
+            bits: front.bit_length() + self.bits,
         }
     }
 }

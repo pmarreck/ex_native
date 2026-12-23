@@ -805,6 +805,7 @@ pub fn package(
         structured_errors || (runtime_errors && may_inspect_unicode_atom(program));
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
+        rust.push_str(include_str!("runtime/binary_pieces.rs"));
         rust.push('\n');
     }
     if repair_utf8 {

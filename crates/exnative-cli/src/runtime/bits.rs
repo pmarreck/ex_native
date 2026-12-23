@@ -34,6 +34,7 @@ impl Binary {
             Self::Slice(slice) => {
                 if let Some(slice) = crate::ExnShared::get_mut(slice)
                     && slice.packed.get().is_none()
+                    && slice.pieces.is_none()
                 {
                     slice.start += offset;
                     slice.len -= offset / 8;
@@ -50,9 +51,14 @@ impl Binary {
         let bits = self.bit_length();
         if let Self::Slice(slice) = self
             && let Some(slice) = crate::ExnShared::get_mut(slice)
+            && offset < bits
         {
-            slice.start += offset;
             slice.len -= offset / 8;
+            if let Some(pieces) = &mut slice.pieces {
+                pieces.skip(offset / 8);
+                return;
+            }
+            slice.start += offset;
             slice.packed = crate::ExnOnceCell::new();
             return;
         }
@@ -67,10 +73,18 @@ impl Binary {
     #[inline(always)]
     fn bit_view(&self) -> BitView<'_> {
         match self {
-            Self::Slice(slice) => BitView {
+            Self::Slice(slice) if slice.pieces.is_none() => BitView {
                 backing: &slice.source,
                 bytes: slice.source.as_bytes(),
                 start: slice.start,
+                bits: slice.len * 8,
+            },
+            // Only the first piece. Reads of what comes after it use `gathered` or
+            // `whole`.
+            Self::Slice(slice) => BitView {
+                backing: self,
+                bytes: slice.pieces.as_ref().map_or(&[], BinaryPieces::first_bytes),
+                start: 0,
                 bits: slice.len * 8,
             },
             _ => {
@@ -87,7 +101,7 @@ impl Binary {
 
     fn bit_slice(&self, start: usize, width: usize) -> Self {
         debug_assert!(width.is_multiple_of(8));
-        debug_assert!(start + width <= self.as_bytes().len() * 8);
+        debug_assert!(start + width <= self.bit_length());
         if width == 0 {
             return Self::Literal(&[]);
         }
@@ -96,6 +110,11 @@ impl Binary {
             && start.is_multiple_of(8)
         {
             return Self::Literal(&bytes[start / 8..start / 8 + len]);
+        }
+        if start.is_multiple_of(8)
+            && let Some(pieces) = self.pieces()
+        {
+            return pieces.slice(start / 8, len);
         }
         if start.is_multiple_of(8)
             && let Some(view) = self.buffer_slice(start / 8, len)
@@ -107,6 +126,7 @@ impl Binary {
             start,
             len,
             packed: crate::ExnOnceCell::new(),
+            pieces: None,
         }))
     }
 }
@@ -192,12 +212,64 @@ impl BitView<'_> {
         *self
     }
 
+    // Whether `bytes` has all bits of a field. It does not if the value is in pieces
+    // and the field goes beyond the first one.
+    #[inline(always)]
+    fn holds(&self, offset: usize, width: usize) -> bool {
+        self.start + offset + width <= self.bytes.len() * 8
+    }
+
+    #[inline]
+    fn whole(self) -> Self {
+        if self.holds(0, self.bits) {
+            return self;
+        }
+        Self {
+            bytes: self.backing.as_bytes(),
+            ..self
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn gathered_integer(self, offset: usize, width: usize, little: bool, signed: bool) -> i64 {
+        self.gathered(offset, width, |view| {
+            view.integer(0, width, little, signed) as u64
+        }) as i64
+    }
+
+    // Reads a field of at most 64 bits from the pieces that have it.
+    #[cold]
+    #[inline(never)]
+    fn gathered(self, offset: usize, width: usize, read: impl FnOnce(BitView<'_>) -> u64) -> u64 {
+        let position = self.start + offset;
+        let mut bytes = [0; 9];
+        let len = (position % 8 + width).div_ceil(8);
+        let pieces = self
+            .backing
+            .pieces()
+            .expect("other values have all their bytes in the view");
+        bytes[..len].copy_from_slice(&pieces.copy(position / 8, len));
+        read(BitView {
+            backing: self.backing,
+            bytes: &bytes[..len],
+            start: position % 8,
+            bits: width,
+        })
+    }
+
+    // These functions leave the reading to one that needs all bits in `bytes`. If they
+    // called themselves after `whole` or `gathered`, rustc would not inline them.
     fn count_ones(&self) -> usize {
+        self.whole().count_held_ones()
+    }
+
+    fn count_held_ones(&self) -> usize {
         let head = ((8 - self.start % 8) % 8).min(self.bits);
         let mut count = if head == 0 {
             0
         } else {
-            self.chunk(0, head).count_ones() as usize
+            self.held_chunk(0, head).count_ones() as usize
         };
         let body = (self.bits - head) / 8;
         let start = (self.start + head) / 8;
@@ -212,12 +284,16 @@ impl BitView<'_> {
             .sum::<usize>();
         let tail = self.bits - head - body * 8;
         if tail != 0 {
-            count += self.chunk(head + body * 8, tail).count_ones() as usize;
+            count += self.held_chunk(head + body * 8, tail).count_ones() as usize;
         }
         count
     }
 
     fn compare(&self, other: BitView<'_>) -> std::cmp::Ordering {
+        self.whole().compare_held(other.whole())
+    }
+
+    fn compare_held(&self, other: BitView<'_>) -> std::cmp::Ordering {
         let common = self.bits.min(other.bits);
         let mut offset = 0;
         if self.start.is_multiple_of(8) && other.start.is_multiple_of(8) {
@@ -233,8 +309,8 @@ impl BitView<'_> {
         for position in (offset..common).step_by(8) {
             let width = (common - position).min(8);
             let order = self
-                .chunk(position, width)
-                .cmp(&other.chunk(position, width));
+                .held_chunk(position, width)
+                .cmp(&other.held_chunk(position, width));
             if !order.is_eq() {
                 return order;
             }
@@ -299,7 +375,7 @@ impl BitView<'_> {
     fn matches(&self, offset: usize, literal: &[u8]) -> bool {
         debug_assert!(offset + literal.len() * 8 <= self.bits);
         let position = self.start + offset;
-        if position.is_multiple_of(8) {
+        if position.is_multiple_of(8) && self.holds(offset, literal.len() * 8) {
             let start = position / 8;
             return self.bytes[start..start + literal.len()] == *literal;
         }
@@ -309,7 +385,7 @@ impl BitView<'_> {
             .all(|(index, byte)| self.chunk(offset + index * 8, 8) == u64::from(*byte))
     }
 
-    #[inline]
+    #[inline(always)]
     fn integer(&self, offset: usize, width: usize, little: bool, signed: bool) -> i64 {
         // The pattern length check precedes all extraction.
         debug_assert!(width <= 64 && offset + width <= self.bits);
@@ -317,9 +393,10 @@ impl BitView<'_> {
         let start = position / 8;
         let value = match (position % 8, width) {
             (0, 16) => {
-                let bytes = self.bytes[start..start + 2]
-                    .try_into()
-                    .expect("checked 16-bit field");
+                let Some(bytes) = self.bytes.get(start..start + 2) else {
+                    return self.gathered_integer(offset, width, little, signed);
+                };
+                let bytes = bytes.try_into().expect("the length was asked for");
                 u64::from(if little {
                     u16::from_le_bytes(bytes)
                 } else {
@@ -327,9 +404,10 @@ impl BitView<'_> {
                 })
             }
             (0, 32) => {
-                let bytes = self.bytes[start..start + 4]
-                    .try_into()
-                    .expect("checked 32-bit field");
+                let Some(bytes) = self.bytes.get(start..start + 4) else {
+                    return self.gathered_integer(offset, width, little, signed);
+                };
+                let bytes = bytes.try_into().expect("the length was asked for");
                 u64::from(if little {
                     u32::from_le_bytes(bytes)
                 } else {
@@ -337,16 +415,20 @@ impl BitView<'_> {
                 })
             }
             (0, 64) => {
-                let bytes = self.bytes[start..start + 8]
-                    .try_into()
-                    .expect("checked 64-bit field");
+                let Some(bytes) = self.bytes.get(start..start + 8) else {
+                    return self.gathered_integer(offset, width, little, signed);
+                };
+                let bytes = bytes.try_into().expect("the length was asked for");
                 if little {
                     u64::from_le_bytes(bytes)
                 } else {
                     u64::from_be_bytes(bytes)
                 }
             }
-            (0, 8) => u64::from(self.bytes[start]),
+            (0, 8) => match self.bytes.get(start) {
+                Some(byte) => u64::from(*byte),
+                None => return self.gathered_integer(offset, width, little, signed),
+            },
             // Any other field of at most 56 bits lies within eight bytes when
             // the backing slice has that much room after its first byte.
             (bit, 1..=56)
@@ -359,9 +441,10 @@ impl BitView<'_> {
                 );
                 Self::word_field(word, bit, width, little)
             }
-            (_, 1..=56)
-                if (!little || width.is_multiple_of(8)) && self.bytes.len() >= 8 =>
-            {
+            (_, 1..=56) if (!little || width.is_multiple_of(8)) && self.bytes.len() >= 8 => {
+                if !self.holds(offset, width) {
+                    return self.gathered_integer(offset, width, little, signed);
+                }
                 // The field ends inside the backing bytes. A window that
                 // ends there can overlap the earlier bytes instead of
                 // loading the short final field one chunk at a time.
@@ -413,6 +496,13 @@ impl BitView<'_> {
     }
 
     fn chunk(&self, position: usize, width: usize) -> u64 {
+        if !self.holds(position, width) {
+            return self.gathered(position, width, |view| view.held_chunk(0, width));
+        }
+        self.held_chunk(position, width)
+    }
+
+    fn held_chunk(&self, position: usize, width: usize) -> u64 {
         let position = self.start + position;
         let index = position / 8;
         let offset = position % 8;

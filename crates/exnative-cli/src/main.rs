@@ -14,6 +14,12 @@ mod ffi;
 mod frontend_vm;
 // A runtime template compiled into the compiler for its shared types;
 // generated programs use the parts the compiler does not.
+#[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "runtime template: generated programs use what the compiler's tests do not"
+)]
+mod binary_runtime;
 #[expect(
     dead_code,
     reason = "runtime template: generated programs use what the compiler does not"
@@ -78,6 +84,8 @@ use command_line::{Action, ApplicationProfile, HELP, LinkTarget, WASI_HELP, comm
 use compiler_stack::with_compiler_stack;
 use diagnostic::Diagnostic;
 use program_build::{build, core_math_source};
+#[cfg(test)]
+use std::cell::OnceCell as ExnOnceCell;
 use std::env;
 use std::ffi::OsString;
 use std::fs;

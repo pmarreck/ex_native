@@ -8946,6 +8946,36 @@
           ${executable inPlaceGrowthSource} ${executable inPlaceAliasesSource} \
           ${builder { src = inPlaceRandomSource; cargoVendor = bigintVendor; }} ${inPlaceRandomStates}/random-states.ex > "$out" && cat "$out"
       '';
+      binaryServersSource = independentGeneratedRust "binary-servers" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/binary-pieces/servers.ex} --entry NativeBinaryPieces.main/0 --actor --out-dir "$out"
+        substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn measured_main() ->'
+        cat ${./tests/in-place/bytes.rs} >> "$out/src/main.rs"
+      '';
+      binaryOperationsSource = independentGeneratedRust "binary-operations" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/binary-pieces/operations.ex} --entry NativeBinaryOperations.main/0 --native --out-dir "$out"
+      '';
+      # The same program with values of two bytes and more in pieces.
+      binaryShortPiecesSource = pkgs.runCommand "exnative-generated-binary-short-pieces" { } ''
+        cp -r ${binaryOperationsSource} "$out"
+        chmod -R u+w "$out"
+        substituteInPlace "$out/src/main.rs" \
+          --replace-fail 'const SHORTEST_IN_PIECES: usize = 2048;' 'const SHORTEST_IN_PIECES: usize = 2;'
+      '';
+      binaryPieces = let
+        executable = src: builder { inherit src; cargoVendor = bigintVendor; };
+      in pkgs.runCommand "exnative-binary-pieces" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+      } ''
+        bash ${./tests/binary-pieces}/check.sh ${cliHelpersFor "binary-pieces"}/cli-helpers.sh \
+          ${executable binaryOperationsSource} ${executable binaryShortPiecesSource} \
+          ${builder { src = binaryServersSource; inherit actorVendor; cargoVendor = bigintVendor; }} > "$out" && cat "$out"
+      '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"
         cp ${actorTransferCheck false} "$out/debug"
@@ -11184,7 +11214,7 @@
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend unicodeTables upstreamNotices;
-        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates binaryPieces m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsReference;
         windowsSdk = windowsSdkComparison;

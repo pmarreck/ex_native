@@ -17,6 +17,9 @@ struct BinarySlice {
     start: usize,
     len: usize,
     packed: crate::ExnOnceCell<Box<[u8]>>,
+    // The bytes, instead of `source`, of a long value that grew while something used
+    // it. This is not a variant of `Binary`, as one more makes all binaries slower.
+    pieces: Option<BinaryPieces>,
 }
 
 impl Binary {
@@ -61,6 +64,9 @@ impl Binary {
         if let Some(view) = self.buffer_slice(offset, len) {
             return view;
         }
+        if let Some(pieces) = self.pieces() {
+            return pieces.slice(offset, len);
+        }
         let (source, start) = match self {
             Self::Literal(bytes) => return Self::Literal(&bytes[offset..offset + len]),
             Self::Owned(_) | Self::Buffer(_) | Self::BufferView { .. } => {
@@ -73,6 +79,7 @@ impl Binary {
             start,
             len,
             packed: crate::ExnOnceCell::new(),
+            pieces: None,
         }))
     }
 
@@ -93,6 +100,9 @@ impl Binary {
     // Recursive and rarely needed, so keep it out of the inlined fast path.
     #[inline(never)]
     fn slice_bytes(slice: &BinarySlice) -> &[u8] {
+        if let Some(pieces) = &slice.pieces {
+            return pieces.joined();
+        }
         let (start, shift) = (slice.start / 8, slice.start % 8);
         let bytes = slice.source.as_bytes();
         if shift == 0 {
@@ -110,6 +120,12 @@ impl Binary {
 
 impl PartialEq for Binary {
     fn eq(&self, other: &Self) -> bool {
+        // Do not join pieces to compare values of different lengths.
+        if matches!((self, other), (Self::Slice(_), _) | (_, Self::Slice(_)))
+            && self.byte_length() != other.byte_length()
+        {
+            return false;
+        }
         self.as_bytes() == other.as_bytes()
     }
 }
