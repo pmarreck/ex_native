@@ -8979,6 +8979,36 @@
           ${executable binaryOperationsSource} ${executable binaryShortPiecesSource} \
           ${builder { src = binaryServersSource; inherit actorVendor; cargoVendor = bigintVendor; }} > "$out" && cat "$out"
       '';
+      mapServersSource = independentGeneratedRust "map-servers" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/large-maps/servers.ex} --entry NativeLargeMaps.main/0 --actor --out-dir "$out"
+        substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn measured_main() ->'
+        cat ${./tests/in-place/bytes.rs} >> "$out/src/main.rs"
+      '';
+      mapOperationsSource = independentGeneratedRust "map-operations" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/large-maps/operations.ex} --entry NativeMapOperations.main/0 --native --out-dir "$out"
+      '';
+      # The same program, which shares the parts of every map that has an index.
+      mapShortLimitSource = pkgs.runCommand "exnative-generated-map-short-limit" { } ''
+        cp -r ${mapOperationsSource} "$out"
+        chmod -R u+w "$out"
+        substituteInPlace "$out/src/main.rs" \
+          --replace-fail 'const LONGEST_COPIED: usize = 32;' 'const LONGEST_COPIED: usize = 1;'
+      '';
+      largeMaps = let
+        executable = src: builder { inherit src; cargoVendor = bigintVendor; };
+      in pkgs.runCommand "exnative-large-maps" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+      } ''
+        bash ${./tests/large-maps}/check.sh ${cliHelpersFor "large-maps"}/cli-helpers.sh \
+          ${executable mapOperationsSource} ${executable mapShortLimitSource} \
+          ${builder { src = mapServersSource; inherit actorVendor; cargoVendor = bigintVendor; }} > "$out" && cat "$out"
+      '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"
         cp ${actorTransferCheck false} "$out/debug"
@@ -11217,7 +11247,7 @@
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend unicodeTables upstreamNotices;
-        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates binaryPieces m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates binaryPieces largeMaps m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsReference;
         windowsSdk = windowsSdkComparison;

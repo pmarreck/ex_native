@@ -1989,6 +1989,18 @@ in-place-updates	instructions	9456448	9402872	env EXN_WORKER_THREADS=4 exnative-
 in-place-updates	instructions	37872952741	37871828919	env ERL_COMPILER_OPTIONS=[no_ssa_opt_update_tuple] elixir -r exnative-in-place-random-states/random-states.ex -e NativeRandomStates.main()
 in-place-updates	instructions	20265971	21365834	exnative-application-0.0.0
 in-place-updates	backstop	120	-	ten times the longest command, 7 s: env ERL_COMPILER_OPTIONS=[no_ssa_opt_update_tuple] elixir -r exnative-in-place-random-states/random-states.ex -e NativeRandomStates.main()
+large-maps	instructions	2524151575	2525087314	elixir -r large-maps/operations.ex -e NativeMapOperations.main() -- 400 1 2 3
+large-maps	instructions	101064550	169674018	exnative-application-0.0.0 400 1 2 3
+large-maps	instructions	101927549	169912638	exnative-application-0.0.0 400 1 2 3
+large-maps	instructions	37376045	40956715	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 add 2000
+large-maps	instructions	143487619	190595032	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 add 8000
+large-maps	instructions	35163030	38251107	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 count 2000
+large-maps	instructions	113452861	123717306	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 count 8000
+large-maps	instructions	48018143	50606658	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 sessions 2000
+large-maps	instructions	189284861	199997521	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 sessions 8000
+large-maps	instructions	35221824	37156291	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tuples 2000
+large-maps	instructions	131412918	154520218	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tuples 8000
+large-maps	backstop	120	-	ten times the longest command, 1 s: elixir -r large-maps/operations.ex -e NativeMapOperations.main() -- 400 1 2 3
 local-processes	instructions	2138656137	2138932728	elixir -r m9/references.ex -e NativeActorReferences.main() --
 local-processes	instructions	148909	150833	exnative-application-0.0.0
 local-processes	instructions	2235281715	2233972887	elixir -r m9/registry.ex -e NativeActorRegistry.main() --
@@ -4395,24 +4407,24 @@ snippets	instructions	2352958344	2348278926	elixir -r snippets/maze-generation.e
 snippets	instructions	758198	814404	exnative-application-0.0.0 7 4 -1 0 99
 snippets	instructions	2600576448	2599399869	elixir snippets/oracles.exs maze WORK/beam.out 7 4
 snippets	instructions	2360964581	2360438493	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.main() -- 20 20 1267650600228229401496703205376 -9903520314283042199192993792 99
-snippets	instructions	15045524	15756058	exnative-application-0.0.0 20 20 1267650600228229401496703205376 -9903520314283042199192993792 99
+snippets	instructions	8703190	9425136	exnative-application-0.0.0 20 20 1267650600228229401496703205376 -9903520314283042199192993792 99
 snippets	instructions	2605138629	2605165198	elixir snippets/oracles.exs maze WORK/beam.out 20 20
 snippets	instructions	2346663633	2345215660	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 0
 snippets	instructions	51169	51161	exnative-application-0.0.0 0
 snippets	instructions	2359749731	2359349620	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 1
-snippets	instructions	16520606	17249005	exnative-application-0.0.0 1
+snippets	instructions	9142198	9837177	exnative-application-0.0.0 1
 snippets	instructions	2384678329	2383609456	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 3
-snippets	instructions	47866805	50509142	exnative-application-0.0.0 3
+snippets	instructions	26706677	29381327	exnative-application-0.0.0 3
 snippets	instructions	2621388428	2624122250	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 3 20
-snippets	instructions	363386341	385065356	exnative-application-0.0.0 3 20
+snippets	instructions	202992167	225363398	exnative-application-0.0.0 3 20
 snippets	instructions	2344568440	2345075674	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 0
 snippets	instructions	152857	152854	exnative-application-0.0.0 0
 snippets	instructions	2360530038	2359226295	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 1
-snippets	instructions	14589493	14771391	exnative-application-0.0.0 1
+snippets	instructions	6636268	6813026	exnative-application-0.0.0 1
 snippets	instructions	2389684760	2383131337	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 3
-snippets	instructions	43211654	43826454	exnative-application-0.0.0 3
+snippets	instructions	19263240	19865487	exnative-application-0.0.0 3
 snippets	instructions	2624394544	2621338446	elixir -r snippets/maze-generation.ex -e NativeMazeGeneration.benchmark() -- 3 20
-snippets	instructions	332372526	337571498	exnative-application-0.0.0 3 20
+snippets	instructions	145996380	151124672	exnative-application-0.0.0 3 20
 snippets	instructions	2265641671	2265622049	elixir -r snippets/resource.ex -e NativeResourceStream.main() -- layouts
 snippets	instructions	54459	55578	exnative-application-0.0.0 layouts
 snippets	instructions	2259913663	2258861921	elixir -r snippets/resource.ex -e NativeResourceStream.main() -- take ok 0

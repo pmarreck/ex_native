@@ -18,6 +18,7 @@ checks.x86_64-linux.m8Actors
 checks.x86_64-linux.m8ActorTransfers
 checks.x86_64-linux.inPlaceUpdates
 checks.x86_64-linux.binaryPieces
+checks.x86_64-linux.largeMaps
 checks.x86_64-linux.m9Processes
 checks.x86_64-linux.m10Supervision
 checks.x86_64-linux.etf
@@ -232,6 +233,7 @@ checks.x86_64-linux.preferSafe-m8Actors
 checks.x86_64-linux.preferSafe-m8ActorTransfers
 checks.x86_64-linux.preferSafe-inPlaceUpdates
 checks.x86_64-linux.preferSafe-binaryPieces
+checks.x86_64-linux.preferSafe-largeMaps
 checks.x86_64-linux.preferSafe-m9Processes
 checks.x86_64-linux.preferSafe-m10Supervision
 checks.x86_64-linux.preferSafe-etf

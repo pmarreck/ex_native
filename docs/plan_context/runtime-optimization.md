@@ -433,9 +433,8 @@ Two cases have a second owner that ownership analysis cannot remove:
 * The state of a GenServer. The server keeps the old state while a callback runs,
   as the report of a crash prints it and `terminate/2` gets it.
 
-Binaries in these cases are kept in pieces, as the next section describes. Maps
-are still copied: in a release build, a server that added 20,000 entries to a map,
-one per message, took 1,911 ms of CPU time. BEAM took 442 ms, with its start.
+In these cases, long binaries are kept in pieces and large maps in parts, as the
+next two sections describe.
 
 Not covered yet: accumulators of comprehensions are still cloned into their
 callbacks, and a `KeyError` from `maps:get/2` carries no
@@ -515,6 +514,79 @@ Instructions for work without pieces:
 eight planted faults. The `binaryPieces` check compares random operations with
 Elixir, with the usual limit and with one of two bytes, and requires that the
 servers above allocate linearly.
+
+## Large maps that change while the old value is in use
+
+A map is an array of entries in the order of insertion, and has a hash index above
+16 entries. A change to a map with another owner copied both. For the state of a
+GenServer that meant a copy for each message.
+
+Such a map of more than 32 entries is now copied once at most, and then continues in
+parts (`runtime/map_parts.rs`).
+One tree has the entries by position, and a second one finds the position for the
+hash of a key. Both have nodes of 8. A change copies the nodes on its path that
+something else uses, so it costs O(log n). A copy costs O(1).
+
+* A map with one owner stays flat, as that is faster to build and to iterate.
+* The first copy of a large flat map is whole. The changes that filled the map have paid
+  for it, and a map that is shared only once stays flat. When the map has doubled, or
+  has lost half of its entries, the first copy after that is whole again.
+* The next copy makes the parts, and the map keeps them for other copies. If the flat
+  map changes later, it goes on with them, so it is put in parts at most once.
+* A removal leaves a gap. When most positions are gaps, the map is built again, which
+  the removals before have paid for.
+* Maps in parts iterate in the order of insertion too.
+
+A GenServer that changes a map in its state for each of 20,000 messages, in ms of CPU
+time in a release build. The BEAM column includes about 360 ms for its start:
+
+| Each message | Copying | Parts | BEAM |
+|---|---:|---:|---:|
+| adds an entry | 3,764 | 62 | 392 |
+| adds an entry with a tuple as key | 2,965 | 44 | 374 |
+| adds a session and ends an old one, of 1,000 | 365 | 52 | 360 |
+| counts one of 1,000 keys | 233 | 26 | 415 |
+
+The compiler makes code for each type of map, so a second form costs compile time. A
+first version had separate nodes for branches and entries, and an index that depended on
+the type. In a build without optimization, two Logger programs with many types of map
+took 9% and 14% more instructions to compile with it, and take 7% and 11% more now. The
+servers above need up to 10% more instructions than with separate nodes.
+
+Alternatives, measured in a model with separate nodes, with integers and texts as keys:
+
+* A shared flat map with a list of changes on top, merged when that gets long, cost
+  about 1.6 times as much per change at 20,000 entries. The slowest of 300,000 inserts
+  took 29 ms, and 1 ms with trees. 20,000 versions of a map took 198 MB, and 23 MB.
+* A hash table in pages that values share cost about the same per change, but its
+  slowest insert took 21 ms, when the table grows.
+* A tree in key order was the fastest to iterate. With texts as keys, finding one of
+  20,000 took twice as long as here, and changing it 1.7 times as long.
+
+The limit of 32 entries is from a sweep of real programs from 17 to 128 entries. A
+change in parts was cheaper from 24 to 28 entries on, for integers and for texts.
+
+The code for the smallest maps, which are most maps, tests one field and then searches
+the entries. All other forms are in functions of their own. A first version tested for
+parts before each change instead, which made updates of a small state 5% slower.
+Instructions for work that shares no large map:
+
+| Work | Before | Now | Change |
+|---|---:|---:|---:|
+| update a state of 4 fields | 4,548.4 M | 4,107.4 M | -10% |
+| build and read a map literal | 4,125.4 M | 3,920.4 M | -5% |
+| change a shared map of 10 entries | 1,524.4 M | 1,495.4 M | -2% |
+| iterate 5,000 entries | 838.5 M | 838.6 M | 0% |
+| build maps of 12 entries | 491.3 M | 492.3 M | 0% |
+| count words | 615.6 M | 630.0 M | +2% |
+| find one of 5,000 keys | 751.6 M | 772.2 M | +3% |
+| build maps of 1,000 entries | 143.8 M | 151.3 M | +5% |
+| compare maps of 200 entries | 620.1 M | 652.8 M | +5% |
+
+The unit tests change several versions of a map at random and compare each with a
+list. They found each of 13 planted faults. The `largeMaps` check compares random
+operations with Elixir, with the usual limit and with one that shares every map with an
+index, and requires that the servers above do not copy their maps.
 
 ## Safe versus unsafe list cell (pass 6)
 

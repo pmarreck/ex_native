@@ -31,6 +31,8 @@ mod int_checked;
 mod int_digits;
 mod map_order;
 #[cfg(test)]
+mod map_runtime;
+#[cfg(test)]
 #[expect(
     dead_code,
     reason = "runtime template: generated programs use what the compiler's tests do not"
@@ -53,13 +55,6 @@ mod shapes;
 mod test_support;
 mod toolchain;
 mod type_predicate;
-#[cfg(test)]
-#[path = "runtime/map.rs"]
-#[expect(
-    dead_code,
-    reason = "generated programs use the template's whole interface; the compiler only tests it"
-)]
-mod typed_map;
 #[cfg(test)]
 #[path = "runtime/map_hashed.rs"]
 #[expect(

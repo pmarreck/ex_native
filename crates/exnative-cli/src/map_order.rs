@@ -30,7 +30,11 @@ impl MapOrder {
     /// The runtime template that implements the order.
     pub fn template(self) -> &'static str {
         match self {
-            MapOrder::Insertion => include_str!("runtime/map.rs"),
+            MapOrder::Insertion => concat!(
+                include_str!("runtime/map_parts.rs"),
+                "\n",
+                include_str!("runtime/map.rs")
+            ),
             MapOrder::Sorted => include_str!("runtime/map_sorted.rs"),
             MapOrder::Hash => include_str!("runtime/map_hashed.rs"),
         }
