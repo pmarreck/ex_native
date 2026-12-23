@@ -11,15 +11,21 @@ mailbox delivery, ownership transfer, DNS, and packet modes need their own
 compatibility checks. [Pinned OTP TCP source](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/src/gen_tcp.erl)
 
 Use pinned Elixir with ephemeral loopback ports as the differential oracle.
-The IPv4 passive raw binary adapter and its one-worker and four-worker tests
-cover port zero, finite and infinite waits, buffering across timeouts,
-three shutdown directions, and the separate EOF and explicit close sequences.
-A worker can accept a connection on a shared listener. The connection closes
-when that worker exits, and the listener remains with its owner. The tested
-calls accept literal `:binary`, `active: false`, and optional raw packet
-settings. The adapter supports an IPv4 `:ip` option for listen and
-`:exit_on_close` for listen and connect.
-[Passive TCP fixtures](../../tests/networking)
+The actor networking adapters and their one-worker and four-worker tests cover
+IPv4 and IPv6 passive and active (`true`, `:once`, `N`, `false`) TCP and UDP
+sockets, `reuseaddr`, iodata sends, socket ownership transfer
+(`controlling_process/2`), `:inet` address inspection/parsing/formatting
+(`sockname/1`, `peername/1`, `port/1`, `getaddr/2,3`, `getaddrs/2,3`,
+`parse_*address/1`, `ntoa/1`, `gethostname/0`, `format_error/1`), hostname
+connect/send, socket options (`setopts/2`, `getopts/2`, `nodelay`, `keepalive`,
+`send_timeout`, `send_timeout_close`, `show_econnreset`, `buffer`, `sndbuf`,
+`recbuf`, `linger`, `backlog`, `exit_on_close`), `:inet.getstat/1,2`,
+`:erlang.decode_packet/3` (`:raw`, `0`, `1`, `2`, `4`, `:line`, `:http`,
+`:http_bin`, `:httph`, `:httph_bin`), TCP `:packet` / `:packet_size` /
+`:line_delimiter` framing, `:file.sendfile/2,5` (Linux kernel `sendfile` via
+`socket2` with positional fallback elsewhere), and an active-socket HTTP/1.1
+mini-server fixture. TLS (`:ssl`), WebSockets, and full Phoenix compatibility
+remain open. [Networking fixtures](../../tests/networking)
 
 As in OTP, `send/2` returns `:ok` once a connection has accepted the data, which
 may be before the system has taken all of it. A task sends the rest. While 8 KiB

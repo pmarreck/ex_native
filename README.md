@@ -255,7 +255,7 @@ rather than every function in a module or every application using that module.
 | --- | --- |
 | Language | Macro expansion, selected built-in and custom sigils, default arguments, lexical closures, pattern matching, guards, `with`, comprehensions, and the listed exception and tail-call forms. |
 | Data and libraries | Checked integers with overflow promotion, finite IEEE 754 floats, the listed `:math` operations with correctly rounded results, byte and bitstring layouts, Unicode, PCRE2, typed `Enum` and `Stream` operations, and finite protocol dispatch. |
-| Concurrency | Cooperative actors, selective receive, links and monitors, supervision, worker controls, and passive IPv4 TCP and UDP. |
+| Concurrency | Cooperative actors, selective receive, links and monitors, supervision, worker controls, IPv4/IPv6 passive and active TCP and UDP, DNS and address parsing, `:erlang.decode_packet/3` (including HTTP lines), TCP `:packet` framing, `:file.sendfile/2,5`, and OTP-matching queued TCP sends. |
 | BEAM interoperability | Framed ETF messages with typed payloads. Opaque PIDs, references, and functions can travel back to BEAM with their original bytes. |
 | C interoperability | Declared scalar and struct calls, borrowed binary buffers, selected callbacks, static linkage, and the supported Linux AMD64 dynamic loader. |
 
@@ -281,7 +281,7 @@ corpus, and it does not measure a percentage of total Elixir compatibility.
 | Compatibility | The Linux AMD64 compiler expands supported macros in Rust. Runtime behavior is reimplemented or lowered for the documented static subset and checked against pinned Elixir. Full Mix application compatibility, dynamic code evaluation, hot code loading, distributed Erlang, ETS, process dictionaries, and transparent NIF loading are outside the current scope. |
 | Actor scheduling | Actors share a cooperative scheduler. CPU-heavy code can occupy a worker until it yields. BEAM-style preemptive reductions are not implemented. |
 | Fault isolation | Supported source failures and unwinding Rust panics can be isolated in the qualified actor profiles. Native faults and C FFI crashes can terminate every actor in the OS process. `--small` aborts on a Rust panic. |
-| Networking | The qualified adapters cover passive IPv4 TCP and UDP operations. This does not establish compatibility with the complete OTP socket APIs, TLS, or a Phoenix application. |
+| Networking | The qualified adapters cover IPv4/IPv6 passive and active TCP and UDP, DNS lookups, address parsing/formatting, socket options/ownership/statistics, `:erlang.decode_packet/3`, TCP `:packet` framing, `:file.sendfile/2,5`, and queued TCP sends. TLS, WebSockets, and full Phoenix application compatibility remain outside the current verified scope. |
 | Floating-point math | ExNative uses its pinned portable math implementation. Its results are not guaranteed to match every host libc used by OTP bit for bit. |
 | Interoperability | ETF supports documented typed payloads and opaque value round trips. An opaque BEAM PID or closure does not become a locally usable ExNative actor or function. FFI requires explicit declarations and the caller must respect ownership and ABI rules. |
 | Platforms | The delivery table distinguishes native hardware, virtualized guests, emulation, and backend-only checks. Windows ARM64 hosted SDK qualification and signed macOS distribution remain incomplete. |

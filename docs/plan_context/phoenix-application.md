@@ -452,3 +452,48 @@ and reported `EXN-APP` for the missing `:logger` application
 specification. The Rust compiler binary and dependency lock were the
 same as in the earlier check.
 [Phoenix check with the helper fix](../local/elixir-stdlib-prerequisites/phoenix-actor-file-helper-overlay.output/)
+
+## Sequenced path to Phoenix with strong linear performance
+
+This sequence interleaves the Phoenix qualification gates with the open
+independent-compiler, OTP, networking, and runtime-optimization items so
+progress is measurable after each milestone rather than deferred until
+the end:
+
+1. **Closed-world config/module tracking + singleton-atom consumers (C5/C6):**
+   Finish `EXN-CONFIG-MODULE` (decision 0011) and C6 dispatch narrowing so
+   default-handler `Logger` startup (`{Logger.Formatter, %Logger.Formatter{}}`
+   vs `:logger_formatter`) compiles cleanly.
+2. **Rust-frontend Phoenix probe progress ratchet (interspersed gate):**
+   Switch the periodic Phoenix actor probe off the slow BEAM capture path
+   onto the independent Rust frontend and record remaining external call
+   counts, dynamic call sites, and the first stopping diagnostic after
+   each stdlib/OTP milestone.
+3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
+   Land default-handler `Logger` startup and `:logger` application spec,
+   application controller metadata (`:ets.lookup_element/4`, `:ets.match/2`),
+   `:persistent_term`, `:counters`, `:atomics`, `:gen_statem`, and Rust
+   Erlang-reader preprocessing for third-party dependencies (`telemetry`,
+   `ranch`).
+4. **Staged `--types gradual` with hot-path unboxed audit:**
+   Keep `--types strict` as the fast default (unboxed structs, known-key
+   maps including `assign/3`, fixed-width integers, zero-copy binaries).
+   Add `--types gradual` to box *only* sites where static inference cannot
+   prove a finite type (`conn.assigns`, `conn.private`, telemetry metadata,
+   decoded SQL/JSON rows), emitting a per-site fallback report and auditing
+   the HTTP/HEEx/Jason/Postgrex request path so hot paths stay unboxed.
+5. **Networking & TLS on Tokio actors:**
+   IPv4/IPv6 passive and active (`true`, `:once`, `N`, `false`) TCP/UDP,
+   `reuseaddr`, iodata sends, DNS lookups and `:inet` address parsing/formatting,
+   socket ownership transfer, socket options/buffers/linger/backlog/statistics,
+   `:erlang.decode_packet/3` (including HTTP/1.1 lines), TCP `:packet` framing,
+   `:file.sendfile/2,5`, and OTP-matching async TCP send queuing are now verified
+   against pinned OTP 28.5.0.8 (`31bcc589`..`28dcc080`). Native `:ssl` /
+   `:public_key` / `:crypto` TLS remains to be qualified.
+6. **Staged Phoenix `phx_new 1.8.17` acceptance + matched linear benchmarks:**
+   Qualify Stage A (Endpoint + Plug + HEEx + static assets over HTTP/1.1),
+   Stage B (Ecto + Postgrex against real disposable PostgreSQL), and
+   Stage C (WebSockets + PubSub + LiveView `/counter`). At each stage,
+   compare single-request latency, low-concurrency linear throughput,
+   cold startup, and artifact size against pinned BEAM alongside
+   `core_math_rs` and cursor/small-int emitter optimizations.
