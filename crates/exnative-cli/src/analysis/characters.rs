@@ -72,7 +72,7 @@ impl Analyzer<'_> {
                 let span = value.span.clone();
                 if !self.definitions.contains_key(&implementation) {
                     if module == "Regex" {
-                        return self.regex_string_chars_error(value);
+                        return self.string_chars_protocol_error(value);
                     }
                     return Err(self.reject(
                         "EXN-PROTOCOL",
@@ -92,9 +92,10 @@ impl Analyzer<'_> {
                 return Ok((ty, kind));
             }
             Some(Shape::Union(members))
-                if members
-                    .iter()
-                    .any(|ty| matches!(self.shapes.get(*ty), Some(Shape::Struct { .. }))) =>
+                if members.iter().any(|ty| {
+                    matches!(self.shapes.get(*ty), Some(Shape::Struct { .. }))
+                        || !self.is_builtin_string_chars(*ty)
+                }) && members.iter().any(|ty| self.can_string_chars(*ty)) =>
             {
                 return self.chars_variants(value, members.clone(), CharsMode::Required);
             }
@@ -140,7 +141,7 @@ impl Analyzer<'_> {
             };
             let input = projected(ty, vec![MatchStep::Variant(member)], "value");
             let (ty, kind) = match mode {
-                CharsMode::Required => self.string_chars(input)?,
+                CharsMode::Required => self.string_chars_member(input)?,
                 CharsMode::IfDefined => self.optional_string_chars(input)?,
                 CharsMode::Charlist => self.list_chars(input)?,
             };
@@ -161,5 +162,34 @@ impl Analyzer<'_> {
             });
         }
         Ok(self.case_expression(vec![value], clauses, false, MatchFailure::Unreachable))
+    }
+
+    fn is_builtin_string_chars(&self, ty: Type) -> bool {
+        matches!(
+            ty,
+            Type::Binary | Type::Atom(_) | Type::Integer | Type::Float
+        ) || (self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty))
+    }
+
+    fn can_string_chars(&self, ty: Type) -> bool {
+        if self.is_builtin_string_chars(ty) {
+            return true;
+        }
+        if let Some(Shape::Struct { module, .. }) = self.shapes.get(ty) {
+            let module = module.strip_prefix("Elixir.").unwrap_or(module);
+            let implementation = FunctionId::new(&format!("String.Chars.{module}"), "to_string", 1);
+            return module == "Regex" || self.definitions.contains_key(&implementation);
+        }
+        false
+    }
+
+    fn string_chars_member(&mut self, value: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
+        if self.can_string_chars(value.ty)
+            || matches!(self.shapes.get(value.ty), Some(Shape::Struct { .. }))
+        {
+            self.string_chars(value)
+        } else {
+            self.string_chars_protocol_error(value)
+        }
     }
 }

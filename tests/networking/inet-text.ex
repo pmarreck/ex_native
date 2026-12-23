@@ -284,6 +284,17 @@ defmodule NativeInetText do
     IO.puts(groups(strict_eight))
     # As a log line has it.
     IO.puts(written(eight) <> " and " <> written(strict_four))
+    IO.puts(to_string(:inet.ntoa(strict_four)))
+    IO.puts("v6=#{:inet.ntoa(eight)}")
+    IO.puts(direct_ntoa_error({999, 0, 0, 1}))
+  end
+
+  defp direct_ntoa_error(ip) do
+    try do
+      to_string(:inet.ntoa(ip))
+    rescue
+      error in Protocol.UndefinedError -> Exception.message(error)
+    end
   end
 
   defp written(ip), do: sentence(:inet.ntoa(ip))

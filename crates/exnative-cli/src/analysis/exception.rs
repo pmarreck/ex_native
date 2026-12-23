@@ -67,10 +67,30 @@ fn builtin_message(
                 "Integer"
             } else if value.1.is_float() {
                 "Float"
-            } else if value.1.is_binary() {
+            } else if value.1.is_bit_sequence() {
                 "BitString"
             } else {
-                return None;
+                match shapes.get(value.1) {
+                    Some(Shape::Tuple(_)) => "Tuple",
+                    Some(Shape::Map(..)) => "Map",
+                    Some(Shape::ActorPid) => "PID",
+                    Some(Shape::TcpSocket | Shape::UdpSocket) => "Port",
+                    Some(Shape::ActorReference | Shape::BinaryPatternReference) => "Reference",
+                    Some(
+                        Shape::Function { .. }
+                        | Shape::Closure { .. }
+                        | Shape::StreamIterate { .. }
+                        | Shape::StreamUnfold { .. }
+                        | Shape::StreamResource { .. },
+                    ) => "Function",
+                    Some(
+                        Shape::List(_)
+                        | Shape::ListPrefix { .. }
+                        | Shape::ImproperCons { .. }
+                        | Shape::ImproperList { .. },
+                    ) => "List",
+                    _ => return None,
+                }
             };
             (p.is_atom() && d.is_binary()).then_some(BuiltinMessage::Protocol {
                 protocol,
@@ -407,7 +427,7 @@ impl Analyzer<'_> {
         ))
     }
 
-    pub(super) fn regex_string_chars_error(
+    pub(super) fn string_chars_protocol_error(
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
