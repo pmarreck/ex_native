@@ -286,6 +286,38 @@ for ((s = 1; s <= workers; s++)); do
   printf '%s\n' "$s" >&3
 done
 
+# The scripts send a program's stderr to a file and compare without a message, so a
+# failure could end a job without a word. Bash sources this file in each script a job
+# starts. It prints the first command that failed and the files the script captured.
+cat >"$pool/report-failure" <<'REPORT'
+set -E
+report_failure() {
+  local status=$? command=$1 file
+  if [[ -e $EXN_FAILURE_REPORTED ]]; then return; fi
+  : >"$EXN_FAILURE_REPORTED"
+  printf 'FAILED with status %s in %s, line %s: %s\n' "$status" "$PWD" "$2" "${command:0:300}"
+  for file in expected actual stdout stderr; do
+    if [[ -s $file ]]; then printf -- '--- %s\n' "$file"; head -c 2000 "$file"; fi
+  done
+} >&2
+trap 'report_failure "$BASH_COMMAND" "$LINENO"' ERR
+REPORT
+# A program that fails with its message in a file only must still be reported.
+mkdir "$pool/control"
+printf '%s\n' '(' 'cd "$1"' 'if false; then :; fi' \
+  'bash -c "echo hidden cause >&2; exit 7" >actual 2>stderr' ')' >"$pool/control/silent.sh"
+if BASH_ENV="$pool/report-failure" EXN_FAILURE_REPORTED="$pool/control/reported" \
+  bash -euo pipefail "$pool/control/silent.sh" "$pool/control" >"$pool/control/log" 2>&1; then
+  echo 'the failing control passed' >&2
+  exit 1
+fi
+if [[ "$(grep -c '^FAILED with status 7 in ' "$pool/control/log")" != 1 ]] ||
+  ! grep -Fxq 'hidden cause' "$pool/control/log"; then
+  echo 'a silent failure was not reported:' >&2
+  cat "$pool/control/log" >&2
+  exit 1
+fi
+
 declare -a job_pids=()
 declare -a job_names=()
 run_parallel_job() {
@@ -303,6 +335,7 @@ run_parallel_job() {
     trap 'printf "%s\n" "$slot" >&3' EXIT
     cd "$job_dir"
     export EXN_INDEPENDENT_ARTIFACTS="$pool/slot-$slot/cargo-target"
+    export BASH_ENV="$pool/report-failure" EXN_FAILURE_REPORTED="$pool/$name.reported"
     "$@"
   ) >"$log" 2>&1 &
   job_pids+=("$!")
