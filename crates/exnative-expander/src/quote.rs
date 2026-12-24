@@ -39,12 +39,14 @@ const VALID_OPTS: &[&str] = &[
     "generated",
 ];
 
-/// A quote's line option: kept, dropped, or set to a line.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A quote's line option: kept, dropped, set to a constant line, or
+/// bound to a runtime expression.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Line {
     Keep,
     Drop,
     At(i64),
+    Expr(Term),
 }
 
 /// `quote` with `args`.
@@ -83,7 +85,7 @@ pub(crate) fn expand_quote(meta: &Term, args: &[Term], s: ExState, e: Env) -> Ex
         }
         _ => return invalid(),
     };
-    let (opts, s, e) = expand_opts(meta, "quote", VALID_OPTS, &opts, s, e)?;
+    let (opts, mut s, e) = expand_opts(meta, "quote", VALID_OPTS, &opts, s, e)?;
     let opts = list(&opts).unwrap_or_default().to_vec();
     let get = |name: &str| {
         opts.iter().find_map(|item| match item {
@@ -96,6 +98,7 @@ pub(crate) fn expand_quote(meta: &Term, args: &[Term], s: ExState, e: Env) -> Ex
         Some(_) => return unsupported("a quote whose :context is known only as it runs"),
         None => e.module.clone().unwrap_or_else(|| "Elixir".to_owned()),
     };
+    let mut dynamic_line: Option<(Term, Term)> = None;
     let (file, line) = if get("location").and_then(atom) == Some("keep") {
         (Some(e.file.clone()), Line::Keep)
     } else {
@@ -110,6 +113,33 @@ pub(crate) fn expand_quote(meta: &Term, args: &[Term], s: ExState, e: Env) -> Ex
             Some(Term::Atom(value)) if value == "true" => Line::Keep,
             Some(Term::Atom(value)) if value == "false" => Line::Drop,
             Some(Term::Integer(exnative_syntax::term::Integer::Small(line))) => Line::At(*line),
+            Some(expr) if e.context == Context::None => {
+                let version = s.version;
+                s.version += 1;
+                let var_key = ("line".to_owned(), ":elixir_quote".to_owned());
+                s.read.insert(var_key.clone(), version);
+                if let Some(write) = &mut s.write {
+                    write.insert(var_key, version);
+                }
+                let raw_var = Term::call(
+                    Term::atom("line"),
+                    Term::list(vec![Term::tuple(vec![
+                        Term::atom("generated"),
+                        Term::atom("true"),
+                    ])]),
+                    Term::atom("elixir_quote"),
+                );
+                let bound_var = Term::call(
+                    Term::atom("line"),
+                    Term::list(vec![
+                        Term::tuple(vec![Term::atom("version"), Term::int(version)]),
+                        Term::tuple(vec![Term::atom("generated"), Term::atom("true")]),
+                    ]),
+                    Term::atom("elixir_quote"),
+                );
+                dynamic_line = Some((bound_var, expr.clone()));
+                Line::Expr(raw_var)
+            }
             Some(_) => return unsupported("a quote whose :line is known only as it runs"),
         };
         (file, line)
@@ -200,11 +230,26 @@ pub(crate) fn expand_quote(meta: &Term, args: &[Term], s: ExState, e: Env) -> Ex
             Term::atom("validate_quote"),
         ]),
     );
-    Ok((
-        Term::call(dot, meta.clone(), Term::list(vec![quoted])),
-        s,
-        e,
-    ))
+    let validated = Term::call(dot, meta.clone(), Term::list(vec![quoted]));
+    let result = match dynamic_line {
+        Some((bound_var, expr)) => {
+            let bind = Term::call(
+                Term::atom("="),
+                Term::list(vec![Term::tuple(vec![
+                    Term::atom("generated"),
+                    Term::atom("true"),
+                ])]),
+                Term::list(vec![bound_var, expr]),
+            );
+            Term::call(
+                Term::atom("__block__"),
+                Term::list(vec![]),
+                Term::list(vec![bind, validated]),
+            )
+        }
+        None => validated,
+    };
+    Ok((result, s, e))
 }
 
 /// `{:{}, [], items}`: the code that builds a tuple of `items`.

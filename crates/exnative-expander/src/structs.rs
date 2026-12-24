@@ -37,6 +37,33 @@ pub enum Value {
 }
 
 impl Value {
+    pub(crate) fn to_eval_value(&self) -> Option<exnative_eval::Value> {
+        Some(match self {
+            Self::Atom(name) => exnative_eval::Value::atom(name),
+            Self::Int(n) => exnative_eval::Value::Int(*n),
+            Self::Bin(text) => exnative_eval::Value::Binary(text.as_bytes().to_vec()),
+            Self::List(items) => exnative_eval::Value::list(
+                items
+                    .iter()
+                    .map(Self::to_eval_value)
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            Self::Tuple(items) => exnative_eval::Value::tuple(
+                items
+                    .iter()
+                    .map(Self::to_eval_value)
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            Self::Map(pairs) => exnative_eval::Value::map(
+                pairs
+                    .iter()
+                    .map(|(k, v)| Some((k.to_eval_value()?, v.to_eval_value()?)))
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            Self::Fun(..) => return None,
+        })
+    }
+
     /// `elixir_quote:escape/3`: the value as code that builds it.
     pub fn escape(&self) -> Term {
         let empty = || Term::list(vec![]);
@@ -113,7 +140,9 @@ pub fn defaults(module: &str, given: &[&str], e: &Env) -> Expanded<Vec<Term>> {
     let fields: Vec<(String, bool, Term)> = match defstruct::fields(module, e) {
         Some(defined) => defined
             .into_iter()
-            .map(|(field, required, default)| Ok((field, required, attributes::quote(&default)?)))
+            .map(|(field, required, default)| {
+                Ok((field, required, attributes::quote_in(&default, e)?))
+            })
             .collect::<Expanded<_>>()?,
         None => match fields(module) {
             Some(fields) => fields
@@ -150,6 +179,20 @@ pub fn defaults(module: &str, given: &[&str], e: &Env) -> Expanded<Vec<Term>> {
         .into_iter()
         .map(|(field, _, value)| Term::Tuple(vec![Term::atom(&field), value]))
         .collect())
+}
+
+pub(crate) fn eval_default_struct(module: &str) -> Option<exnative_eval::Value> {
+    let idx = STRUCTS
+        .binary_search_by(|&(name, _)| name.as_bytes().cmp(module.as_bytes()))
+        .ok()?;
+    let mut entries = vec![(
+        exnative_eval::Value::atom("__struct__"),
+        exnative_eval::Value::atom(module),
+    )];
+    for &(field, _, ref default) in STRUCTS[idx].1 {
+        entries.push((exnative_eval::Value::atom(field), default.to_eval_value()?));
+    }
+    Some(exnative_eval::Value::map(entries))
 }
 
 #[cfg(test)]

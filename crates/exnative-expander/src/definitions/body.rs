@@ -13,14 +13,13 @@ use std::rc::Rc;
 
 use super::payload::payload;
 use super::{
-    Declaration, ExpandedModule, Implementation, do_block, exception, fragments, guards, protocol,
-    specs,
+    Declaration, ExpandedModule, Implementation, exception, fragments, guards, protocol, specs,
 };
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
 use crate::expand::expand;
-use crate::functions::{self, Definitions};
+use crate::functions::Definitions;
 use crate::meta::{self, atom, list, triple};
 use crate::modules_table::MODULES;
 use crate::state::{Env, ExState};
@@ -30,19 +29,8 @@ use crate::{
     quoted, raise, unsupported, worded,
 };
 
-/// The modules `check_module_availability/3` reserves: those named like
-/// the types of Elixir's protocols and `Elixir` itself.
-const RESERVED: &[&str] = &[
-    "Elixir.True",
-    "Elixir.False",
-    "Elixir.Nil",
-    "Elixir.Any",
-    "Elixir.BitString",
-    "Elixir.PID",
-    "Elixir.Reference",
-    "Elixir.Elixir",
-    "Elixir",
-];
+use super::RESERVED;
+use super::top_eval::{nested_module, store_clause as store};
 
 /// `elixir_module:compile/6` for a module defined at the top level: its
 /// body, then the payload of its debug info.
@@ -108,6 +96,7 @@ pub(super) fn compile(
     // order, their bodies expanding as they are.
     e.counter = Rc::new(Cell::new(0));
     e.body_bindings = Rc::default();
+    e.generated_defs = Rc::default();
     e.attributes = Rc::new(RefCell::new(Attributes::default()));
     if let Some(implementation) = implementation {
         implementation.validate(&e)?;
@@ -132,9 +121,11 @@ pub(super) fn compile(
             // compiled up to this point available to the code that runs now.
             match &mut step {
                 Step::Nested(_, env)
+                | Step::Protocol(_, env)
                 | Step::Define(_, env)
                 | Step::Guard(_, env)
-                | Step::Generated(_, env) => {
+                | Step::Generated(_, env)
+                | Step::Spec(_, _, env) => {
                     env.loaded = e.loaded.clone();
                     env.compiled = e.compiled.clone();
                 }
@@ -170,6 +161,17 @@ pub(super) fn compile(
                         }
                     }
                 }
+                Step::Protocol(contract, captured) => {
+                    let contract = Rc::new(contract);
+                    let built = contract.build(*captured, &e.compiled)?;
+                    Rc::make_mut(&mut e.protocols).insert(built.name.clone(), contract);
+                    Rc::make_mut(&mut e.loaded).insert(built.name.clone(), built.exports.clone());
+                    if let Ok(payload) = &built.payload {
+                        Rc::make_mut(&mut e.compiled)
+                            .insert(built.name.clone(), Rc::new(payload.clone()));
+                    }
+                    modules.push(built);
+                }
                 Step::Override(at, value) => {
                     let declaration = super::overridable::evaluate(module, &e, &value)?;
                     let keys = declaration.keys(&at, &e, &definitions)?;
@@ -180,6 +182,13 @@ pub(super) fn compile(
                 Step::Eval(value) => {
                     if let Err(stop) = attributes::run(module, &e, &value) {
                         return unsupported(format!("a module expression stopped: {stop:?}"));
+                    }
+                    let generated = std::mem::take(&mut e.generated_defs.borrow_mut().forms);
+                    for (env_id, form) in generated {
+                        let mut def_env = e.generated_defs.borrow().envs[env_id].clone();
+                        def_env.loaded = e.loaded.clone();
+                        def_env.compiled = e.compiled.clone();
+                        store(&form, &def_env, &mut definitions)?;
                     }
                 }
                 Step::Set { name, value, .. } if name == "before_compile" => {
@@ -224,6 +233,11 @@ pub(super) fn compile(
                 Step::Generated(value, def_env) => {
                     for form in fragments::evaluate(module, &e, &value)? {
                         store(&form, &def_env, &mut definitions)?;
+                    }
+                }
+                Step::Spec(name, value, spec_env) => {
+                    for form in fragments::evaluate(module, &e, &value)? {
+                        specs.add(&name, &form, &spec_env)?;
                     }
                 }
                 Step::Conditional(conditional) => {
@@ -291,9 +305,11 @@ enum Step {
         line: i64,
     },
     Nested(Declaration, Box<Env>),
+    Protocol(protocol::Contract, Box<Env>),
     Define(Term, Box<Env>),
     Guard(Term, Box<Env>),
     Generated(Term, Box<Env>),
+    Spec(String, Term, Box<Env>),
     Comprehension(Term, Vec<Env>),
     /// Expanded fields and, for defexception, the macro invocation counter.
     Struct {
@@ -309,19 +325,6 @@ fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
     captured.line = meta::line(form_meta);
     captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
     Step::Nested(declaration, Box::new(captured))
-}
-
-fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Expanded<()> {
-    let clause = kernel_macros::function_clause(form, env)?;
-    functions::store_definition(
-        clause.kind,
-        &clause.head,
-        clause.body,
-        &clause.env,
-        definitions,
-    )?;
-    env.attributes.borrow_mut().consume_doc();
-    Ok(())
 }
 
 fn collect(
@@ -386,6 +389,23 @@ fn collect(
                 (s, e) = (next_s, next_e);
                 steps.push(Step::Override(at.clone(), value));
             }
+            Some((Term::Atom(name), form_meta, args)) if name == "defprotocol" => {
+                let (contract, short) = protocol::Contract::read_nested(
+                    module,
+                    form_meta,
+                    list(args).unwrap_or_default(),
+                    &e,
+                )?;
+                e.counter.set(e.counter.get() + 1);
+                if let Some(part) = short {
+                    let key = format!("Elixir.{part}");
+                    e.aliases.retain(|(n, _)| *n != key);
+                    e.aliases.push((key, contract.name.clone()));
+                }
+                let mut captured = e.clone();
+                captured.line = meta::line(form_meta);
+                steps.push(Step::Protocol(contract, Box::new(captured)));
+            }
             Some((Term::Atom(name), form_meta, args)) if name == "defimpl" => {
                 let declarations =
                     protocol::declarations(form_meta, list(args).unwrap_or_default(), &e)?;
@@ -395,40 +415,8 @@ fn collect(
                 }
             }
             Some((Term::Atom(name), form_meta, args)) if name == "defmodule" => {
-                let Some([alias, options]) = list(args) else {
-                    return unsupported("a nested module without a body");
-                };
-                let Some(child_body) = do_block(options) else {
-                    return unsupported("options on a nested module");
-                };
-                let Some((head, _, parts)) = triple(alias) else {
-                    return unsupported("a nested module with a computed name");
-                };
-                let Some([Term::Atom(part)]) = list(parts) else {
-                    return unsupported("a nested module without a simple alias");
-                };
-                if atom(head) != Some("__aliases__") || part == "Elixir" {
-                    return unsupported("a nested module without a relative alias");
-                }
-                let child = format!("{module}.{part}");
-                let child_meta = kernel_macros::defmodule(alias, &e);
-                e.counter.set(e.counter.get() + 1);
-                e.context_modules.insert(0, child.clone());
-                steps.push(nested(
-                    Declaration {
-                        meta: child_meta,
-                        module: child.clone(),
-                        body: child_body.clone(),
-                        implementation: None,
-                    },
-                    form_meta,
-                    &e,
-                ));
-                // The declaration implicitly aliases its child in the
-                // parent. The alias does not warn when it goes unused.
-                let key = format!("Elixir.{part}");
-                e.aliases.retain(|(name, _)| *name != key);
-                e.aliases.push((key, child));
+                let decl = nested_module(module, args, &mut e)?;
+                steps.push(nested(decl, form_meta, &e));
             }
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
                 let def_env = Box::new(kernel_macros::capture_definition(name, args, &e));
@@ -475,7 +463,14 @@ fn collect(
                 let (name, value) = match at_macro::at(args, &e)? {
                     At::Spec { name, value } => {
                         e.counter.set(e.counter.get() + 1);
-                        specs.add(name, value, &e)?;
+                        if kernel_macros::has_fragment(value) {
+                            let template = Term::list(vec![fragments::template(value)?]);
+                            let (expanded, next_s, next_e) = expand(&template, s, e)?;
+                            (s, e) = (next_s, next_e);
+                            steps.push(Step::Spec(name.to_owned(), expanded, Box::new(e.clone())));
+                        } else {
+                            specs.add(name, value, &e)?;
+                        }
                         continue;
                     }
                     At::Read { .. } => {

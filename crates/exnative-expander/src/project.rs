@@ -76,6 +76,13 @@ fn collect_declared_modules(
                 }
             }
         }
+        "for" => {
+            if let Some(opts) = args.last()
+                && let Some(branch) = crate::meta::get(opts, "do")
+            {
+                collect_declared_modules(branch, prefix, out, incomplete);
+            }
+        }
         "defmodule" | "defprotocol" => {
             let Some([alias, opts]) = args.get(..2) else {
                 return;

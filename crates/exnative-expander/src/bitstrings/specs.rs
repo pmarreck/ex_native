@@ -56,8 +56,21 @@ pub(super) fn expand_specs(
     unpack_specs(info, &mut items);
     // `expand_each_spec/6`: Elixir logs each specification it cannot
     // read and goes on without it.
-    for item in items {
-        let Some((Term::Atom(name), _, args)) = triple(&item) else {
+    let mut index = 0;
+    let mut expansions = 0usize;
+    while index < items.len() {
+        let item = items[index].clone();
+        index += 1;
+        let Some((Term::Atom(name), item_meta, args)) = triple(&item) else {
+            if expansions < 64
+                && let Some(expanded) = crate::macro_expand::once(&item, &e)?
+            {
+                expansions += 1;
+                let mut more = Vec::new();
+                unpack_specs(&expanded, &mut more);
+                items.splice(index..index, more);
+                continue;
+            }
             function_error(
                 meta,
                 &e,
@@ -79,8 +92,24 @@ pub(super) fn expand_specs(
                 file_warn(meta, &e, Reason::UnknownBittype, message);
             }
             // A name no macro defines; one of Kernel's would expand.
-            if kernel::contains(kernel::KERNEL_MACROS, name, args.map_or(0, <[Term]>::len)) {
+            if name != "@"
+                && kernel::contains(kernel::KERNEL_MACROS, name, args.map_or(0, <[Term]>::len))
+            {
                 return unsupported(format!("the bitstring type {name}, a macro"));
+            }
+            let call = if args.is_none() {
+                Term::call(Term::atom(name), item_meta.clone(), Term::list(vec![]))
+            } else {
+                item.clone()
+            };
+            if expansions < 64
+                && let Some(expanded) = crate::macro_expand::once(&call, &e)?
+            {
+                expansions += 1;
+                let mut more = Vec::new();
+                unpack_specs(&expanded, &mut more);
+                items.splice(index..index, more);
+                continue;
             }
             function_error(
                 meta,

@@ -340,17 +340,19 @@ impl Quote {
     /// set, or kept with the file as `keep`, and `generated` added.
     fn meta(&self, node_meta: &Term) -> Term {
         let node_meta = meta::delete(node_meta, "column");
-        let kept = match (&self.file, self.line) {
+        let kept = match (&self.file, &self.line) {
             (None, Line::Keep) => node_meta,
             (None, Line::Drop) => meta::delete(&node_meta, "line"),
-            (None, Line::At(line)) => keystore(&node_meta, "line", Term::int(line)),
+            (None, Line::At(line)) => keystore(&node_meta, "line", Term::int(*line)),
+            (None, Line::Expr(expr)) => keystore(&node_meta, "line", expr.clone()),
             (Some(file), line) => {
                 let at = match line {
                     Line::Keep => meta::get(&node_meta, "line")
                         .cloned()
                         .unwrap_or(Term::int(0)),
                     Line::Drop => Term::int(0),
-                    Line::At(line) => Term::int(line),
+                    Line::At(line) => Term::int(*line),
+                    Line::Expr(expr) => expr.clone(),
                 };
                 let keep = Term::tuple(vec![Term::binary(file), at]);
                 meta::prepend(&meta::delete(&node_meta, "line"), "keep", keep)

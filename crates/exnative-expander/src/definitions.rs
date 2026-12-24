@@ -15,13 +15,14 @@
 mod body;
 mod callbacks;
 mod exception;
-mod fragments;
+pub(crate) mod fragments;
 mod guards;
 pub(crate) mod overridable;
 mod payload;
 pub(crate) use payload::entries;
 mod protocol;
 mod specs;
+mod top_eval;
 
 use body::compile;
 pub(crate) use protocol::Contract;
@@ -70,6 +71,20 @@ pub enum Expansion {
     },
     Rejected(Rejection),
 }
+
+/// The modules `check_module_availability/3` reserves: those named like
+/// the types of Elixir's protocols and `Elixir` itself.
+const RESERVED: &[&str] = &[
+    "Elixir.True",
+    "Elixir.False",
+    "Elixir.Nil",
+    "Elixir.Any",
+    "Elixir.BitString",
+    "Elixir.PID",
+    "Elixir.Reference",
+    "Elixir.Elixir",
+    "Elixir",
+];
 
 /// Why Elixir rejects a file: the errors it reports, in order, and the
 /// exception it raised to stop, when that is not the `CompileError` its
@@ -198,9 +213,13 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
             return Ok(Expansion::Rejected(rejection));
         }
         // A declaration can compile nested modules before its own.
-        for done in &modules[start..] {
+        for (offset, done) in modules[start..].iter().enumerate() {
             if let Ok(payload) = &done.payload {
                 compiled.insert(done.name.clone(), Rc::new(payload.clone()));
+            }
+            if let Some(contract) = &done.protocol {
+                Rc::make_mut(&mut available).insert(done.name.clone(), contract.clone());
+                protocols.insert(done.name.clone(), (start + offset, top.clone()));
             }
         }
         // Later attributes may evaluate the protocol immediately. Update
@@ -305,7 +324,30 @@ fn top_level(
             Err(unsupported) => Err(unsupported),
         };
     }
-    let Some((Term::Atom(name), meta, args)) = triple(form) else {
+    let Some((head, meta, args)) = triple(form) else {
+        return unsupported("a top-level form that is not a defmodule or a directive");
+    };
+    if triple(head).is_some_and(|(dot, _, _)| atom(dot) == Some(".")) {
+        for (module, body, line) in top_eval::eval_remote(form, s, top)? {
+            top.context_modules.insert(0, module.clone());
+            let mut e = top.clone();
+            e.line = line;
+            e.counter = Rc::new(Cell::new(0));
+            e.errors = Rc::new(RefCell::new(Vec::new()));
+            e.imported = Rc::new(RefCell::new(BTreeMap::new()));
+            pending.push(Pending::Module(
+                Declaration {
+                    meta: Term::keywords(vec![("line", Term::int(line))]),
+                    module,
+                    body,
+                    implementation: None,
+                },
+                e,
+            ));
+        }
+        return Ok(None);
+    }
+    let Term::Atom(name) = head else {
         return unsupported("a top-level form that is not a defmodule or a directive");
     };
     let args = list(args).unwrap_or_default();
@@ -324,6 +366,15 @@ fn top_level(
                 }
             }
             Ok(None)
+        }
+        "=" if args.len() == 2 => {
+            top_eval::bind(form, s, top)?;
+            Ok(None)
+        }
+        "for" if !args.is_empty() => {
+            top_eval::comprehension(args, s, top, &mut |branch, ls, lt| {
+                top_level(branch, false, ls, lt, pending)
+            })
         }
         "if" | "unless" => {
             let [cond, opts] = args else {
@@ -399,7 +450,10 @@ fn top_level(
             if fast {
                 top.context_modules.clear();
             }
-            for declaration in declarations {
+            for mut declaration in declarations {
+                if !top.body_bindings.borrow().is_empty() {
+                    declaration.body = top_eval::substitute_unquotes(&declaration.body, s, top)?;
+                }
                 // Protocol implementations are created when the body runs.
                 // Only defmodule adds a name to the lexical context.
                 if declaration.implementation.is_none() {
@@ -431,7 +485,14 @@ fn module_name(alias: &Term, e: &Env) -> Expanded<String> {
                     }
                 }
             }
-            _ => unsupported("a module named by an expression"),
+            _ => {
+                if let Some(var) = top_eval::is_top_var(alias)
+                    && let Some(module) = top_eval::lookup_atom(var, e)
+                {
+                    return Ok(module);
+                }
+                unsupported("a module named by an expression")
+            }
         },
     }
 }

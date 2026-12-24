@@ -278,6 +278,13 @@ fn capture_import(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expan
                 s,
                 e,
             },
+            Import::Defined { receiver, .. }
+                if receiver == "Elixir.Kernel"
+                    && let Some(fun) =
+                        crate::kernel_macros::capture_macro(name, arity, import_meta) =>
+            {
+                Captured::Expand(fun, s, e)
+            }
             Import::Macro { .. } | Import::Defined { .. } => {
                 return unsupported("a capture of a macro, which is an error");
             }
@@ -337,6 +344,12 @@ fn capture_require(expr: &Term, s: ExState, e: Env, args_type: ArgsType) -> Expa
     if args_type != ArgsType::NonSequential {
         match &left {
             Term::Atom(receiver) => {
+                if receiver == "Elixir.Kernel"
+                    && let Some(fun) =
+                        crate::kernel_macros::capture_macro(right, arity, require_meta)
+                {
+                    return Ok(Captured::Expand(fun, se, ee));
+                }
                 let (module, function) =
                     dispatch_require(require_meta, receiver, right, arity, &ee)?;
                 return Ok(Captured::Remote {

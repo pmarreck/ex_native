@@ -10,9 +10,74 @@ use crate::quote::brace;
 use crate::state::Env;
 use crate::{Expanded, unsupported};
 
+/// A `def`/`defp`/`defmacro`/`defmacrop` called inside a module-body expression
+/// (`Enum.reduce`, `Enum.each`, `for` with `case`, etc.): expand its unquoted
+/// template in the current lexical scope and emit a host call that records the
+/// resulting definition as the expression executes.
+pub(crate) fn expand_in_code(
+    name: &str,
+    meta: &Term,
+    args: &[Term],
+    s: crate::state::ExState,
+    e: Env,
+) -> Expanded<crate::expand::Out> {
+    let Some(module) = e.module.clone() else {
+        return unsupported(format!("a call to the macro Kernel.{name}/{}", args.len()));
+    };
+    let args_term = Term::list(args.to_vec());
+    let form = Term::call(Term::atom(name), meta.clone(), args_term.clone());
+    let def_env = kernel_macros::capture_definition(name, &args_term, &e);
+    let env_id = {
+        let mut defs = e.generated_defs.borrow_mut();
+        let id = defs.envs.len();
+        defs.envs.push(def_env);
+        id
+    };
+    let tmpl = template(&form)?;
+    let (expanded_tmpl, s, e) = crate::expand::expand(&tmpl, s, e)?;
+    let at_line = Term::keywords(vec![("line", Term::int(crate::meta::line(meta)))]);
+    let dot = Term::call(
+        Term::atom("."),
+        at_line.clone(),
+        Term::list(vec![
+            Term::atom("Elixir.ExNative.Module"),
+            Term::atom("__store_definition__"),
+        ]),
+    );
+    let call = Term::call(
+        dot,
+        at_line,
+        Term::list(vec![
+            Term::atom(&module),
+            Term::int(env_id as i64),
+            expanded_tmpl,
+        ]),
+    );
+    Ok((call, s, e))
+}
+
 /// Code building a definition from the module's values. A nested quote
 /// retains its own unquotes for the function or macro that executes it.
 pub(super) fn template(form: &Term) -> Expanded<Term> {
+    if let Some((head, call_meta, call_args)) = triple(form)
+        && let Some((dot_head, _, dot_unq_args)) = triple(head)
+        && let Some((Term::Atom(dot), dot_meta, dot_parts)) = triple(dot_head)
+        && dot == "."
+        && let Some([left, Term::Atom(right)]) = list(dot_parts)
+        && right == "unquote"
+        && let Some([name_expr]) = list(dot_unq_args)
+    {
+        let dot_call = brace(vec![
+            Term::atom("."),
+            attributes::quote(dot_meta)?,
+            Term::list(vec![template(left)?, name_expr.clone()]),
+        ]);
+        return Ok(brace(vec![
+            dot_call,
+            attributes::quote(call_meta)?,
+            template(call_args)?,
+        ]));
+    }
     if let Some((head @ Term::Atom(name), meta, args)) = triple(form)
         && let Some(args) = list(args)
     {

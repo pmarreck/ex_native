@@ -127,7 +127,7 @@ pub fn expand_struct(meta: &Term, left: &Term, right: &Term, s: ExState, e: Env)
         None => return file_error(meta, worded("non_map_after_struct", non_map())),
     };
     assert_struct_keys(meta, &assocs, &ee)?;
-    if ee.function.is_none() {
+    if ee.function.is_none() && matches!(ee.library.host, crate::library::HostModules::Elixir(_)) {
         return unsupported("a struct outside a function, whose keys Elixir checks");
     }
     Ok((node(name, map), se, ee))

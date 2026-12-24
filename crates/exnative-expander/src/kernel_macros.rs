@@ -192,6 +192,50 @@ pub(crate) fn has_fragment(term: &Term) -> bool {
     }
 }
 
+/// Expand a capture `&name/arity` of a pure Kernel macro (such as
+/// `&to_string/1`, `&is_nil/1`, or `&!/1`) into an anonymous function
+/// `fn x0, ... -> name(x0, ...) end` so the ordinary macro expander runs.
+pub(crate) fn capture_macro(name: &str, arity: usize, meta: &Term) -> Option<Term> {
+    if !matches!(
+        (name, arity),
+        ("to_string", 1)
+            | ("to_charlist", 1)
+            | ("to_char_list", 1)
+            | ("is_nil", 1)
+            | ("!", 1)
+            | ("<>", 2)
+            | ("&&", 2)
+            | ("||", 2)
+            | ("and", 2)
+            | ("or", 2)
+            | ("in", 2)
+            | ("is_struct", 1 | 2)
+            | ("is_exception", 1 | 2)
+    ) {
+        return None;
+    }
+    let params: Vec<Term> = (0..arity)
+        .map(|i| {
+            Term::call(
+                Term::atom(&format!("x{i}")),
+                meta.clone(),
+                Term::atom("nil"),
+            )
+        })
+        .collect();
+    let body = Term::call(Term::atom(name), meta.clone(), Term::list(params.clone()));
+    let arrow = Term::call(
+        Term::atom("->"),
+        meta.clone(),
+        Term::list(vec![Term::list(params), body]),
+    );
+    Some(Term::call(
+        Term::atom("fn"),
+        meta.clone(),
+        Term::list(vec![arrow]),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

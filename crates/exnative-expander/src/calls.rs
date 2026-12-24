@@ -56,6 +56,22 @@ pub(crate) fn expand_local_call(
         return file_error(meta, worded("op_ambiguity", message));
     }
     let arity = args.len();
+    if e.module.is_some()
+        && e.function.is_none()
+        && e.context == Context::None
+        && crate::kernel_macros::defines_function(name)
+        && matches!(arity, 1 | 2)
+        && !macros::is_local_macro(name, arity, &e)
+        && e.macros.iter().any(|(m, list)| {
+            m == "Elixir.Kernel" && list.iter().any(|(n, a)| n == name && *a == arity)
+        })
+        && !e
+            .functions
+            .iter()
+            .any(|(_, list)| list.iter().any(|(n, a)| n == name && *a == arity))
+    {
+        return crate::definitions::fragments::expand_in_code(name, meta, args, s, e);
+    }
     let import = match dispatch::dispatch_quoted(meta, name, arity, &e) {
         Some(import) => import?,
         None => {

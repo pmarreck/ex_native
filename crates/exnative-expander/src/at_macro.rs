@@ -137,7 +137,14 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
     if !function
         && matches!(
             name.as_str(),
-            "doc" | "typedoc" | "deprecated" | "dialyzer" | "vsn" | "behavior" | "before_compile"
+            "doc"
+                | "typedoc"
+                | "deprecated"
+                | "dialyzer"
+                | "vsn"
+                | "behavior"
+                | "derive"
+                | "before_compile"
         )
         && let Some([value]) = list(rest)
     {
@@ -197,6 +204,9 @@ pub(crate) fn expand_call(meta: &Term, args: &[Term], s: ExState, e: Env) -> Exp
             return Ok((Term::call(dot, at_line, Term::list(call_args)), s, e));
         }
         At::Spec { .. } => {
+            if e.module.is_some() && e.function.is_none() && e.loader.is_some() {
+                return Ok((Term::atom("ok"), s, e));
+            }
             return unsupported("a typespec attribute set within code, outside the module's body");
         }
     };

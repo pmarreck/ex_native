@@ -56,7 +56,7 @@ defp comparison?(op), do: :lists.member(op, [:==, :!=, :===, :!==, :<, :>, :<=, 
 
 # Calls that may return a boolean, whose negation no case has compared.
 defp boolean_call?(op) when :erlang.is_atom(op) do
-  case :lists.member(op, [:and, :or, :not, :in, :&&, :||]) do
+  case :lists.member(op, [:and, :or, :not, :in]) do
     true -> true
     false -> type_check?(:erlang.atom_to_binary(op))
   end
@@ -417,9 +417,16 @@ end
 defmacro left in {:.., _, [first, last]} do
   first = Macro.expand(first, __CALLER__)
   last = Macro.expand(last, __CALLER__)
-  case integers?([first, last]) do
-    true -> in_range(context(__CALLER__), left, integer(first), integer(last))
-    false -> unverified({:in, :range, first, last})
+  case {context(__CALLER__), integers?([first, last])} do
+    {ctx, true} ->
+      in_range(ctx, left, integer(first), integer(last))
+
+    {nil, false} ->
+      range_expr = {{:., [], [Range, :new]}, [], [first, last]}
+      {{:., [], [Enum, :__in__]}, [], [left, range_expr]}
+
+    _ ->
+      unverified({:in, :range, first, last})
   end
 end
 
@@ -444,6 +451,15 @@ end
 defp membership(nil, left, {name, _, _} = right)
      when :erlang.is_atom(name) and :erlang."=/="(name, :%) do
   {{:., [], [Enum, :__in__]}, [], [left, right]}
+end
+
+defp membership(context, left, {:%{}, _, [__struct__: Range, first: first, last: last, step: step]})
+     when :erlang.is_integer(first) and :erlang.is_integer(last) and :erlang.is_integer(step) do
+  case {step, :erlang.>(first, last)} do
+    {1, false} -> in_range(context, left, first, last)
+    {s, true} when :erlang."=:="(s, :erlang.-(1)) -> in_range(context, left, first, last)
+    _ -> unverified({:in, context, :stepped_range, first, last, step})
+  end
 end
 
 defp membership(context, _left, right), do: unverified({:in, context, right})
@@ -546,6 +562,8 @@ defp raised_exception(message, caller) do
     {nil, module} when :erlang.is_atom(module) -> exception(module, [])
     {nil, {:%, _, _}} -> {{:., [], [Kernel.Utils, :raise]}, [], [message]}
     {nil, {name, _, args}} when :erlang.is_atom(name) and :erlang.is_list(args) ->
+      {{:., [], [Kernel.Utils, :raise]}, [], [message]}
+    {nil, {{:., _, _}, _, args}} when :erlang.is_list(args) ->
       {{:., [], [Kernel.Utils, :raise]}, [], [message]}
     {nil, {name, _, context}} when :erlang.is_atom(name) and :erlang.is_atom(context) ->
       {{:., [], [Kernel.Utils, :raise]}, [], [message]}

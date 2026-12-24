@@ -21,7 +21,9 @@
 //! At the module's end, an attribute set and never used warns, and
 //! `@compile`'s values become the payload's `compile_opts`.
 
+pub(crate) mod eex;
 mod module;
+pub(crate) mod record;
 use module::Module;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -141,7 +143,7 @@ impl Attributes {
                 _ => None,
             })
             .collect();
-        if unused.len() > 1 {
+        if unused.len() > 1 && e.loader.is_none() {
             warnings::unsupported(
                 e,
                 "a module's unused attributes, which Elixir orders by its hash of their names",
@@ -269,6 +271,14 @@ impl Attributes {
             self.implicit(name, term);
             return Ok(());
         }
+        if name == "derive" {
+            validate_derive(&term)?;
+            self.accumulated
+                .entry("derive".to_owned())
+                .or_default()
+                .push(term);
+            return Ok(());
+        }
         if name == "external_resource" && !matches!(term, Term::Binary(_)) {
             return unsupported("a non-binary @external_resource");
         }
@@ -303,6 +313,31 @@ impl Attributes {
     }
 }
 
+fn validate_derive(term: &Term) -> Expanded<()> {
+    match term {
+        Term::List { items, tail: None } => {
+            for item in items {
+                validate_derive(item)?;
+            }
+            Ok(())
+        }
+        Term::Atom(protocol) if protocol == "Elixir.Inspect" => Ok(()),
+        Term::Tuple(parts)
+            if parts.len() == 2 && matches!(&parts[0], Term::Atom(p) if p == "Elixir.Inspect") =>
+        {
+            Ok(())
+        }
+        Term::Atom(protocol) => unsupported(format!("@derive for protocol {protocol}")),
+        Term::Tuple(parts)
+            if parts.len() == 2
+                && let Term::Atom(protocol) = &parts[0] =>
+        {
+            unsupported(format!("@derive for protocol {protocol}"))
+        }
+        _ => unsupported("an invalid @derive declaration"),
+    }
+}
+
 /// Compile-time module services shared by the evaluator and macros,
 /// using the definitions available at the point where they execute.
 pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
@@ -311,8 +346,11 @@ pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
         loader: e.loader.clone(),
         host: e.host.clone(),
         name: module.to_owned(),
+        file: e.file.clone(),
         attributes: Rc::clone(&e.attributes),
         defined: Rc::clone(&e.defined),
+        generated_defs: Rc::clone(&e.generated_defs),
+        created_modules: Rc::clone(&e.created_modules),
         loaded: Rc::clone(&e.loaded),
         queries: e.queries.clone(),
         settings: e.settings.clone(),
@@ -326,6 +364,10 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
         .library
         .program()
         .with_lazy_modules(Rc::clone(&e.compiled))
+        .with_deterministic_map_order(!matches!(
+            e.library.host,
+            crate::library::HostModules::Elixir(_)
+        ))
         .with_host(host(module, e));
     evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())
 }
@@ -333,6 +375,7 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
 /// `Macro.escape(value, generated: true)`: the code that builds `value`,
 /// its outermost node marked generated. Range uses the ordinary map
 /// representation. Other structs may provide their own escape function.
+#[cfg(test)]
 pub(crate) fn escape(value: &Term) -> Expanded<Term> {
     generated(quote(value)?)
 }
@@ -340,18 +383,13 @@ pub(crate) fn escape(value: &Term) -> Expanded<Term> {
 /// A project struct with no custom escape function has the ordinary
 /// map representation. Unknown tags can still have a custom escape.
 pub(crate) fn escape_in(value: &Term, e: &Env) -> Expanded<Term> {
-    if let Term::Map(entries) = value
-        && let Some(Term::Atom(module)) = entries
-            .iter()
-            .find_map(|(key, value)| (meta::atom(key) == Some("__struct__")).then_some(value))
-        && let Some(Some(exports)) = e.loaded.get(module)
-        && !exports
-            .iter()
-            .any(|(name, arity)| name == "__escape__" && *arity == 1)
-    {
-        return generated(quote_term(value, true)?);
-    }
-    escape(value)
+    generated(quote_in(value, e)?)
+}
+
+/// Like `quote`, also escaping nested project structs that define no
+/// custom `__escape__/1`.
+pub(crate) fn quote_in(value: &Term, e: &Env) -> Expanded<Term> {
+    quote_term(value, Some(e))
 }
 
 fn generated(quoted: Term) -> Expanded<Term> {
@@ -366,18 +404,25 @@ fn generated(quoted: Term) -> Expanded<Term> {
 
 /// `do_escape/2`.
 pub fn quote(value: &Term) -> Expanded<Term> {
-    quote_term(value, false)
+    quote_term(value, None)
 }
 
-fn quote_term(value: &Term, ordinary_struct: bool) -> Expanded<Term> {
+fn quote_term(value: &Term, env: Option<&Env>) -> Expanded<Term> {
     let node = |name: &str, args: Vec<Term>| {
         Term::call(Term::atom(name), Term::list(vec![]), Term::list(args))
     };
     Ok(match value {
-        Term::Tuple(items) if items.len() == 2 => {
-            Term::tuple(vec![quote(&items[0])?, quote(&items[1])?])
-        }
-        Term::Tuple(items) => node("{}", items.iter().map(quote).collect::<Expanded<_>>()?),
+        Term::Tuple(items) if items.len() == 2 => Term::tuple(vec![
+            quote_term(&items[0], env)?,
+            quote_term(&items[1], env)?,
+        ]),
+        Term::Tuple(items) => node(
+            "{}",
+            items
+                .iter()
+                .map(|item| quote_term(item, env))
+                .collect::<Expanded<_>>()?,
+        ),
         Term::BitBinary { bytes, bits } => {
             let size = i64::from(*bits);
             let total = (bytes.len() - 1) * 8 + usize::from(*bits);
@@ -409,15 +454,31 @@ fn quote_term(value: &Term, ordinary_struct: bool) -> Expanded<Term> {
             )
         }
         Term::Map(entries) => {
-            if !ordinary_struct
-                && entries.iter().any(|(key, value)| {
-                    matches!(key, Term::Atom(name) if name == "__struct__")
-                        && matches!(value, Term::Atom(module) if module != "Elixir.Range")
-                })
+            if let Some(Term::Atom(module)) = entries
+                .iter()
+                .find_map(|(key, value)| (meta::atom(key) == Some("__struct__")).then_some(value))
+                && module != "Elixir.Range"
             {
-                return unsupported(
-                    "an attribute whose value is a struct, which may escape itself",
-                );
+                let ordinary = matches!(
+                    module.as_str(),
+                    "Elixir.MapSet"
+                        | "Elixir.URI"
+                        | "Elixir.Version"
+                        | "Elixir.Date"
+                        | "Elixir.Time"
+                        | "Elixir.NaiveDateTime"
+                        | "Elixir.DateTime"
+                        | "Elixir.Duration"
+                ) || env.is_some_and(|e| {
+                    matches!(e.loaded.get(module), Some(Some(exports)) if !exports
+                        .iter()
+                        .any(|(name, arity)| name == "__escape__" && *arity == 1))
+                });
+                if !ordinary {
+                    return unsupported(
+                        "an attribute whose value is a struct, which may escape itself",
+                    );
+                }
             }
             let mut pairs = entries
                 .iter()
@@ -429,15 +490,23 @@ fn quote_term(value: &Term, ordinary_struct: bool) -> Expanded<Term> {
             pairs.sort_by(|(a, ..), (b, ..)| compare(a, b));
             let pairs = pairs
                 .into_iter()
-                .map(|(_, key, value)| Ok(Term::tuple(vec![quote(key)?, quote(value)?])))
+                .map(|(_, key, value)| {
+                    Ok(Term::tuple(vec![
+                        quote_term(key, env)?,
+                        quote_term(value, env)?,
+                    ]))
+                })
                 .collect::<Expanded<Vec<_>>>()?;
             node("%{}", pairs)
         }
         Term::List { items, tail } => {
-            let mut quoted = items.iter().map(quote).collect::<Expanded<Vec<_>>>()?;
+            let mut quoted = items
+                .iter()
+                .map(|item| quote_term(item, env))
+                .collect::<Expanded<Vec<_>>>()?;
             if let Some(tail) = tail {
                 let last = quoted.pop().unwrap_or_else(|| Term::list(vec![]));
-                quoted.push(node("|", vec![last, quote(tail)?]));
+                quoted.push(node("|", vec![last, quote_term(tail, env)?]));
             }
             Term::list(quoted)
         }

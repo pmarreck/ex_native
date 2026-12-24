@@ -15,15 +15,22 @@ pub(super) struct Exception {
 }
 
 pub(super) fn fields(fields: &Term) -> Expanded<Term> {
-    let Some(items) = list(fields) else {
-        return unsupported("defexception with a computed field list");
-    };
-    let mut all = vec![Term::tuple(vec![
-        Term::atom("__exception__"),
-        Term::atom("true"),
-    ])];
-    all.extend_from_slice(items);
-    Ok(Term::list(all))
+    let flag = Term::tuple(vec![Term::atom("__exception__"), Term::atom("true")]);
+    if let Some(items) = list(fields) {
+        let mut all = vec![flag];
+        all.extend_from_slice(items);
+        return Ok(Term::list(all));
+    }
+    let dot = Term::call(
+        Term::atom("."),
+        Term::list(vec![]),
+        Term::list(vec![Term::atom("erlang"), Term::atom("++")]),
+    );
+    Ok(Term::call(
+        dot,
+        Term::list(vec![]),
+        Term::list(vec![Term::list(vec![flag]), fields.clone()]),
+    ))
 }
 
 fn kernel() -> Term {

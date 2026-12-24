@@ -73,7 +73,7 @@ pub(crate) fn define(
         ("line", Term::int(line)),
         ("context", Term::atom("Elixir.Kernel")),
     ]);
-    let defaults = escaped(module, &fields)?;
+    let defaults = escaped(module, &fields, e)?;
     let clause = |args: Vec<Term>, body: Term| {
         Term::tuple(vec![
             def_meta.clone(),
@@ -129,10 +129,10 @@ fn parse(value: &Term) -> Expanded<Vec<Field>> {
 
 /// The struct of the defaults, escaped: `__struct__` and each field in a
 /// map's order, which is the order of the keys for fewer than 33 keys.
-fn escaped(module: &str, fields: &[Field]) -> Expanded<Term> {
+fn escaped(module: &str, fields: &[Field], e: &Env) -> Expanded<Term> {
     let mut pairs = vec![("__struct__".to_owned(), Term::atom(module))];
     for (name, _, default) in fields {
-        pairs.push((name.clone(), attributes::quote(default)?));
+        pairs.push((name.clone(), attributes::quote_in(default, e)?));
     }
     pairs.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let pairs = pairs
@@ -292,7 +292,7 @@ mod tests {
             ("b".to_owned(), false, Term::atom("nil")),
             ("a".to_owned(), false, Term::list(vec![Term::int(1)])),
         ];
-        let Ok(Term::Tuple(map)) = escaped("Elixir.S", &fields) else {
+        let Ok(Term::Tuple(map)) = escaped("Elixir.S", &fields, &Env::new("test.ex")) else {
             panic!("not a node");
         };
         let keys: Vec<Term> = list(&map[2])

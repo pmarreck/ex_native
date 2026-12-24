@@ -473,5 +473,13 @@ fn resolve_module(target: &Term, e: &Env) -> Expanded<String> {
         crate::lexical::alias_reference(&module, e);
         return Ok(module);
     }
+    if let Some((Term::Atom(at), _, args)) = triple(target)
+        && at == "@"
+        && let Some([attr_node]) = list(args)
+        && let Some((Term::Atom(attr_name), _, Term::Atom(_))) = triple(attr_node)
+        && let Some(Term::Atom(module)) = e.attributes.borrow_mut().read(attr_name)
+    {
+        return Ok(module);
+    }
     unsupported("a type module named by an expression")
 }

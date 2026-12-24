@@ -88,6 +88,7 @@ impl Implementation {
                 | "Elixir.Inspect"
                 | "Elixir.Collectable"
                 | "Elixir.Enumerable"
+                | "Elixir.JSON.Encoder"
         ) || e.protocols.contains_key(name)
             || e.compiled
                 .get(name)

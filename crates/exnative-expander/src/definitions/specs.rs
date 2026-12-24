@@ -307,16 +307,19 @@ impl Specs {
         if !self.optional.is_empty() {
             return unsupported("an optional callback without a signature");
         }
-        for (key, signature) in self.entries.into_iter().rev() {
+        for (key, mut signature) in self.entries.into_iter().rev() {
             let Some(def) = definitions.get(&key) else {
                 return unsupported("a specification for an undefined function");
             };
-            if !matches!(def.kind.as_str(), "def" | "defp") {
-                return unsupported("a specification for a macro");
-            }
             if unreachable.contains(&key) {
                 continue;
             }
+            let key = if matches!(def.kind.as_str(), "defmacro" | "defmacrop") {
+                signature.macro_callback = true;
+                (format!("MACRO-{}", key.0), key.1 + 1)
+            } else {
+                key
+            };
             specs.push(signature.attribute("spec", &key));
         }
         Ok(Term::list(specs))

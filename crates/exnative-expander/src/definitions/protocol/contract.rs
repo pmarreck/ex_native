@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 #[derive(Debug)]
 pub(crate) struct Contract {
-    pub(super) name: String,
+    pub(in crate::definitions) name: String,
     pub(super) fallback: bool,
     pub(super) callbacks: BTreeSet<(String, usize)>,
     pub(super) meta: Term,
@@ -23,7 +23,33 @@ impl Contract {
             return unsupported("a protocol without a body");
         };
         let name = module_name(alias, e)?;
-        lexical::kernel_macro("defprotocol", 2, e);
+        Self::parse(name, meta, options, e)
+    }
+
+    pub(in crate::definitions) fn read_nested(
+        enclosing: &str,
+        meta: &Term,
+        args: &[Term],
+        e: &Env,
+    ) -> Expanded<(Self, Option<String>)> {
+        let [alias, options] = args else {
+            return unsupported("a nested protocol without a body");
+        };
+        let (name, short) = match triple(alias) {
+            Some((head, _, parts))
+                if atom(head) == Some("__aliases__")
+                    && let Some([Term::Atom(part)]) = list(parts)
+                    && part != "Elixir" =>
+            {
+                (format!("{enclosing}.{part}"), Some(part.clone()))
+            }
+            _ => (module_name(alias, e)?, None),
+        };
+        Ok((Self::parse(name, meta, options, e)?, short))
+    }
+
+    fn parse(name: String, meta: &Term, options: &Term, _e: &Env) -> Expanded<Self> {
+        lexical::kernel_macro("defprotocol", 2, _e);
         let body =
             do_block(options).ok_or_else(|| Stop::Unsupported("a protocol without do".into()))?;
         let forms = match triple(body) {
