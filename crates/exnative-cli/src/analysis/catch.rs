@@ -2,6 +2,7 @@
 //! completed callees directly. A back edge uses the preceding pass for
 //! exactly this specialization, then we check it against the completed
 //! graph before accepting the program.
+use super::ets::{EtsCall, EtsOperation};
 use super::{
     Analyzer, BinaryOp, CanonicalTypes, CatchReason, ChardataMode, Diagnostic, ExprKind,
     FunctionId, InstanceKey, LoweredFunction, MatchException, Projection, RaiseKind, RawErrorKind,
@@ -89,7 +90,11 @@ impl Effects {
             | ExprKind::ListLength { .. }
             | ExprKind::BifArgumentError { .. }
             | ExprKind::DynamicTupleElement { .. }
-            | ExprKind::DecodePacket(_) => {
+            | ExprKind::DecodePacket(_)
+            | ExprKind::Ets(EtsCall {
+                operation: EtsOperation::Lookup | EtsOperation::Member,
+                ..
+            }) => {
                 self.raw_classes.insert("ArgumentError");
             }
             ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
@@ -429,9 +434,12 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
         ExprKind::Raise(RaiseKind::Runtime | RaiseKind::ExplicitRuntime, ..) => {
             Some(Ok("RuntimeError".to_owned()))
         }
-        ExprKind::Raise(RaiseKind::Argument, ..) | ExprKind::DecodePacket(_) => {
-            Some(Ok("ArgumentError".to_owned()))
-        }
+        ExprKind::Raise(RaiseKind::Argument, ..)
+        | ExprKind::DecodePacket(_)
+        | ExprKind::Ets(EtsCall {
+            operation: EtsOperation::Lookup | EtsOperation::Member,
+            ..
+        }) => Some(Ok("ArgumentError".to_owned())),
         ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
             Some(Ok("ArgumentError".to_owned()))
         }
