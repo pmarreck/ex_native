@@ -33,8 +33,9 @@ fn selection(ty: Type, rep: Representation<'_>) -> String {
     } else {
         "_integer"
     };
+    let integer = super::layout::before_else(integer);
     format!(
-        "{{ let Some(_integer) = ({integer}) else {{
+        "{{ let Some(_integer) = {integer} else {{
             return Err(RuntimeError::BifArgument(\"  * 2nd argument: not an integer\\n\"));
         }};
         let _value = {small};

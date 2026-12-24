@@ -38,10 +38,7 @@ fn code(vacated: &Vacated, representation: Representation<'_>) -> Option<String>
                 domain,
                 representation,
             );
-            (
-                slot,
-                format!("if let Some(_entry) = ({entry}) {{ *_entry = "),
-            )
+            (slot, format!("if let Some(_entry) = {entry} {{ *_entry = "))
         }
         _ => return None,
     };

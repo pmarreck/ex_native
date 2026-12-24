@@ -55,6 +55,16 @@ fn coerce(value: &str, source: Repr, destination: Repr, shapes: &Shapes) -> Stri
     format!("Shape{id}::V{index}({value})")
 }
 
+/// The value of a `let ... else`, which Rust wants in parentheses if it ends
+/// with a brace.
+pub(super) fn before_else(value: String) -> String {
+    if value.ends_with('}') {
+        format!("({value})")
+    } else {
+        value
+    }
+}
+
 /// The arm of a match on a union whose body calls the value `member`, or
 /// ignores it.
 pub(super) fn variant_arm(id: usize, index: usize, body: &str) -> String {
@@ -214,6 +224,24 @@ impl Representation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_only_a_block_before_else() {
+        assert_eq!(before_else("a.get(b)".into()), "a.get(b)");
+        assert_eq!(
+            before_else("match a { _ => b }".into()),
+            "(match a { _ => b })"
+        );
+    }
+
+    #[test]
+    fn an_arm_names_a_member_that_its_body_uses() {
+        assert_eq!(
+            variant_arm(3, 0, "(*member).1"),
+            "Shape3::V0(member) => (*member).1, "
+        );
+        assert_eq!(variant_arm(3, 1, "members"), "Shape3::V1(_) => members, ");
+    }
 
     #[test]
     fn injection_and_pattern_choose_the_same_layout() {

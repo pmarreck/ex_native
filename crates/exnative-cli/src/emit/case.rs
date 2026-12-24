@@ -1058,6 +1058,19 @@ fn emit_guard_parts<'a>(
     }
 }
 
+/// Removes the parentheses around a plain read such as `(*_variant0)`, which
+/// needs them only before a field or a method.
+fn ungroup(rust: &mut String, start: usize) {
+    let is_plain = |ch: char| ch.is_ascii_alphanumeric() || "_*.[]".contains(ch);
+    let inner = rust[start..]
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'));
+    if inner.is_some_and(|inner| inner.chars().all(is_plain)) {
+        rust.pop();
+        rust.remove(start);
+    }
+}
+
 fn emit_bindings<'a>(
     bindings: impl IntoIterator<Item = &'a (u32, TypedExpr)>,
     indices: &BTreeMap<&FunctionId, usize>,
@@ -1078,7 +1091,9 @@ fn emit_bindings<'a>(
             representation.rust_type(value.ty)
         )
         .unwrap();
+        let start = rust.len();
         expression(value, indices, rust, line, mappings, representation);
+        ungroup(rust, start);
         rust.push_str("; ");
     }
     super::window::finish();

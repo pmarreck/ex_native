@@ -56,8 +56,9 @@ pub(super) fn binary_match(
             let operand = &call.args[4];
             let replacement =
                 representation.project_operand("_replacement_arg", operand.ty, Type::Binary);
+            let replacement = super::layout::before_else(replacement);
             format!(
-                "let Some(_replacement) = ({replacement}) else {{ \
+                "let Some(_replacement) = {replacement} else {{ \
                     return Err(RuntimeError::BifArgument(\"\")); \
                 }}; \
                 binary_replace_at(&_subject_bin, &_found, _replacement.as_bytes())"
@@ -145,12 +146,13 @@ fn match_patterns(value: &str, ty: Type, all: bool, representation: Representati
                 .any(|member| member.is_binary()) =>
         {
             let item = representation.project_operand("_raw_needle.clone()", element, Type::Binary);
+            let item = super::layout::before_else(item);
             if representation.owned_binary {
                 format!(
                     "{{ \
                         let mut _owned: Vec<Binary> = Vec::with_capacity({value}.len()); \
                         for _raw_needle in {value}.iter() {{ \
-                            let Some(_bin) = ({item}) else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
+                            let Some(_bin) = {item} else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
                             _owned.push(_bin); \
                         }} \
                         let _needles: Vec<&[u8]> = _owned.iter().map(|_bin| _bin.as_bytes()).collect(); \
@@ -162,7 +164,7 @@ fn match_patterns(value: &str, ty: Type, all: bool, representation: Representati
                     "{{ \
                         let mut _needles: Vec<&[u8]> = Vec::with_capacity({value}.len()); \
                         for _raw_needle in {value}.iter() {{ \
-                            let Some(_bin) = ({item}) else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
+                            let Some(_bin) = {item} else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
                             _needles.push(_bin); \
                         }} \
                         {search}(_subject, &_needles, _start, _finish) \

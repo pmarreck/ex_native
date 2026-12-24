@@ -103,7 +103,7 @@ pub(super) fn get_required<'a>(
                 lookup.ty,
                 representation,
             );
-            format!("match ({candidate}) {{ Some(value) => value, None => {absent} }}")
+            format!("match {candidate} {{ Some(value) => value, None => {absent} }}")
         } else {
             absent
         }
@@ -476,7 +476,7 @@ pub(super) fn fetch(
                 );
                 write!(
                     rust,
-                    "match ({search}) {{ Some(_value) => {found}, None => {missing} }}"
+                    "match {search} {{ Some(_value) => {found}, None => {missing} }}"
                 )
                 .unwrap();
             } else {

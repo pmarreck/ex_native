@@ -2919,7 +2919,7 @@ fn dot_field_read(
                 format!("({read}).expect(\"proven map field is present\")")
             } else {
                 format!(
-                    "match ({read}) {{ Some(value) => value, None => {} }}",
+                    "match {read} {{ Some(value) => value, None => {} }}",
                     missing_key()
                 )
             }
@@ -6104,9 +6104,10 @@ fn expression<'a>(
                         &expr.span,
                         representation,
                     );
+                    let parts = layout::before_else(parts);
                     write!(
                         rust,
-                        "; let Some(_parts) = ({parts}) else {{ return Err({error}) }}; exn_convert_time_units(&Integer::Small({native}), &Integer::Small({NATIVE_TIME_PARTS}), &_parts) }}"
+                        "; let Some(_parts) = {parts} else {{ return Err({error}) }}; exn_convert_time_units(&Integer::Small({native}), &Integer::Small({NATIVE_TIME_PARTS}), &_parts) }}"
                     )
                     .unwrap();
                 }
@@ -8052,7 +8053,7 @@ fn expression<'a>(
                                 expr.ty,
                             );
                             format!(
-                                "match ({search}) {{ Some(value) => {found}, None => {fallback} }}"
+                                "match {search} {{ Some(value) => {found}, None => {fallback} }}"
                             )
                         }
                         _ => fallback.to_string(),
@@ -8069,7 +8070,7 @@ fn expression<'a>(
                         shapes.convert(&owned("*value", value, representation), value, expr.ty);
                     write!(
                         rust,
-                        "; match ({search}) {{ Some(value) => {found}, None => {fallback} }} }}"
+                        "; match {search} {{ Some(value) => {found}, None => {fallback} }} }}"
                     )
                     .unwrap();
                 }
@@ -9189,8 +9190,12 @@ fn expression<'a>(
                 rust.push_str(", ");
             }
             if let Some((layout, handler)) = error {
-                let reason = catch_error_reason(layout, representation);
-                write!(rust, "_ => {{ let Some(_try_reason) = ({reason}) else {{ return Err(_try_error); }}; ").unwrap();
+                let reason = layout::before_else(catch_error_reason(layout, representation));
+                write!(
+                    rust,
+                    "_ => {{ let Some(_try_reason) = {reason} else {{ return Err(_try_error); }}; "
+                )
+                .unwrap();
                 emit_rescue_result(
                     handler,
                     expr.ty,
@@ -9999,7 +10004,8 @@ fn emit_map_insertion(
                 key_type,
                 representation,
             );
-            write!(rust, "let mut _map = _map; let Some(_entry) = ({target}) else {{ return Err({missing_key}); }}; *_entry = {inserted_value}; _map").unwrap();
+            let target = layout::before_else(target);
+            write!(rust, "let mut _map = _map; let Some(_entry) = {target} else {{ return Err({missing_key}); }}; *_entry = {inserted_value}; _map").unwrap();
             return;
         }
         let absent = match fields {
