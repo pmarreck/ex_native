@@ -98,6 +98,7 @@ defmodule KeptStack do
     each([{1}, :a], fn value -> {tuple_size(value)} end)
     each(["a", :a], fn value -> {byte_size(value)} end)
     each([:a, "a"], fn value -> {Atom.to_string(value)} end)
+    each([:a, "a"], fn value -> {length(Atom.to_charlist(value))} end)
     each([1, 9], fn value -> {binary_part("abc", 0, value)} end)
     each([1, 5], fn value -> {elem({1, 2}, value)} end)
     each(["ok", "exn no such atom"], fn value -> {String.to_existing_atom(value)} end)

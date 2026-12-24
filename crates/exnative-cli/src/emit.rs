@@ -6385,6 +6385,7 @@ fn expression<'a>(
             write!(rust, "; {formatted} }}").unwrap();
         }
         ExprKind::AtomToBinary {
+            function,
             value,
             actor_arguments,
         } => {
@@ -6404,7 +6405,7 @@ fn expression<'a>(
                 };
                 let error = bif_error(
                     expr,
-                    "atom_to_binary",
+                    function,
                     "NonAtomArgument",
                     *actor_arguments,
                     |_| "_value.clone()".into(),

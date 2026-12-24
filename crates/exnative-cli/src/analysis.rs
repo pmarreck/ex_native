@@ -5267,6 +5267,8 @@ pub enum ExprKind {
         suffix: Box<TypedExpr>,
     },
     AtomToBinary {
+        /// The built-in that a failure names: atom_to_binary or atom_to_list.
+        function: &'static str,
         value: Box<TypedExpr>,
         actor_arguments: Option<Type>,
     },
@@ -10249,14 +10251,14 @@ impl Analyzer<'_> {
                 let actor_arguments =
                     (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
                         .then(|| self.shapes.list(Some(value.ty)));
-                // The charlist of the name's UTF-8 is atom_to_list's, with
-                // atom_to_binary's argument error, which names the same
-                // argument.
+                // The charlist of the name's UTF-8 is atom_to_list's, and
+                // both word a wrong argument alike.
                 let name = TypedExpr {
                     id: format!("{}.name", value.id),
                     span: span.clone(),
                     ty: Type::Binary,
                     kind: ExprKind::AtomToBinary {
+                        function: "atom_to_list",
                         value: Box::new(value),
                         actor_arguments,
                     },
@@ -10278,6 +10280,7 @@ impl Analyzer<'_> {
                 (
                     Type::Binary,
                     ExprKind::AtomToBinary {
+                        function: "atom_to_binary",
                         value: Box::new(value),
                         actor_arguments,
                     },
