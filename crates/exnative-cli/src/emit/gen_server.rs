@@ -328,7 +328,11 @@ fn init_alternative(
             let ready = if let Some(state) = plan.state
                 && shapes.may_have_tuple_tag(plan.initialization.result, member, "ok")
             {
-                let initial_state = shapes.convert(&format!("{value}.1.clone()"), fields[1], state);
+                let initial_state = shapes.convert(
+                    &super::owned(&format!("{value}.1"), fields[1], representation),
+                    fields[1],
+                    state,
+                );
                 if let Some(&action) = fields.get(2) {
                     let continuation = plan
                         .actions

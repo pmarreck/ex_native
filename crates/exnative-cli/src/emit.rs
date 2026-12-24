@@ -2978,13 +2978,14 @@ fn collect_list_items(
     source: Type,
     element: Type,
     flatten: bool,
-    shapes: &Shapes,
+    representation: Representation<'_>,
 ) {
+    let shapes = representation.shapes;
     if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) {
         write!(rust, "match {value} {{ ").unwrap();
         for (index, &member) in members.iter().enumerate() {
             write!(rust, "Shape{id}::V{index}(_member) => {{ ").unwrap();
-            collect_list_items(rust, "_member", member, element, flatten, shapes);
+            collect_list_items(rust, "_member", member, element, flatten, representation);
             rust.push_str("}, ");
         }
         rust.push_str("}; ");
@@ -3003,9 +3004,9 @@ fn collect_list_items(
         Some(Some(item)) => {
             write!(rust, "for _item in ({value}).iter() {{ ").unwrap();
             if flatten {
-                collect_list_items(rust, "_item", item, element, true, shapes);
+                collect_list_items(rust, "_item", item, element, true, representation);
             } else {
-                let item = shapes.convert("(*_item).clone()", item, element);
+                let item = shapes.convert(&owned("*_item", item, representation), item, element);
                 write!(rust, "_items.push({item}); ").unwrap();
             }
             rust.push_str("} ");
@@ -4245,7 +4246,13 @@ fn expression<'a>(
         ExprKind::GenServerRequest(plan) => {
             gen_server::request(plan, expr, indices, rust, line, mappings, representation)
         }
-        ExprKind::GenServerInput(index) => write!(rust, "_server_arg{index}.clone()").unwrap(),
+        ExprKind::GenServerInput(index) => {
+            rust.push_str(&owned(
+                &format!("_server_arg{index}"),
+                expr.ty,
+                representation,
+            ));
+        }
         ExprKind::GenServerFailure => rust.push_str("_server_failure"),
         ExprKind::GenServerStart(plan) => {
             gen_server::start(plan, expr, indices, rust, line, mappings, representation)
@@ -4841,7 +4848,7 @@ fn expression<'a>(
             rust.push_str("; let _message = ");
             expression(value, indices, rust, line, mappings, representation);
             let message = representation.shapes.convert(
-                "_message.clone()",
+                &owned("_message", value.ty, representation),
                 value.ty,
                 representation
                     .actor_message
@@ -8039,7 +8046,11 @@ fn expression<'a>(
                         Some((domain, value)) if shapes.map_key_layouts_overlap(domain, key.ty) => {
                             let search =
                                 map_lookup("_map", "&_key", key.ty, domain, representation);
-                            let found = shapes.convert("(*value).clone()", value, expr.ty);
+                            let found = shapes.convert(
+                                &owned("*value", value, representation),
+                                value,
+                                expr.ty,
+                            );
                             format!(
                                 "match ({search}) {{ Some(value) => {found}, None => {fallback} }}"
                             )
@@ -8054,7 +8065,8 @@ fn expression<'a>(
             match fields {
                 Some((domain, value)) if shapes.map_key_layouts_overlap(domain, key.ty) => {
                     let search = map_lookup("_map", "&_key", key.ty, domain, representation);
-                    let found = shapes.convert("(*value).clone()", value, expr.ty);
+                    let found =
+                        shapes.convert(&owned("*value", value, representation), value, expr.ty);
                     write!(
                         rust,
                         "; match ({search}) {{ Some(value) => {found}, None => {fallback} }} }}"
@@ -8156,7 +8168,8 @@ fn expression<'a>(
                     let shapes = representation.shapes;
                     let element =
                         list_element(arguments, shapes).expect("BIF arguments have an element");
-                    let key = shapes.convert("_key.clone()", key.ty, element);
+                    let key =
+                        shapes.convert(&owned("_key", key.ty, representation), key.ty, element);
                     let bad_value = shapes.convert(&format!("(*({value})).clone()"), ty, element);
                     let member = representation
                         .exception_member(&arguments)
@@ -8532,9 +8545,9 @@ fn expression<'a>(
             rust.push_str(&append::unless_nothing(left.ty, right.ty, expr.ty, shapes));
             rust.push_str("{ let mut _items = Vec::new(); ");
             if let Some(element) = list_element(expr.ty, shapes) {
-                collect_list_items(rust, "&_left", left.ty, element, false, shapes);
+                collect_list_items(rust, "&_left", left.ty, element, false, representation);
                 if !shapes.same_repr(right.ty, expr.ty) {
-                    collect_list_items(rust, "&_right", right.ty, element, false, shapes);
+                    collect_list_items(rust, "&_right", right.ty, element, false, representation);
                 }
             }
             if shapes.same_repr(right.ty, expr.ty) {
@@ -8562,7 +8575,7 @@ fn expression<'a>(
             rust.push_str("; ");
             rust.push_str(&append::unless_nothing(left.ty, right.ty, expr.ty, shapes));
             rust.push_str("{ let mut _items = Vec::new(); ");
-            collect_list_items(rust, "&_left", left.ty, *element, false, shapes);
+            collect_list_items(rust, "&_left", left.ty, *element, false, representation);
             let empty = shapes.convert("_right", right.ty, expr.ty);
             write!(
                 rust,
@@ -8593,7 +8606,7 @@ fn expression<'a>(
             }
             rust.push_str("let mut _items = Vec::new(); ");
             if let Some(element) = list_element(expr.ty, shapes) {
-                collect_list_items(rust, "&_list", list.ty, element, true, shapes);
+                collect_list_items(rust, "&_list", list.ty, element, true, representation);
             }
             if let Some(tail) = tail {
                 rust.push_str("let items = _items; ");
@@ -9454,7 +9467,7 @@ fn expression<'a>(
             expression(snapshot, indices, rust, line, mappings, representation);
             rust.push_str(" }");
         }
-        ExprKind::EnvValue => rust.push_str("_env_value.clone()"),
+        ExprKind::EnvValue => rust.push_str(&owned("_env_value", expr.ty, representation)),
         ExprKind::EnvRead {
             cell,
             present,
@@ -9669,7 +9682,7 @@ fn expression<'a>(
                         rust.push_str("_list.iter().cloned()");
                     } else {
                         rust.push_str("{ let mut _items = Vec::new(); ");
-                        collect_list_items(rust, "&_list", list.ty, element, false, shapes);
+                        collect_list_items(rust, "&_list", list.ty, element, false, representation);
                         rust.push_str("_items.into_iter() }");
                     }
                     rust.push_str(")) }");
@@ -10004,8 +10017,16 @@ fn emit_map_insertion(
         let create = map_keys::constructor(Some(key_type), Some("_map.len() + 1"), representation);
         write!(rust, "let mut _entries = {create}; ").unwrap();
         if let Some((old_key, old_value)) = fields {
-            let widened_key = shapes.convert("(*_old_key).clone()", old_key, key_type);
-            let widened_value = shapes.convert("(*_old_value).clone()", old_value, value_type);
+            let widened_key = shapes.convert(
+                &owned("*_old_key", old_key, representation),
+                old_key,
+                key_type,
+            );
+            let widened_value = shapes.convert(
+                &owned("*_old_value", old_value, representation),
+                old_value,
+                value_type,
+            );
             write!(rust, "for (_old_key, _old_value) in _map.unordered() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
         }
         write!(
@@ -11240,7 +11261,10 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     .exception_member(&term)
                     .expect("caught match term retained");
                 let class = exception.class();
-                let payload = coerce_reason(&tagged_failure_payload(exception, "value"), source);
+                let payload = coerce_reason(
+                    &tagged_failure_payload(exception, "value", term, representation),
+                    source,
+                );
                 if exception == MatchException::BadArity {
                     write!(
                         arities,
@@ -11272,7 +11296,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                 let member = representation
                     .exception_member(&term)
                     .expect("caught error term retained");
-                let payload = coerce_reason("(*value).clone()", source);
+                let payload = coerce_reason(&owned("*value", term, representation), source);
                 write!(
                     terms,
                     "MatchExceptionTerm::V{member}(value) => Some({payload}), "
@@ -11333,16 +11357,36 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     reason
 }
 
-fn tagged_failure_payload(exception: MatchException, value: &str) -> String {
+/// The Erlang term of a failure whose value has the type `ty`. The error of a
+/// missing key keeps a tuple of the key and the map.
+fn tagged_failure_payload(
+    exception: MatchException,
+    value: &str,
+    ty: Type,
+    representation: Representation<'_>,
+) -> String {
     let tag = exception.erlang_tag();
+    let field = |index: usize| {
+        let Some(Shape::Tuple(fields)) = representation.shapes.get(ty) else {
+            unreachable!("a key error keeps a tuple");
+        };
+        owned(&format!("{value}.{index}"), fields[index], representation)
+    };
     match exception {
         MatchException::MapKey | MatchException::ExplicitMapKey => {
-            format!("crate::ExnShared::new(({tag:?}, ({value}).0.clone(), ({value}).1.clone()))")
+            format!(
+                "crate::ExnShared::new(({tag:?}, {}, {}))",
+                field(0),
+                field(1)
+            )
         }
         MatchException::MapLookup => {
-            format!("crate::ExnShared::new(({tag:?}, ({value}).0.clone()))")
+            format!("crate::ExnShared::new(({tag:?}, {}))", field(0))
         }
-        _ => format!("crate::ExnShared::new(({tag:?}, (*{value}).clone()))"),
+        _ => {
+            let value = owned(&format!("*{value}"), ty, representation);
+            format!("crate::ExnShared::new(({tag:?}, {value}))")
+        }
     }
 }
 
@@ -11453,7 +11497,8 @@ fn emit_actor_failures(
                 .exception_member(&layout.payload)
                 .expect("actor Erlang error payload retained");
             let reason = shapes.convert("reason", layout.reason, target);
-            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let reason = crate::ExnShared::new(((*term).clone(), source_stack(failure, false, None))); {reason} }},").unwrap();
+            let term = owned("*term", layout.payload, representation);
+            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let reason = crate::ExnShared::new(({term}, source_stack(failure, false, None))); {reason} }},").unwrap();
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
     }
@@ -11473,7 +11518,7 @@ fn emit_actor_failures(
                 .expect("actor exception payload retained");
             let class = exception.class();
             let payload = representation.rust_type(layout.payload);
-            let value = tagged_failure_payload(exception, "term");
+            let value = tagged_failure_payload(exception, "term", *ty, representation);
             let reason = shapes.convert("reason", layout.reason, target);
             let outcome = format!(
                 "{{ let payload: {payload} = {value}; let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }}"
@@ -12007,6 +12052,16 @@ fn bit_width(start: BitPosition, end: BitPosition) -> String {
     }
 }
 
+/// A value of its own from a place such as `_key` or `*_item`. Atoms and small
+/// numbers are read, as `clone` does nothing for them.
+fn owned(place: &str, ty: Type, representation: Representation<'_>) -> String {
+    match (needs_clone(ty, representation), place.starts_with('*')) {
+        (true, true) => format!("({place}).clone()"),
+        (true, false) => format!("{place}.clone()"),
+        (false, _) => place.into(),
+    }
+}
+
 fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
     (representation.owned_binary && matches!(ty, Type::Binary | Type::BinaryList))
         || (representation.bigint && ty.is_integer())
@@ -12052,8 +12107,9 @@ fn missing_key_error(
     representation: Representation<'_>,
 ) -> String {
     if let Ok(member) = representation.exception_member(&key.ty) {
+        let term = owned("_key", key.ty, representation);
         let error = format!(
-            "RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}(_key.clone())) }}"
+            "RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}({term})) }}"
         );
         let origin = representation
             .actor_frames

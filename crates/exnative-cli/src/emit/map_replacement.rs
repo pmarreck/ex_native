@@ -1,6 +1,6 @@
 use super::{
     Mapping, Representation, actor_frames, emit_map_insertion, expression, list_element,
-    located_bif_error_in, map_fields, map_keys, maps, match_term_error, missing_key_error,
+    located_bif_error_in, map_fields, map_keys, maps, match_term_error, missing_key_error, owned,
     sourced_error,
 };
 use crate::analysis::map_replacement::{
@@ -51,8 +51,13 @@ pub(super) fn replace<'a>(
                 |arguments| {
                     let element =
                         list_element(arguments, shapes).expect("BIF arguments have an element");
-                    let key = shapes.convert("_key.clone()", key.ty, element);
-                    let value = shapes.convert("_value.clone()", value.ty, element);
+                    let key =
+                        shapes.convert(&owned("_key", key.ty, representation), key.ty, element);
+                    let value = shapes.convert(
+                        &owned("_value", value.ty, representation),
+                        value.ty,
+                        element,
+                    );
                     let map = shapes.convert(&original, map.ty, element);
                     format!("{key}, {value}, {map}")
                 },

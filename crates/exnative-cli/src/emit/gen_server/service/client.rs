@@ -3,7 +3,7 @@ use super::{
     FunctionId, Mapping, Representation, Shape, Type, expression, system, variant_pattern,
 };
 use crate::analysis::{RequestKind, ServerReply, ServerRequest};
-use crate::emit::{actor_delay, comparison_expression, down_message};
+use crate::emit::{actor_delay, comparison_expression, down_message, owned};
 use crate::shapes::Repr;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -90,7 +90,7 @@ pub(in crate::emit) fn request<'a>(
         representation,
     );
     let recipient = find_recipient(
-        "_destination.clone()",
+        &owned("_destination", request.destination.ty, representation),
         request.destination.ty,
         representation,
     );
@@ -148,18 +148,26 @@ pub(in crate::emit) fn request<'a>(
 
     let wait = if request.multi.is_some() {
         system::relative_timeout(
-            "_timeout.clone()",
+            &owned("_timeout", call.timeout.ty, representation),
             call.timeout.ty,
             representation,
             ":gen_server.multi_call/4",
         )
     } else if request.kind.system_command().is_some() {
-        system::wait("_timeout.clone()", call.timeout.ty, representation)
+        system::wait(
+            &owned("_timeout", call.timeout.ty, representation),
+            call.timeout.ty,
+            representation,
+        )
     } else {
-        actor_delay("_timeout.clone()", call.timeout.ty, representation)
+        actor_delay(
+            &owned("_timeout", call.timeout.ty, representation),
+            call.timeout.ty,
+            representation,
+        )
     };
     let down = down_message(call.down, representation);
-    write!(rust, "; let _wait = ({wait})?; ").unwrap();
+    write!(rust, "let _wait = ({wait})?; ").unwrap();
     let mut select = String::from("match &message.0 { ");
     let mut tag = String::from("match &message.0 { ");
     for &reply in &call.replies {
@@ -172,7 +180,11 @@ pub(in crate::emit) fn request<'a>(
             };
             shapes.convert("signal.1.1.clone()", ok[1], result)
         } else {
-            shapes.convert("signal.1.clone()", fields[1], result)
+            shapes.convert(
+                &owned("signal.1", fields[1], representation),
+                fields[1],
+                result,
+            )
         };
         let pattern = variant_pattern(reply, "signal", representation);
         write!(tag, "{pattern} => Some(signal.0), ").unwrap();

@@ -5,7 +5,7 @@
 use super::equality::map_key_call;
 use super::{
     Mapping, Representation, case, exception, expression, list_element, list_iteration,
-    located_bif_error, map_keys, match_term_error, needs_clone,
+    located_bif_error, map_keys, match_term_error, needs_clone, owned,
 };
 use crate::analysis::{
     ExprKind, FunctionId, ListDomain, MapFieldAccess, MapPart, MapsOperation, MatchException, Type,
@@ -65,7 +65,7 @@ pub(super) fn get_required<'a>(
             |arguments| {
                 let element =
                     list_element(arguments, shapes).expect("BIF arguments have an element");
-                let key = shapes.convert("_key.clone()", key.ty, element);
+                let key = shapes.convert(&owned("_key", key.ty, representation), key.ty, element);
                 let map = shapes.convert("_map.clone()", map.ty, element);
                 format!("{key}, {map}")
             },
@@ -132,7 +132,8 @@ pub(super) fn missing_key(
     let payload = representation.exception_member(&pair)
         .ok()
         .map_or_else(|| "None".into(), |index| {
-            format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key.clone(), ({original}).clone())))))")
+            let key = owned("_key", key, representation);
+            format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new(({key}, ({original}).clone())))))")
         });
     let hint = if key.is_atom() {
         let keys = exception::atom_keys(borrowed, member, representation);
@@ -231,13 +232,17 @@ pub(super) fn maps<'a>(
                     };
                     let (item, item_ty) = match part {
                         MapPart::Entries => (
-                            "crate::ExnShared::new(((*_k).clone(), (*_v).clone()))",
+                            format!(
+                                "crate::ExnShared::new(({}, {}))",
+                                owned("*_k", key, representation),
+                                owned("*_v", value, representation)
+                            ),
                             tuples[index].expect("each map layout with entries has an entry tuple"),
                         ),
-                        MapPart::Keys => ("(*_k).clone()", key),
-                        MapPart::Values => ("(*_v).clone()", value),
+                        MapPart::Keys => (owned("*_k", key, representation), key),
+                        MapPart::Values => (owned("*_v", value, representation), value),
                     };
-                    let item = shapes.convert(item, item_ty, element);
+                    let item = shapes.convert(&item, item_ty, element);
                     write!(
                         rust,
                         "for (_k, _v) in _layout.iter() {{ _items.push({item}); }}"
@@ -381,8 +386,13 @@ pub(super) fn maps<'a>(
                     let Some((entry_key, entry_value)) = layout.1 else {
                         return;
                     };
-                    let inserted_key = shapes.convert("(*_k).clone()", entry_key, key);
-                    let inserted_value = shapes.convert("(*_v).clone()", entry_value, value);
+                    let inserted_key =
+                        shapes.convert(&owned("*_k", entry_key, representation), entry_key, key);
+                    let inserted_value = shapes.convert(
+                        &owned("*_v", entry_value, representation),
+                        entry_value,
+                        value,
+                    );
                     write!(rust, "for (_k, _v) in _layout.unordered() {{ _entries.insert({inserted_key}, {inserted_value}); }}").unwrap();
                 });
             }
@@ -396,7 +406,7 @@ pub(super) fn maps<'a>(
                 &layouts(operands[1].ty, representation),
                 |rust, _, layout| {
                     let wrap = wrapped(layout);
-                    let Some((key, _)) = layout.1 else {
+                    let Some((key, value)) = layout.1 else {
                         write!(rust, "let _ = &_map1; {wrap}").unwrap();
                         return;
                     };
@@ -404,7 +414,9 @@ pub(super) fn maps<'a>(
                     // return None for keys outside the first map's domain.
                     let present = contains("(&_map1)", &first, "_k", key, representation);
                     let create = map_keys::constructor(Some(key), None, representation);
-                    write!(rust, "let mut _entries = {create}; for (_k, _v) in _layout.unordered() {{ if {present} {{ _entries.insert((*_k).clone(), (*_v).clone()); }} }} let _layout = crate::ExnShared::new(_entries); {wrap}").unwrap();
+                    let entry_key = owned("*_k", key, representation);
+                    let entry_value = owned("*_v", value, representation);
+                    write!(rust, "let mut _entries = {create}; for (_k, _v) in _layout.unordered() {{ if {present} {{ _entries.insert({entry_key}, {entry_value}); }} }} let _layout = crate::ExnShared::new(_entries); {wrap}").unwrap();
                 },
             );
             rust.push('}');

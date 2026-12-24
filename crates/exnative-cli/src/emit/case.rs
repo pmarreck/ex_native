@@ -183,6 +183,10 @@ fn emit_case<'a>(
         }
         if movable {
             for index in super::moves::released(clause) {
+                // Nothing owns an atom or a small number.
+                if !needs_clone(subjects[index].ty, representation) {
+                    continue;
+                }
                 match subjects[index].kind {
                     ExprKind::Variable(binding) => write!(rust, "drop(v{binding}); "),
                     _ => write!(rust, "drop(_case_owner{index}); "),
@@ -317,7 +321,11 @@ fn emit_case<'a>(
                 if let Some(element) = representation.shapes.list_element(*ty).flatten() {
                     items.extend(subjects.iter().enumerate().map(|(index, subject)| {
                         representation.shapes.convert(
-                            &format!("(*_case_subject{index}).clone()"),
+                            &super::owned(
+                                &format!("*_case_subject{index}"),
+                                subject.ty,
+                                representation,
+                            ),
                             subject.ty,
                             element,
                         )
@@ -369,8 +377,9 @@ fn emit_case<'a>(
             if let Ok(member) = representation.exception_member(&subjects[0].ty) {
                 let class = exception.class();
                 let description = exception.description();
+                let term = super::owned("*_case_subject0", subjects[0].ty, representation);
                 format!(
-                    "TypedMatchException {{ class: {class:?}, description: {description:?}, term: Box::new(MatchExceptionTerm::V{member}(_case_subject0.clone())) }}"
+                    "TypedMatchException {{ class: {class:?}, description: {description:?}, term: Box::new(MatchExceptionTerm::V{member}({term})) }}"
                 )
             } else {
                 let variant = match failure {
