@@ -145,6 +145,8 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
                 | "behavior"
                 | "derive"
                 | "before_compile"
+                | "on_definition"
+                | "after_verify"
         )
         && let Some([value]) = list(rest)
     {

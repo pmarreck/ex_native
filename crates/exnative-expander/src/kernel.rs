@@ -317,6 +317,37 @@ pub const MIX_GENERATOR_FUNCTIONS: &[(&str, usize)] = &[
 
 pub const MIX_GENERATOR_MACROS: &[(&str, usize)] = &[("embed_template", 2), ("embed_text", 2)];
 
+pub const EXUNIT_ASSERTIONS_FUNCTIONS: &[(&str, usize)] = &[
+    ("catch_error", 1),
+    ("catch_exit", 1),
+    ("catch_throw", 1),
+    ("flunk", 0),
+    ("flunk", 1),
+];
+
+pub const EXUNIT_ASSERTIONS_MACROS: &[(&str, usize)] = &[
+    ("assert", 1),
+    ("assert", 2),
+    ("assert_in_delta", 3),
+    ("assert_in_delta", 4),
+    ("assert_raise", 2),
+    ("assert_raise", 3),
+    ("assert_receive", 1),
+    ("assert_receive", 2),
+    ("assert_receive", 3),
+    ("assert_received", 1),
+    ("assert_received", 2),
+    ("refute", 1),
+    ("refute", 2),
+    ("refute_in_delta", 3),
+    ("refute_in_delta", 4),
+    ("refute_receive", 1),
+    ("refute_receive", 2),
+    ("refute_receive", 3),
+    ("refute_received", 1),
+    ("refute_received", 2),
+];
+
 pub const SPECIAL_FORMS: &[(&str, usize)] = &[
     ("%", 2),
     ("%{}", 1),
@@ -384,6 +415,7 @@ pub fn exports(module: &str) -> Option<(Table, Table)> {
         "Elixir.Mix.Task" => Some((MIX_TASK_FUNCTIONS, MIX_TASK_MACROS)),
         "Elixir.Mix.Task.Compiler" => Some((&[], MIX_TASK_MACROS)),
         "Elixir.Mix.Generator" => Some((MIX_GENERATOR_FUNCTIONS, MIX_GENERATOR_MACROS)),
+        "Elixir.ExUnit.Assertions" => Some((EXUNIT_ASSERTIONS_FUNCTIONS, EXUNIT_ASSERTIONS_MACROS)),
         _ => MODULES
             .binary_search_by(|&(name, _, _)| name.as_bytes().cmp(module.as_bytes()))
             .ok()

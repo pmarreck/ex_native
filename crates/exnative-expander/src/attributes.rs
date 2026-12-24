@@ -21,7 +21,9 @@
 //! At the module's end, an attribute set and never used warns, and
 //! `@compile`'s values become the payload's `compile_opts`.
 
+pub(crate) mod attr_value;
 pub(crate) mod eex;
+mod eex_tokenize;
 mod module;
 pub(crate) mod record;
 use module::Module;
@@ -39,7 +41,14 @@ use crate::{Expanded, unsupported};
 
 /// The attributes the expander accumulates (`build/4` sets them up so):
 /// compile options, behaviour declarations and external resources.
-const ACCUMULATED: &[&str] = &["compile", "behaviour", "external_resource"];
+const ACCUMULATED: &[&str] = &[
+    "compile",
+    "behaviour",
+    "external_resource",
+    "on_definition",
+    "before_compile",
+    "after_verify",
+];
 
 /// The attributes whose value `Module` keeps as `{line, doc}`, of those
 /// the expander sets: module, type and function documentation. None warns when unused.
@@ -98,6 +107,10 @@ impl Attributes {
 
     /// `__put_attribute__/5`: `@name value` set at `line`. A set again
     /// replaces the value, unread from its new line on.
+    pub(crate) fn accumulated_values(&self, name: &str) -> &[Term] {
+        self.accumulated.get(name).map_or(&[], Vec::as_slice)
+    }
+
     pub fn put(&mut self, name: &str, value: Term, line: i64) {
         if ACCUMULATED.contains(&name) || self.accumulated.contains_key(name) {
             self.accumulated
@@ -154,6 +167,12 @@ impl Attributes {
             let message = format!("module attribute @{name} was set but never used");
             warnings::file_warn(&position, e, Reason::UnusedAttribute, message);
         }
+    }
+
+    pub(crate) fn take_before_compile(&mut self) -> Vec<Term> {
+        self.accumulated
+            .remove("before_compile")
+            .unwrap_or_default()
     }
 
     /// `validate_compile_opts/5`: `@compile`'s values in the order set, a
@@ -254,7 +273,7 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
             return unsupported("an attribute whose value raises, which fails the module");
         }
     };
-    let Some(term) = result.to_term() else {
+    let Some(term) = attr_value::value_to_term(&result) else {
         return unsupported("an attribute whose value holds a function");
     };
     e.attributes.borrow_mut().apply_set(name, term, line)
@@ -412,6 +431,9 @@ pub fn quote(value: &Term) -> Expanded<Term> {
 }
 
 fn quote_term(value: &Term, env: Option<&Env>) -> Expanded<Term> {
+    if let Some(captured) = attr_value::escape_ext_fun(value) {
+        return Ok(captured);
+    }
     let node = |name: &str, args: Vec<Term>| {
         Term::call(Term::atom(name), Term::list(vec![]), Term::list(args))
     };
@@ -477,6 +499,11 @@ fn quote_term(value: &Term, env: Option<&Env>) -> Expanded<Term> {
                     matches!(e.loaded.get(module), Some(Some(exports)) if !exports
                         .iter()
                         .any(|(name, arity)| name == "__escape__" && *arity == 1))
+                        || (e.module.as_deref() == Some(module.as_str())
+                            && !e
+                                .defined
+                                .borrow()
+                                .contains_key(&("__escape__".to_owned(), 1)))
                 });
                 if !ordinary {
                     return unsupported(

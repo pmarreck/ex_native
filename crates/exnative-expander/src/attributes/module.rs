@@ -30,7 +30,14 @@ pub(super) struct Module {
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
-            ("Elixir.Macro", "escape", [value]) => return Some(crate::macro_expand::escape(value)),
+            ("Elixir.Macro", "escape", [value]) => {
+                return Some(crate::macro_expand::escape_in_module(
+                    value,
+                    &self.loaded,
+                    Some(&self.name),
+                    Some(&self.defined),
+                ));
+            }
             ("Elixir.Macro", "to_string", [ast]) => {
                 let Some(term) = ast.to_term() else {
                     return Some(unsupported("Macro.to_string/1 on a function"));
@@ -97,11 +104,45 @@ impl Host for Module {
                     ])));
                 }
             }
+            ("Elixir.Code", "can_await_module_compilation?", []) => {
+                return Some(Ok(Value::boolean(false)));
+            }
             ("Elixir.Code", "ensure_compiled" | "ensure_loaded", [Value::Atom(name)]) => {
                 return Some(self.ensure_compiled(name));
             }
-            ("Elixir.Code", "ensure_loaded?" | "ensure_compiled?", [Value::Atom(name)]) => {
+            ("Elixir.Code", "ensure_compiled!", [Value::Atom(name)]) => {
+                return Some(match self.ensure_compiled(name) {
+                    Ok(Value::Tuple(parts)) if matches!(parts.first(), Some(Value::Atom(a)) if a == "module") => {
+                        Ok(Value::atom(name))
+                    }
+                    Ok(_) => unsupported(format!("Code.ensure_compiled!({name}) failed")),
+                    Err(e) => Err(e),
+                });
+            }
+            (
+                "Elixir.Code",
+                "ensure_loaded?" | "ensure_compiled?" | "loaded?",
+                [Value::Atom(name)],
+            ) => {
                 return Some(self.ensure_loaded_bool(name));
+            }
+            ("Elixir.Code", "string_to_quoted" | "string_to_quoted!", [Value::Binary(src)]) => {
+                return Some(crate::macro_expand::code_string_to_quoted(
+                    src,
+                    None,
+                    function.ends_with('!'),
+                ));
+            }
+            (
+                "Elixir.Code",
+                "string_to_quoted" | "string_to_quoted!",
+                [Value::Binary(src), opts],
+            ) => {
+                return Some(crate::macro_expand::code_string_to_quoted(
+                    src,
+                    Some(opts),
+                    function.ends_with('!'),
+                ));
             }
             (
                 "Elixir.Kernel",
@@ -392,7 +433,7 @@ impl Attributes {
             self.read(name)
         };
         match term {
-            Some(value) => Value::from_term(&value).ok_or_else(|| {
+            Some(value) => super::attr_value::term_to_value(&value).ok_or_else(|| {
                 Stop::Unsupported("an attribute whose value the evaluator cannot hold".into())
             }),
             None => Ok(default.cloned().unwrap_or_else(Value::nil)),
@@ -400,7 +441,7 @@ impl Attributes {
     }
 
     fn put_macro_attribute(&mut self, name: &str, value: &Value, line: i64) -> Evaluated<Value> {
-        let Some(term) = value.to_term() else {
+        let Some(term) = super::attr_value::value_to_term(value) else {
             return unsupported("an attribute holding a function");
         };
         match self.apply_set(name, term, line) {
@@ -411,12 +452,9 @@ impl Attributes {
     }
 
     fn put_value(&mut self, name: &str, value: &Value) -> Evaluated<Value> {
-        let Some(term) = value.to_term() else {
+        let Some(term) = super::attr_value::value_to_term(value) else {
             return unsupported("an attribute holding a function");
         };
-        if super::DOCS.contains(&name) {
-            return unsupported("a documentation attribute set through Module");
-        }
         if super::ACCUMULATED.contains(&name) || self.accumulated.contains_key(name) {
             self.accumulated
                 .entry(name.to_owned())

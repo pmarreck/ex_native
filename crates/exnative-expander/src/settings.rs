@@ -127,6 +127,29 @@ impl Settings {
                     }
                 }))
             }
+            ("app_dir", [Value::Atom(app)]) => self
+                .2
+                .iter()
+                .find(|(_, name, _)| name == app)
+                .map(|(root, _, _)| Ok(Value::Binary(root.as_bytes().to_vec()))),
+            ("app_dir", [Value::Atom(app), Value::Binary(sub)]) => {
+                let sub_str = std::str::from_utf8(sub).ok()?;
+                self.2
+                    .iter()
+                    .find(|(_, name, _)| name == app)
+                    .map(|(root, _, _)| {
+                        let joined = if sub_str.is_empty() {
+                            root.clone()
+                        } else {
+                            format!(
+                                "{}/{}",
+                                root.trim_end_matches('/'),
+                                sub_str.trim_start_matches('/')
+                            )
+                        };
+                        Ok(Value::Binary(joined.into_bytes()))
+                    })
+            }
             _ => None,
         }
     }

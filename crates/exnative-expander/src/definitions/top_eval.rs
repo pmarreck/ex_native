@@ -206,6 +206,12 @@ pub(super) fn store_clause(
         &clause.env,
         definitions,
     )?;
+    super::callbacks::Callback::run_on_definition(
+        clause.kind,
+        &clause.head,
+        clause.body,
+        &clause.env,
+    )?;
     env.attributes.borrow_mut().consume_doc();
     Ok(())
 }

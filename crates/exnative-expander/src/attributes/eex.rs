@@ -28,6 +28,12 @@ pub(crate) fn call(
             Some(compile_string(source, &Value::list(vec![])))
         }
         ("compile_string", [Value::Binary(source), opts]) => Some(compile_string(source, opts)),
+        ("tokenize", [Value::Binary(source)]) => {
+            Some(super::eex_tokenize::tokenize_api(source, None))
+        }
+        ("tokenize", [Value::Binary(source), opts]) => {
+            Some(super::eex_tokenize::tokenize_api(source, Some(opts)))
+        }
         _ => None,
     }
 }
