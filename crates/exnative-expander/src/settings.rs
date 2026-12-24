@@ -149,28 +149,14 @@ impl Settings {
                     }
                 }))
             }
-            ("app_dir", [Value::Atom(app)]) => self
-                .packages
-                .iter()
-                .find(|(_, name, _)| name == app)
-                .map(|(root, _, _)| Ok(Value::Binary(root.as_bytes().to_vec()))),
-            ("app_dir", [Value::Atom(app), Value::Binary(sub)]) => {
-                let sub_str = std::str::from_utf8(sub).ok()?;
-                self.packages
-                    .iter()
-                    .find(|(_, name, _)| name == app)
-                    .map(|(root, _, _)| {
-                        let joined = if sub_str.is_empty() {
-                            root.clone()
-                        } else {
-                            format!(
-                                "{}/{}",
-                                root.trim_end_matches('/'),
-                                sub_str.trim_start_matches('/')
-                            )
-                        };
-                        Ok(Value::Binary(joined.into_bytes()))
-                    })
+            ("app_dir", [Value::Atom(app), rest @ ..]) => {
+                let (root, _, _) = self.packages.iter().find(|(_, name, _)| name == app)?;
+                let parts = match rest {
+                    [] | [Value::Binary(_)] => rest,
+                    [Value::List { items, tail: None }] => items.as_slice(),
+                    _ => return None,
+                };
+                Some(exnative_eval::join_under(root.as_bytes(), parts))
             }
             _ => None,
         }
@@ -205,6 +191,41 @@ pub(crate) fn compile_env(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_asset_paths_join_segments_under_the_loaded_package() {
+        let settings = Settings::default().with_packages(vec![(
+            "deps/view".into(),
+            "view".into(),
+            "1.0".into(),
+        )]);
+        let binary = |text: &str| Value::Binary(text.as_bytes().to_vec());
+        let asset = Value::list(vec![binary("priv"), binary("static"), binary("view.js")]);
+        for (arg, expected) in [
+            (asset, "deps/view/priv/static/view.js"),
+            (Value::list(vec![]), "deps/view"),
+            (binary("/priv/static/"), "deps/view/priv/static"),
+            (
+                Value::list(vec![binary("priv"), Value::list(vec![Value::Int(233)])]),
+                "deps/view/priv/é",
+            ),
+            (
+                Value::list(vec![binary("a//b/"), binary("./c/")]),
+                "deps/view/a//b/./c",
+            ),
+        ] {
+            let path = settings
+                .lookup("app_dir", &[Value::atom("view"), arg])
+                .unwrap()
+                .unwrap();
+            assert_eq!(path.to_term(), binary(expected).to_term());
+        }
+        assert!(
+            settings
+                .lookup("app_dir", &[Value::atom("missing")])
+                .is_none()
+        );
+    }
     #[test]
     fn guarded_config_clauses_use_local_bindings_and_stop_at_the_first_match() {
         let source = r#"

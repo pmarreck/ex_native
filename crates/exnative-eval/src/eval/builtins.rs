@@ -8,6 +8,7 @@ mod helpers;
 mod macro_ops;
 mod path_ops;
 mod phash2;
+pub use path_ops::join_under;
 
 use super::{Evaluated, Frame, Value, unsupported};
 use crate::bigint::Big;
@@ -20,9 +21,9 @@ use extra::{
 };
 use helpers::{
     chardata_to_string, enum_concat, enum_concat_pair, enum_in, enum_intersperse, enum_reverse,
-    enum_reverse_onto, macro_env_location, map_keys, path_expand, path_join_list, path_join_pair,
-    split_binary, split_binary_opts, split_whitespace, string_contains, string_replace,
-    string_to_integer, string_trim, string_trim_leading, string_trim_trailing, zip,
+    enum_reverse_onto, macro_env_location, map_keys, path_expand, split_binary, split_binary_opts,
+    split_whitespace, string_contains, string_replace, string_to_integer, string_trim,
+    string_trim_leading, string_trim_trailing, zip,
 };
 
 impl Frame<'_> {
@@ -211,16 +212,14 @@ impl Frame<'_> {
             ("io_lib", "format", [fmt, args]) => Some(io_lib_format(fmt, args)),
             ("Elixir.Path", "expand", [Value::Binary(path)]) => Some(path_expand(path)),
             ("Elixir.Path", "join", [Value::List { items, tail: None }]) => {
-                Some(path_join_list(items))
+                Some(path_ops::path_join_list(items))
             }
-            ("Elixir.Path", "join", [Value::Binary(left), Value::Binary(right)]) => {
-                Some(path_join_pair(left, right))
-            }
+            ("Elixir.Path", "join", [_, _]) => Some(path_ops::path_join_list(args)),
             ("Elixir.Path", "absname", [Value::Binary(path), Value::Binary(root)]) => {
                 if path.starts_with(b"/") {
                     Some(Ok(Value::Binary(path.clone())))
                 } else {
-                    Some(path_join_pair(root, path))
+                    Some(join_under(root, &args[..1]))
                 }
             }
             ("Elixir.Path", function, args) => path_ops::path_builtin(function, args),

@@ -1,6 +1,7 @@
 //! Expressions: what each form of expanded code computes.
 
 mod builtins;
+pub use builtins::join_under;
 
 use std::rc::Rc;
 

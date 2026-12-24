@@ -19,6 +19,20 @@ defmodule EvalCase.Literals do
   end
 end
 
+defmodule EvalCase.PathSegments do
+  def run do
+    [
+      Path.join(["deps/view", "priv", "static", "view.js"]),
+      Path.join(["deps/view", ~c"priv", [233]]),
+      Path.join(["a", "b///", "/c/"]),
+      Path.join(["a/", "", "./b", "..", "c"]),
+      Path.join(["only/"]),
+      Path.join("dir/", "/file/"),
+      Path.join("/", "file")
+    ]
+  end
+end
+
 defmodule EvalCase.Arithmetic do
   def run do
     x = 7

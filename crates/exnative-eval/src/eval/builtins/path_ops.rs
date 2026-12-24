@@ -1,6 +1,45 @@
 //! `Path` string-manipulation builtins for compile-time evaluation.
 
+use super::helpers::chardata_to_string;
 use crate::{Evaluated, Value, unsupported};
+
+fn segment(value: &Value) -> Evaluated<std::borrow::Cow<'_, [u8]>> {
+    if let Value::Binary(bytes) = value {
+        return Ok(std::borrow::Cow::Borrowed(bytes));
+    }
+    if matches!(value, Value::List { .. })
+        && let Value::Binary(bytes) = chardata_to_string(value)?
+    {
+        return Ok(std::borrow::Cow::Owned(bytes));
+    }
+    unsupported("path segment other than a binary or charlist")
+}
+
+/// Application.app_dir/2 and Path.join/1 append each segment to the previous
+/// result. Keep internal slashes and dot components as the pinned Elixir does.
+// @big_o {"function":"exnative_eval::join_under","id":"path_join_under","n":"segments, chardata nodes and bytes","work":"append and trim segment boundaries","model":"O(n)"}
+pub fn join_under(root: &[u8], parts: &[Value]) -> Evaluated<Value> {
+    let mut path = root.to_vec();
+    for part in parts {
+        let bytes = segment(part)?;
+        let relative = bytes.strip_prefix(b"/").unwrap_or(&bytes);
+        if !path.is_empty() && !path.ends_with(b"/") {
+            path.push(b'/');
+        }
+        path.extend_from_slice(relative);
+        if path.len() > 1 && path.ends_with(b"/") {
+            path.pop();
+        }
+    }
+    Ok(Value::Binary(path))
+}
+
+pub(super) fn path_join_list(items: &[Value]) -> Evaluated<Value> {
+    let Some((root, rest)) = items.split_first() else {
+        return crate::error(Value::atom("function_clause"));
+    };
+    join_under(&segment(root)?, rest)
+}
 
 pub(super) fn path_builtin(function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
     match (function, args) {

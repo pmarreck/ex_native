@@ -447,35 +447,6 @@ pub(super) fn map_keys(entries: &[(Value, Value)], ordered: bool) -> Value {
     Value::list(keys)
 }
 
-pub(super) fn path_join_list(items: &[Value]) -> Evaluated<Value> {
-    let mut acc = Vec::new();
-    for item in items {
-        let Value::Binary(seg) = item else {
-            return unsupported("Path.join/1 with a non-binary segment");
-        };
-        if acc.is_empty() {
-            acc.extend_from_slice(seg);
-        } else {
-            let trimmed = seg.strip_prefix(b"/").unwrap_or(seg);
-            if trimmed.is_empty() {
-                continue;
-            }
-            while acc.len() > 1 && acc.ends_with(b"/") {
-                acc.pop();
-            }
-            if !acc.ends_with(b"/") {
-                acc.push(b'/');
-            }
-            acc.extend_from_slice(trimmed);
-        }
-    }
-    Ok(Value::Binary(acc))
-}
-
-pub(super) fn path_join_pair(left: &[u8], right: &[u8]) -> Evaluated<Value> {
-    path_join_list(&[Value::Binary(left.to_vec()), Value::Binary(right.to_vec())])
-}
-
 pub(super) fn enum_fetch_bang(input: &Value, index: i64, allow_any_map: bool) -> Evaluated<Value> {
     let items: Vec<Value> = elements_in(input.clone(), allow_any_map)?.collect();
     let idx = if index < 0 {

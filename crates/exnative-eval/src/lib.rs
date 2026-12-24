@@ -33,6 +33,7 @@ mod quote;
 pub mod value;
 mod with;
 
+pub use eval::join_under;
 pub use program::{Host, Program};
 pub use value::Value;
 
