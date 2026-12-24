@@ -1707,7 +1707,15 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 {
                     write!(rust, "let _client = actor_runtime::gen_server::waiting(_actor, None, actor_runtime::gen_server::CallApi::{api}, false); ").unwrap();
                 }
-                rust.push_str(if looping { "return Ok(" } else { "    Ok(" });
+                // A case whose clauses all leave the function has no value.
+                let (start, end) = match (looping, &function.body.kind) {
+                    (true, _) => ("return Ok(", "); }\n}\n\n"),
+                    (false, ExprKind::Case { .. }) if function.body.diverges() => {
+                        ("    ", "\n}\n\n")
+                    }
+                    (false, _) => ("    Ok(", ")\n}\n\n"),
+                };
+                rust.push_str(start);
                 expression(
                     &function.body,
                     indices,
@@ -1716,7 +1724,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     &mut mappings,
                     representation,
                 );
-                rust.push_str(if looping { "); }\n}\n\n" } else { ")\n}\n\n" });
+                rust.push_str(end);
             }
         }
         mappings.push(Mapping {
@@ -4823,7 +4831,7 @@ fn expression<'a>(
             write!(rust, "{separator}{spawn}({initial}move |child| async move {{ let _actor = &child; let _result = {start}(async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
-            write!(rust, ") }}).await{finish}; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(error.source_error(), RuntimeError::Exited(_)) {{ error.report(false, false); }} }} }}").unwrap();
+            write!(rust, ") }}).await{finish}; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(error.source_error(), RuntimeError::Exited(_)) {{ let _ = error.report(false, false); }} }} }}").unwrap();
             match (settings, signal) {
                 (Some(settings), _) => {
                     rust.push_str(&process_spawn::finish(settings, expr.ty, representation));
@@ -11614,12 +11622,7 @@ fn emit_actor_failures(
         if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) {
             rust.push_str("match value { ");
             for (index, &ty) in members.iter().enumerate() {
-                write!(
-                    rust,
-                    "Shape{id}::V{index}(item) => {}, ",
-                    thrown(ty, "*item")
-                )
-                .unwrap();
+                rust.push_str(&layout::variant_arm(id, index, &thrown(ty, "*member")));
             }
             rust.push_str("},\n");
         } else {

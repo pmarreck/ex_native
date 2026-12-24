@@ -248,6 +248,11 @@ fn nested_conversion(
     } else {
         "unreachable!(\"proper chardata cannot yield an improper remainder\")".into()
     };
+    let improper = if improper_failure.starts_with("unreachable!") {
+        ".."
+    } else {
+        "head, tail, pending"
+    };
     format!(
         "{{ let _list = {list};
             let (_prefix, _failure) = {runtime}(&_list, {tail}, {encodings}, |_part| UnicodeInput::Fragment({fragment}), |bytes| {binary}, |_, _| unreachable!(\"the input has no nested improper lists\"))?;
@@ -255,7 +260,7 @@ fn nested_conversion(
             match _failure {{
                 Some((_kind, UnicodeRemainder::Binary(rest))) => {binary_failure},
                 Some((_kind, UnicodeRemainder::List(rest))) => {list_failure},
-                Some((_kind, UnicodeRemainder::Improper {{ head, tail, pending }})) => {improper_failure},
+                Some((_kind, UnicodeRemainder::Improper {{ {improper} }})) => {improper_failure},
                 None => {ok},
             }}
         }}"

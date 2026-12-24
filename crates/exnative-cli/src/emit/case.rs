@@ -1065,6 +1065,15 @@ fn emit_guard_parts<'a>(
     }
 }
 
+/// The arm for the variants of a union that a pattern cannot match, if there
+/// are any.
+fn uncovered(ty: Type, covered: usize, representation: Representation<'_>) -> &'static str {
+    match representation.shapes.layout(ty) {
+        (Repr::Shape(_), Some(Shape::Union(members))) if covered < members.len() => "_ => None, ",
+        _ => "",
+    }
+}
+
 /// Removes the parentheses around a plain read such as `(*_variant0)`, which
 /// needs them only before a field or a method.
 fn ungroup(rust: &mut String, start: usize) {
@@ -1517,9 +1526,7 @@ fn emit_match_check<'a>(
                 };
                 write!(rust, "{result}, )), ").unwrap();
             }
-            if union.is_some() {
-                rust.push_str("_ => None, ");
-            }
+            rust.push_str(uncovered(value.ty, members.len(), representation));
             rust.push_str("} }");
         }
         MatchCheck::ListFields {
@@ -1534,6 +1541,7 @@ fn emit_match_check<'a>(
             let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("list projection requires a union");
             };
+            let others = uncovered(value.ty, members.len(), representation);
             let value = match_subject(value, line, mappings, representation);
             write!(
                 rust,
@@ -1558,7 +1566,8 @@ fn emit_match_check<'a>(
                 };
                 write!(rust, "Shape{shape}::V{member}(list) => list.match_prefix::<{len}>({exact}).map(|(_items, _rest)| ({fields}, {rest})), ").unwrap();
             }
-            rust.push_str("_ => None, } }");
+            rust.push_str(others);
+            rust.push_str("} }");
         }
         MatchCheck::MapField {
             value,
@@ -1606,7 +1615,8 @@ fn emit_match_check<'a>(
                     let found = field_lookup(access, "member", key.ty, *output, representation);
                     write!(rust, "Shape{shape}::V{member}(member) => {found}, ").unwrap();
                 }
-                rust.push_str("_ => None, } }");
+                rust.push_str(uncovered(value.ty, members.len(), representation));
+                rust.push_str("} }");
             } else {
                 let [(_, access)] = members.as_slice() else {
                     unreachable!("concrete field projection has one representation");
@@ -1641,6 +1651,7 @@ fn emit_match_check<'a>(
             let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("variant match requires a union");
             };
+            let others = uncovered(value.ty, members.len(), representation);
             let value = match_subject(value, line, mappings, representation);
             write!(rust, "let Some(_variants{id}) = {{ match &({value}) {{ ").unwrap();
             for (member, ty) in members {
@@ -1652,7 +1663,8 @@ fn emit_match_check<'a>(
                 let narrowed = representation.shapes.convert(owned, *ty, *output);
                 write!(rust, "Shape{shape}::V{member}(value) => Some({narrowed}), ").unwrap();
             }
-            rust.push_str("_ => None, } }");
+            rust.push_str(others);
+            rust.push_str("} }");
         }
         MatchCheck::TupleFields {
             value,
@@ -1663,6 +1675,7 @@ fn emit_match_check<'a>(
             let Repr::Shape(shape) = representation.shapes.repr(value.ty) else {
                 unreachable!("tuple projection requires a union");
             };
+            let others = uncovered(value.ty, members.len(), representation);
             let value = match_subject(value, line, mappings, representation);
             write!(rust, "let Some(_tuple{id}) = {{ match &({value}) {{ ").unwrap();
             for (member, fields) in members {
@@ -1682,7 +1695,8 @@ fn emit_match_check<'a>(
                 }
                 rust.push_str(")), ");
             }
-            rust.push_str("_ => None, } }");
+            rust.push_str(others);
+            rust.push_str("} }");
         }
     }
 }
