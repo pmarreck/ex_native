@@ -567,8 +567,22 @@ for:
   `terminate/2` gets it. The BEAM copies a path too, but it does not count references,
   and takes memory from its heap without a search. In the third server, about half of
   the instructions are for nodes, their counts and `malloc`.
-* The release profile builds for size. With `opt-level = 3` the servers take 14% to 18%
-  fewer instructions, and the program is 1.52 MB instead of 1.27 MB.
+
+These builds have the optimization level of `--release`, but the allocator of glibc, which
+no profile for musl uses. The profiles themselves differ more, as these servers allocate
+much. `--release` builds for size with the allocator of musl. `--fast` builds with
+`opt-level = 3` and mimalloc. In millions of instructions, without the start of the BEAM:
+
+| Each message | `--release` | `--fast` | BEAM |
+|---|---:|---:|---:|
+| adds an entry | 486 | 302 | 199 |
+| adds an entry with a tuple as key | 473 | 301 | 195 |
+| adds a session and ends an old one, of 1,000 | 508 | 278 | 166 |
+| counts one of 1,000 keys | 282 | 155 | 133 |
+| size of the program | 1.38 MB | 1.85 MB | |
+| instructions to compile it | 77 G | 92 G | |
+
+A comparison of speed with the BEAM should use `--fast`.
 
 The compiler makes code for each type of map, so a second form costs compile time. A
 first version had separate nodes for branches and entries, and an index that depended on
