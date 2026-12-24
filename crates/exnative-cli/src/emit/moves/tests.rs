@@ -132,6 +132,39 @@ fn tells_a_binding_from_a_variable_that_it_hides() {
     assert_eq!(reads.last(), Some(&(0, true)));
 }
 
+#[test]
+fn finds_bindings_that_nothing_reads() {
+    let unread = |body: &TypedExpr| {
+        let _scope = FunctionScope::enter(&Shapes::default(), body, &[(0, Type::Binary)]);
+        let mut found = Vec::new();
+        body.walk(&mut |expr| {
+            if let ExprKind::Case { clauses, .. } = &expr.kind {
+                for clause in clauses {
+                    for binding in &clause.bindings {
+                        found.push((binding.0, is_unread(clause, binding)));
+                    }
+                }
+            }
+        });
+        found
+    };
+    let body = case(read(0), vec![clause(&[2, 3, 4], vec![read(3)], read(2))]);
+    assert_eq!(unread(&body), [(2, false), (3, false), (4, true)]);
+    // Another variable with the same number has its own reads.
+    let nested = clause(&[2], Vec::new(), read(2));
+    let body = case(
+        read(0),
+        vec![clause(&[2], Vec::new(), case(read(0), vec![nested]))],
+    );
+    assert_eq!(unread(&body), [(2, true), (2, false)]);
+    // Any other value stays, as making it may have an effect.
+    let mut body = case(read(0), vec![clause(&[2], Vec::new(), read(0))]);
+    if let ExprKind::Case { clauses, .. } = &mut body.kind {
+        clauses[0].bindings[0].1 = expr(ExprKind::BooleanNot(Box::new(read(0))));
+    }
+    assert_eq!(unread(&body), [(2, false)]);
+}
+
 fn atom(name: &str) -> TypedExpr {
     expr(ExprKind::Atom(name.into()))
 }

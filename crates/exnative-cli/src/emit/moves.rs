@@ -52,6 +52,8 @@ pub(super) struct ClauseMoves {
     released: Vec<usize>,
     /// The fields that another binding has taken by then.
     vacated: Vec<Vacated>,
+    /// The bindings that neither the guards nor the body read.
+    unread: Vec<u32>,
 }
 
 /// What moves in a function. Expressions and clauses count by their address,
@@ -132,6 +134,17 @@ pub(super) fn take_vacated(read: &TypedExpr) -> Option<Vacated> {
 /// Whether a variable gives up a field.
 pub(super) fn is_changed(binding: u32) -> bool {
     MOVES.with(|moves| moves.borrow().changed.contains(&binding))
+}
+
+/// Whether a binding of a clause needs no code: nothing reads it, and its
+/// value is only a part of what the clause matched.
+pub(super) fn is_unread(clause: &CaseClause, (binding, value): &(u32, TypedExpr)) -> bool {
+    matches!(value.kind, ExprKind::CaseValue { .. })
+        && MOVES.with(|moves| {
+            let moves = moves.borrow();
+            let clause = moves.clauses.get(&address(clause));
+            clause.is_some_and(|clause| clause.unread.contains(binding))
+        })
 }
 
 /// What a declaration of a variable needs for that.

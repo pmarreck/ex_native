@@ -156,10 +156,12 @@ fn emit_case<'a>(
         let movable = !select && append.is_none() && cursor.is_none();
         let binding_moves = super::moves::BindingScope::enter(movable.then_some(clause));
         emit_bindings(
-            clause.bindings.iter().filter(|(version, _)| {
-                cursor
-                    .as_ref()
-                    .is_none_or(|cursor| *version != cursor.binding)
+            clause.bindings.iter().filter(|binding @ (version, _)| {
+                // A selected arm passes all of its bindings on.
+                (select || !super::moves::is_unread(clause, binding))
+                    && cursor
+                        .as_ref()
+                        .is_none_or(|cursor| *version != cursor.binding)
                     && append.is_none_or(|(binding, _, _)| *version != binding)
             }),
             indices,

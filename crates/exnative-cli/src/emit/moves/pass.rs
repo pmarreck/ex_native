@@ -23,6 +23,7 @@ pub(super) fn follow(shapes: &Shapes, body: &TypedExpr, parameters: &[(u32, Type
         region: 0,
         last_region: 0,
         pinned: Vec::new(),
+        unread: Vec::new(),
     };
     for &(parameter, _) in parameters {
         pass.regions.insert(Some(parameter), 0);
@@ -42,6 +43,8 @@ struct Pass<'a> {
     last_region: usize,
     /// Variables that something still borrows.
     pinned: Vec<Place>,
+    /// The bindings of the current clause that nothing has read so far.
+    unread: Vec<u32>,
 }
 
 impl Pass<'_> {
@@ -285,6 +288,8 @@ impl Pass<'_> {
         let mut unneeded = Vec::new();
         self.within(bindings.clone(), live, |pass, live| {
             pass.walk(&clause.body, live);
+            pass.unread = bindings.clone().collect();
+            pass.unread.retain(|&binding| !live.contains(Some(binding)));
             for binding in bindings {
                 let fields = live.unneeded(Some(binding));
                 unneeded.extend(fields.into_iter().map(|field| (binding, field)));
@@ -371,7 +376,11 @@ impl Pass<'_> {
     fn head(&mut self, clause: &CaseClause, live: &mut Live) {
         let bindings = clause.bindings.iter().map(|(binding, _)| *binding);
         self.within(bindings, live, |pass, live| {
+            // A guard can have clauses of its own.
+            let unread = std::mem::take(&mut pass.unread);
             pass.apart(&clause.guards, live);
+            pass.unread = unread;
+            pass.unread.retain(|&binding| !live.contains(Some(binding)));
         });
         self.apart(clause.bindings.iter().map(|(_, value)| value), live);
         for check in &clause.checks {
@@ -423,15 +432,14 @@ impl Pass<'_> {
                     })
                     .collect()
             };
-            self.moves.clauses.insert(
-                address(clause),
-                ClauseMoves {
-                    into_bindings,
-                    released,
-                    vacated,
-                },
-            );
             self.head(clause, &mut taken);
+            let moves = ClauseMoves {
+                into_bindings,
+                released,
+                vacated,
+                unread: std::mem::take(&mut self.unread),
+            };
+            self.moves.clauses.insert(address(clause), moves);
             live.append(&taken);
         }
         if let (Some((index, place, fields)), Some(clause)) = (updated, clauses.first()) {
