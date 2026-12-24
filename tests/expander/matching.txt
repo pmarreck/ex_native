@@ -496,6 +496,7 @@ m8/mailbox-loop.ex Elixir.NativeMailboxLoop
 m8/monitor-tuple-tag.ex Elixir.NativeMonitorTupleTag
 m8/pid.ex Elixir.NativeActorPid
 m8/processes.ex Elixir.NativeActorProcesses
+m8/release-panic.ex Elixir.NativeReleasePanic
 m8/selective.ex Elixir.NativeSelective
 m8/wait.ex Elixir.Collectable.NativeActorCollector
 m8/wait.ex Elixir.NativeActorCollector
