@@ -14,6 +14,10 @@ thread_local! {
     static SERVER: Option<Rc<Term>> = builtin("Elixir.GenServer", "gen_server.ex", include_str!("gen_server.ex"));
     static APPLICATION: Option<Rc<Term>> = builtin("Elixir.Application", "application.ex", include_str!("application.ex"));
     static LOGGER: Option<Rc<Term>> = builtin("Elixir.Logger", "logger.ex", include_str!("logger.ex"));
+    static RECORD: Option<Rc<Term>> = builtin("Elixir.Record", "record.ex", include_str!("record.ex"));
+    static EEX: Option<Rc<Term>> = builtin("Elixir.EEx", "eex.ex", include_str!("eex.ex"));
+    static MIX_TASKS: std::collections::BTreeMap<String, Rc<Term>> = builtin_modules("mix_task.ex", include_str!("mix_task.ex"))
+        .expect("bundled macro source mix_task.ex must expand");
     static TREES: std::collections::BTreeMap<String,Rc<Term>> = builtin_modules("children.ex", include_str!("children.ex"))
         .expect("bundled macro source children.ex must expand");
 }
@@ -24,6 +28,11 @@ pub(super) fn provider(receiver: &str) -> Option<Rc<Term>> {
         "Elixir.GenServer" => SERVER.with(Clone::clone),
         "Elixir.Application" => APPLICATION.with(Clone::clone),
         "Elixir.Logger" => LOGGER.with(Clone::clone),
+        "Elixir.Record" => RECORD.with(Clone::clone),
+        "Elixir.EEx" => EEX.with(Clone::clone),
+        "Elixir.Mix.Task" | "Elixir.Mix.Task.Compiler" | "Elixir.Mix.Generator" => {
+            MIX_TASKS.with(|m| m.get(receiver).cloned())
+        }
         name if CHILDREN.contains(&name) => TREES.with(|m| m.get(name).cloned()),
         _ => None,
     }
@@ -106,6 +115,27 @@ fn child_macro_sources_and_registration_agree() {
         assert!(
             super::defines_macro(&logger, name, *arity),
             "missing Logger.{name}/{arity}"
+        );
+    }
+    let record = provider("Elixir.Record").expect("bundled Record macros must expand");
+    for (name, arity) in [
+        ("defrecord", 2),
+        ("defrecord", 3),
+        ("defrecordp", 2),
+        ("defrecordp", 3),
+        ("is_record", 1),
+        ("is_record", 2),
+    ] {
+        assert!(
+            super::defines_macro(&record, name, arity),
+            "missing Record.{name}/{arity}"
+        );
+    }
+    let eex = provider("Elixir.EEx").expect("bundled EEx macros must expand");
+    for (name, arity) in crate::kernel::EEX_MACROS {
+        assert!(
+            super::defines_macro(&eex, name, *arity),
+            "missing EEx.{name}/{arity}"
         );
     }
 }

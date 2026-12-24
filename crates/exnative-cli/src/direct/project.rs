@@ -13,7 +13,6 @@ use crate::wire::{ApplicationEnv, ApplicationSpec, ApplicationStart};
 use exnative_expander::{
     project::{Project, Source},
     settings::Settings,
-    state::Loader,
 };
 use exnative_syntax::aliases::config_references;
 use std::{
@@ -73,6 +72,7 @@ struct Graph {
     deps_root: PathBuf,
     optional: BTreeMap<String, Vec<String>>,
     paths: BTreeMap<String, PathBuf>,
+    versions: BTreeMap<String, String>,
     header_apps: BTreeMap<String, BTreeSet<String>>,
     active: BTreeSet<PathBuf>,
     units: Vec<Unit>,
@@ -125,6 +125,7 @@ impl Graph {
         }
         self.active.insert(root.clone());
         self.paths.insert(app.clone(), root.clone());
+        self.versions.insert(app.clone(), manifest.version.clone());
         let mut selected = BTreeSet::new();
         let mut header_apps = BTreeSet::from([app.clone()]);
         for dep in &manifest.deps {
@@ -360,8 +361,20 @@ pub(super) fn compile(
         }
     }
     runtime::prepare(&mut graph, &root, &mut out)?;
-    let loader = Loader(Rc::new(|_| None));
+    let loader = headers::project_resource_loader(path, &graph.paths);
     let sources: Vec<_> = graph.units.iter().map(Unit::source).collect();
+    let packages: Vec<(String, String, String)> = graph
+        .paths
+        .iter()
+        .filter_map(|(app, dir)| {
+            Some((
+                dir.to_str()?.to_owned(),
+                app.clone(),
+                graph.versions.get(app)?.clone(),
+            ))
+        })
+        .collect();
+    let settings = settings.with_packages(packages);
     let project = Project::prepare(lib, &sources, loader.clone(), settings)
         .map_err(|e| stopped(source_path, e))?;
     let mut declared = BTreeMap::new();

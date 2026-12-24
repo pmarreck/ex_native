@@ -18,7 +18,11 @@ use crate::state::{Env, ExState};
 use crate::{Expanded, Stop, unsupported};
 
 #[derive(Debug, Default)]
-pub struct Settings(BTreeMap<(String, String), Value>, Option<String>);
+pub struct Settings(
+    BTreeMap<(String, String), Value>,
+    Option<String>,
+    Vec<(String, String, String)>,
+);
 
 impl Settings {
     pub fn with_environment(mut self, environment: String) -> Self {
@@ -28,6 +32,19 @@ impl Settings {
 
     pub fn environment(&self) -> Option<&str> {
         self.1.as_deref()
+    }
+
+    pub fn with_packages(mut self, packages: Vec<(String, String, String)>) -> Self {
+        self.2 = packages;
+        self
+    }
+
+    pub fn package_for(&self, file: &str) -> Option<(&str, &str)> {
+        self.2
+            .iter()
+            .filter(|(root, _, _)| file == root || file.starts_with(&format!("{root}/")))
+            .max_by_key(|(root, _, _)| root.len())
+            .map(|(_, app, ver)| (app.as_str(), ver.as_str()))
     }
     /// The two config forms from Config's public interface. Require
     /// explicit import before interpreting local calls as Config macros.

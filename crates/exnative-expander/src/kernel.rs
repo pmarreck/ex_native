@@ -262,6 +262,61 @@ pub const LOGGER_MACROS: &[(&str, usize)] = &[
     ("warning", 2),
 ];
 
+pub const EEX_FUNCTIONS: &[(&str, usize)] = &[
+    ("__compile_file__", 3),
+    ("__compile_string__", 3),
+    ("compile_file", 1),
+    ("compile_file", 2),
+    ("compile_string", 1),
+    ("compile_string", 2),
+    ("eval_file", 1),
+    ("eval_file", 2),
+    ("eval_file", 3),
+    ("eval_string", 1),
+    ("eval_string", 2),
+    ("eval_string", 3),
+    ("tokenize", 1),
+    ("tokenize", 2),
+];
+
+pub const EEX_MACROS: &[(&str, usize)] = &[
+    ("function_from_file", 3),
+    ("function_from_file", 4),
+    ("function_from_file", 5),
+    ("function_from_string", 3),
+    ("function_from_string", 4),
+    ("function_from_string", 5),
+];
+
+pub const MIX_TASK_FUNCTIONS: &[(&str, usize)] = &[
+    ("clear", 0),
+    ("get", 1),
+    ("load_all", 0),
+    ("reenable", 1),
+    ("rerun", 1),
+    ("rerun", 2),
+    ("run", 1),
+    ("run", 2),
+    ("shortdoc", 1),
+];
+
+pub const MIX_TASK_MACROS: &[(&str, usize)] = &[("__using__", 1)];
+
+pub const MIX_GENERATOR_FUNCTIONS: &[(&str, usize)] = &[
+    ("copy_file", 2),
+    ("copy_file", 3),
+    ("copy_template", 3),
+    ("copy_template", 4),
+    ("create_directory", 1),
+    ("create_directory", 2),
+    ("create_file", 2),
+    ("create_file", 3),
+    ("overwrite?", 1),
+    ("overwrite?", 2),
+];
+
+pub const MIX_GENERATOR_MACROS: &[(&str, usize)] = &[("embed_template", 2), ("embed_text", 2)];
+
 pub const SPECIAL_FORMS: &[(&str, usize)] = &[
     ("%", 2),
     ("%{}", 1),
@@ -325,6 +380,10 @@ pub fn exports(module: &str) -> Option<(Table, Table)> {
         "Elixir.Kernel" => Some((KERNEL_FUNCTIONS, KERNEL_MACROS)),
         "Elixir.Bitwise" => Some((BITWISE_FUNCTIONS, BITWISE_MACROS)),
         "Elixir.Logger" => Some((LOGGER_FUNCTIONS, LOGGER_MACROS)),
+        "Elixir.EEx" => Some((EEX_FUNCTIONS, EEX_MACROS)),
+        "Elixir.Mix.Task" => Some((MIX_TASK_FUNCTIONS, MIX_TASK_MACROS)),
+        "Elixir.Mix.Task.Compiler" => Some((&[], MIX_TASK_MACROS)),
+        "Elixir.Mix.Generator" => Some((MIX_GENERATOR_FUNCTIONS, MIX_GENERATOR_MACROS)),
         _ => MODULES
             .binary_search_by(|&(name, _, _)| name.as_bytes().cmp(module.as_bytes()))
             .ok()

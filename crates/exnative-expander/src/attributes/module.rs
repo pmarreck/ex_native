@@ -17,8 +17,11 @@ pub(super) struct Module {
     pub loader: Option<crate::state::Loader>,
     pub host: Option<crate::state::ExtraHost>,
     pub name: String,
+    pub file: String,
     pub attributes: Rc<RefCell<Attributes>>,
     pub(crate) defined: crate::functions::SharedDefinitions,
+    pub(crate) generated_defs: Rc<RefCell<crate::state::GeneratedDefs>>,
+    pub(crate) created_modules: Rc<RefCell<Vec<(String, Term, i64)>>>,
     pub loaded: Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
     pub queries: Option<Rc<crate::project::Queries>>,
     pub settings: Option<Rc<crate::settings::Settings>>,
@@ -29,6 +32,13 @@ impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
             ("Elixir.Macro", "escape", [value]) => return Some(crate::macro_expand::escape(value)),
+            ("Elixir.Macro", "to_string", [ast]) => {
+                let Some(term) = ast.to_term() else {
+                    return Some(unsupported("Macro.to_string/1 on a function"));
+                };
+                let text = crate::quoted::to_string(&term).unwrap_or_else(|| format!("{term:?}"));
+                return Some(Ok(Value::Binary(text.into_bytes())));
+            }
             ("Elixir.IO", "puts" | "write", [Value::Binary(bytes)]) => {
                 let mut diagnostics = self.diagnostics.borrow_mut();
                 diagnostics.stdout.extend_from_slice(bytes);
@@ -38,10 +48,50 @@ impl Host for Module {
                 return Some(Ok(Value::atom("ok")));
             }
             ("Elixir.File", "read!", [path]) => return Some(self.read(path)),
+            ("Elixir.File", "stream!", [path]) => return Some(self.stream_lines(path)),
+            (
+                "Elixir.ExNative.Module",
+                "__store_definition__",
+                [Value::Atom(target), Value::Int(env_id), form],
+            ) if *target == self.name => {
+                let Some(term) = form.to_term() else {
+                    return Some(unsupported("a generated definition holding a function"));
+                };
+                let Ok(id) = usize::try_from(*env_id) else {
+                    return Some(unsupported("an invalid generated definition id"));
+                };
+                self.generated_defs.borrow_mut().forms.push((id, term));
+                return Some(Ok(Value::atom("ok")));
+            }
             ("Elixir.Application", _, _) => return self.settings.as_ref()?.lookup(function, args),
+            ("Elixir.Record", _, _) => {
+                if let Some(result) = super::record::call(function, args, self.loader.as_ref()) {
+                    return Some(result);
+                }
+            }
+            ("Elixir.EEx", _, _) => {
+                if let Some(result) = super::eex::call(function, args, self.loader.as_ref()) {
+                    return Some(result);
+                }
+            }
             ("Elixir.Mix", "env", []) => {
                 if let Some(env) = self.settings.as_ref().and_then(|s| s.environment()) {
                     return Some(Ok(Value::atom(env)));
+                }
+            }
+            ("Elixir.Mix.Project", "config", []) => {
+                if let Some((app, version)) = self
+                    .settings
+                    .as_ref()
+                    .and_then(|s| s.package_for(&self.file))
+                {
+                    return Some(Ok(Value::list(vec![
+                        Value::tuple(vec![Value::atom("app"), Value::atom(app)]),
+                        Value::tuple(vec![
+                            Value::atom("version"),
+                            Value::Binary(version.as_bytes().to_vec()),
+                        ]),
+                    ])));
                 }
             }
             ("Elixir.Code", "ensure_compiled" | "ensure_loaded", [Value::Atom(name)]) => {
@@ -62,6 +112,12 @@ impl Host for Module {
             ) => {
                 return Some(self.function_exported(target, func, *arity));
             }
+            (target, "__struct__", [])
+                if !self.loaded.contains_key(target)
+                    && let Some(val) = crate::structs::eval_default_struct(target) =>
+            {
+                return Some(Ok(val));
+            }
             ("Elixir.Kernel.ParallelCompiler", "pmap", [items, fun]) => {
                 return Some(exnative_eval::compiler_map(
                     &self.library.program(),
@@ -78,9 +134,17 @@ impl Host for Module {
                 .as_ref()
                 .and_then(|host| host.0.call(module, function, args));
         }
+        if matches!(function, "concat" | "safe_concat" | "split") {
+            return None;
+        }
         let [Value::Atom(target), rest @ ..] = args else {
             return None;
         };
+        if function == "create"
+            && let [quoted, location] = rest
+        {
+            return Some(self.create_module(target, quoted, location));
+        }
         if *target != self.name {
             return Some(unsupported("Module call on another module"));
         }
@@ -115,6 +179,17 @@ impl Module {
             return Ok(Value::Binary(text.into_bytes()));
         }
         unsupported("File.read! needs a text resource provided by the source loader")
+    }
+
+    fn stream_lines(&self, path: &Value) -> Evaluated<Value> {
+        let Value::Binary(bytes) = self.read(path)? else {
+            return unsupported("File.stream! received a non-binary resource");
+        };
+        let mut lines = Vec::new();
+        for slice in bytes.split_inclusive(|&b| b == b'\n') {
+            lines.push(Value::Binary(slice.to_vec()));
+        }
+        Ok(Value::list(lines))
     }
 
     fn ensure_compiled(&self, name: &str) -> Evaluated<Value> {
@@ -164,6 +239,54 @@ impl Module {
         unsupported(format!(
             "function_exported? awaiting {target}.{func}/{arity}"
         ))
+    }
+
+    fn create_module(&self, target: &str, quoted: &Value, location: &Value) -> Evaluated<Value> {
+        let Some(term) = quoted.to_term() else {
+            return unsupported("Module.create/3 with a body holding a function");
+        };
+        let body = match term {
+            Term::List { items, tail: None } => Term::call(
+                Term::atom("__block__"),
+                Term::list(vec![]),
+                Term::list(items),
+            ),
+            other => other,
+        };
+        let line = match location {
+            Value::List { items, tail: None } => items
+                .iter()
+                .find_map(|item| match item {
+                    Value::Tuple(pair)
+                        if matches!(
+                            pair.as_slice(),
+                            [Value::Atom(k), Value::Int(_)] if k == "line"
+                        ) =>
+                    {
+                        let Value::Int(n) = pair[1] else { return None };
+                        Some(n)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(1),
+            Value::Map(entries) => entries
+                .iter()
+                .find_map(|(k, v)| match (k, v) {
+                    (Value::Atom(key), Value::Int(n)) if key == "line" => Some(*n),
+                    _ => None,
+                })
+                .unwrap_or(1),
+            _ => 1,
+        };
+        self.created_modules
+            .borrow_mut()
+            .push((target.to_owned(), body, line));
+        Ok(Value::tuple(vec![
+            Value::atom("module"),
+            Value::atom(target),
+            Value::Binary(Vec::new()),
+            Value::atom("ok"),
+        ]))
     }
 
     fn defines(&self, key: &[Value], kind: Option<&str>) -> Evaluated<Value> {

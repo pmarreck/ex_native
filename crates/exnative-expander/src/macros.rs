@@ -311,7 +311,11 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
     let mut program = e
         .library
         .program()
-        .with_lazy_modules(Rc::clone(&e.compiled));
+        .with_lazy_modules(Rc::clone(&e.compiled))
+        .with_deterministic_map_order(!matches!(
+            e.library.host,
+            crate::library::HostModules::Elixir(_)
+        ));
     builtins::dependencies(&mut program, receiver, payload)?;
     if let Err(stop) = program.load(receiver, payload) {
         return unsupported(format!(

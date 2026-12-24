@@ -38,6 +38,18 @@ impl Host for Expansion {
         {
             return crate::attributes::host(name, &self.env).call(module, function, args);
         }
+        if module == "Elixir.Record"
+            && let Some(result) =
+                crate::attributes::record::call(function, args, self.env.loader.as_ref())
+        {
+            return Some(result);
+        }
+        if module == "Elixir.EEx"
+            && let Some(result) =
+                crate::attributes::eex::call(function, args, self.env.loader.as_ref())
+        {
+            return Some(result);
+        }
         // These operations take only byte slices. The SDK macros compose
         // them with Base.encode16, which runs from our library sources.
         if !self.env.compiled.contains_key(module) {
@@ -76,7 +88,32 @@ impl Host for Expansion {
         {
             return Some(escape(value));
         }
-        if (module, function) != ("Elixir.Macro", "expand") {
+        if (module, function) == ("Elixir.Macro", "to_string")
+            && let [ast] = args
+        {
+            let Some(term) = ast.to_term() else {
+                return Some(exnative_eval::unsupported(
+                    "Macro.to_string/1 on a function",
+                ));
+            };
+            let text = crate::quoted::to_string(&term).unwrap_or_else(|| format!("{term:?}"));
+            return Some(Ok(Value::Binary(text.into_bytes())));
+        }
+        if (module, function) == ("Elixir.Macro", "unique_var")
+            && let [Value::Atom(var_name), Value::Atom(context)] = args
+        {
+            let counter = self.env.counter.get();
+            self.env.counter.set(counter + 1);
+            return Some(Ok(Value::tuple(vec![
+                Value::atom(var_name),
+                Value::list(vec![Value::tuple(vec![
+                    Value::atom("counter"),
+                    Value::Int(counter),
+                ])]),
+                Value::atom(context),
+            ])));
+        }
+        if module != "Elixir.Macro" || !matches!(function, "expand" | "expand_once") {
             return None;
         }
         let [expr, caller] = args else {
@@ -95,7 +132,12 @@ impl Host for Expansion {
         let Some(ast) = expr.to_term() else {
             return Some(exnative_eval::unsupported("Macro.expand on a function"));
         };
-        Some(match root(ast, &self.env) {
+        let expanded = if function == "expand_once" {
+            once(&ast, &self.env).map(|opt| opt.unwrap_or(ast))
+        } else {
+            root(ast, &self.env)
+        };
+        Some(match expanded {
             Ok(quoted) => match Value::from_term(&quoted) {
                 Some(value) => Ok(value),
                 None => exnative_eval::unsupported(
@@ -238,7 +280,8 @@ fn local(name: &str, meta: &Term, args: &[Term], e: &Env) -> Expanded<Option<Ter
                 return unsupported("Macro.expand on an attribute assignment");
             };
             if e.function.is_none() {
-                return unsupported("Macro.expand on a module body attribute read");
+                return at_macro::expand_call(meta, args, crate::state::ExState::new(), e.clone())
+                    .map(|(expanded, _, _)| Some(expanded));
             }
             at_macro::read_quoted(name, line(meta), e).map(Some)
         }
