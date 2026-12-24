@@ -8,8 +8,7 @@
 //! emit/maps.rs.
 
 use super::{
-    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Projection, Target, Type,
-    TypedExpr,
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Projection, Type, TypedExpr,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -123,7 +122,7 @@ impl Analyzer<'_> {
         self.record_capability("dot-field-errors", adapter.name());
         let missing = has_map.then(|| self.shapes.tuple(vec![key.ty, map.ty]));
         let bad_map = (!invalid.is_empty()).then(|| self.shapes.union(invalid));
-        let actor_arguments = (self.target == Target::Actor
+        let actor_arguments = (self.retains_arguments()
             && self.shapes.is_sendable(key.ty)
             && self.shapes.is_sendable(map.ty))
         .then(|| {

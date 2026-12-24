@@ -10246,7 +10246,7 @@ impl Analyzer<'_> {
                     self.record_capability("atom-to-binary-type-check", adapter.name());
                 }
                 let actor_arguments =
-                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(value.ty))
+                    (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
                         .then(|| self.shapes.list(Some(value.ty)));
                 // The charlist of the name's UTF-8 is atom_to_list's, with
                 // atom_to_binary's argument error, which names the same
@@ -10272,7 +10272,7 @@ impl Analyzer<'_> {
                     self.record_capability("atom-to-binary-type-check", adapter.name());
                 }
                 let actor_arguments =
-                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(value.ty))
+                    (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
                         .then(|| self.shapes.list(Some(value.ty)));
                 (
                     Type::Binary,
@@ -13345,7 +13345,7 @@ impl Analyzer<'_> {
                     Some(self.shapes.union(rejected))
                 };
                 let actor_arguments = bad_map.and_then(|term| {
-                    if self.target == Target::Actor
+                    if self.retains_arguments()
                         && self.shapes.is_sendable(key.ty)
                         && self.shapes.is_sendable(term)
                     {
@@ -13397,7 +13397,7 @@ impl Analyzer<'_> {
                     self.record_capability("bit-size-type-check", adapter.name());
                 }
                 let actor_arguments =
-                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(value.ty))
+                    (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
                         .then(|| self.shapes.list(Some(value.ty)));
                 (
                     Type::Integer,
@@ -13438,12 +13438,11 @@ impl Analyzer<'_> {
                     }
                     _ => unreachable!("resolved binary_part arity"),
                 }
-                let actor_arguments = (self.target == Target::Actor
-                    && self.shapes.is_sendable(subject.ty))
-                .then(|| {
-                    let element = self.shapes.union(args.iter().map(|arg| arg.ty));
-                    self.shapes.list(Some(element))
-                });
+                let actor_arguments =
+                    (self.retains_arguments() && self.shapes.is_sendable(subject.ty)).then(|| {
+                        let element = self.shapes.union(args.iter().map(|arg| arg.ty));
+                        self.shapes.list(Some(element))
+                    });
                 (
                     Type::Binary,
                     ExprKind::BinaryPart {
@@ -13767,7 +13766,7 @@ impl Analyzer<'_> {
                     self.record_capability("invalid-list-length", adapter.name());
                 }
                 let actor_arguments =
-                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(list.ty))
+                    (can_fail && self.retains_arguments() && self.shapes.is_sendable(list.ty))
                         .then(|| self.shapes.list(Some(list.ty)));
                 (
                     Type::Integer,
@@ -13833,7 +13832,7 @@ impl Analyzer<'_> {
                     self.record_capability("tuple-size-type-check", adapter.name());
                 }
                 let actor_arguments =
-                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(tuple.ty))
+                    (can_fail && self.retains_arguments() && self.shapes.is_sendable(tuple.ty))
                         .then(|| self.shapes.list(Some(tuple.ty)));
                 (
                     Type::Integer,
@@ -13901,7 +13900,7 @@ impl Analyzer<'_> {
                     self.record_capability("tuple-element-type-check", adapter.name());
                 }
                 let projection = if invalid_layout
-                    && self.target == Target::Actor
+                    && self.retains_arguments()
                     && self.shapes.is_sendable(tuple.ty)
                 {
                     let element = self.shapes.union([Type::Integer, tuple.ty]);
@@ -14005,7 +14004,7 @@ impl Analyzer<'_> {
             return Err(self.reject("EXN-TYPE", "expected a fixed-shape tuple", &tuple.span));
         }
         self.record_capability("tuple-element-type-check", "Kernel.elem/2");
-        let actor_arguments = if self.target == Target::Actor && self.shapes.is_sendable(tuple.ty) {
+        let actor_arguments = if self.retains_arguments() && self.shapes.is_sendable(tuple.ty) {
             self.record_capability("integer-arithmetic", "actor tuple-element index");
             let element = self.shapes.union([Type::Integer, tuple.ty]);
             Some(self.shapes.list(Some(element)))

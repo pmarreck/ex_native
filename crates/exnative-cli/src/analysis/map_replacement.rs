@@ -1,4 +1,4 @@
-use super::{Analyzer, ExprKind, Target, Type, TypedExpr};
+use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use crate::type_predicate::TypePredicate;
@@ -183,7 +183,7 @@ impl Analyzer<'_> {
         });
         let bad_map = (!invalid.is_empty()).then(|| self.shapes.union(invalid));
         let actor_arguments = (origin != ReplacementOrigin::Syntax
-            && self.target == Target::Actor
+            && self.retains_arguments()
             && operands
                 .iter()
                 .all(|operand| self.shapes.is_sendable(operand.ty)))

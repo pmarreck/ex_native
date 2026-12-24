@@ -2,7 +2,7 @@
 //!
 //! A failed built-in is the first frame of `__STACKTRACE__`, with its
 //! arguments. Only a program that reads a stacktrace keeps them.
-use super::{Analyzer, ExprKind, ListAccess, RadixOp, Type, TypedExpr};
+use super::{Analyzer, ExprKind, ListAccess, RadixOp, Target, Type, TypedExpr};
 use crate::shapes::{Repr, Shapes};
 use std::collections::BTreeMap;
 
@@ -50,6 +50,12 @@ impl ExprKind {
 }
 
 impl Analyzer<'_> {
+    /// Whether a failed built-in keeps its arguments: for the exit reason
+    /// of an actor, or for a handler that reads the stack.
+    pub(super) fn retains_arguments(&self) -> bool {
+        self.target == Target::Actor || self.caught_stack_layout.is_some()
+    }
+
     /// Keeps the type of the arguments when a handler reads the stack.
     pub(super) fn retain_builtin_arguments(&mut self, kind: &ExprKind) {
         if self.caught_stack_layout.is_none() {

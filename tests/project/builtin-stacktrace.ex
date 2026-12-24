@@ -2,6 +2,7 @@
 defmodule BuiltinStack do
   def run do
     MixedStack.run()
+    KeptStack.run()
 
     try do
       IO.puts(number("12"))
@@ -87,5 +88,34 @@ defmodule MixedStack do
   defp report(error, [{module, function, arguments, _} | _]) do
     IO.puts(Exception.message(error))
     IO.inspect({module, function, arguments})
+  end
+end
+
+# Built-ins whose arguments an actor's exit reason keeps as well.
+defmodule KeptStack do
+  def run do
+    each([[1], :a], fn value -> {length(value)} end)
+    each([{1}, :a], fn value -> {tuple_size(value)} end)
+    each(["a", :a], fn value -> {byte_size(value)} end)
+    each([:a, "a"], fn value -> {Atom.to_string(value)} end)
+    each([1, 9], fn value -> {binary_part("abc", 0, value)} end)
+    each([1, 5], fn value -> {elem({1, 2}, value)} end)
+  end
+
+  defp each([], _call), do: :ok
+
+  defp each([value | rest], call) do
+    try do
+      IO.inspect(call.(value))
+    rescue
+      e in ArgumentError -> report(e, __STACKTRACE__)
+    end
+
+    each(rest, call)
+  end
+
+  defp report(error, [{module, function, arguments, _}, {_, _, arity, [_, {:line, line}]} | _]) do
+    IO.puts(Exception.message(error))
+    IO.inspect({module, function, arguments, arity, line})
   end
 end

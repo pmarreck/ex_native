@@ -1,4 +1,4 @@
-use super::{Adapter, Analyzer, ExprKind, Target, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use crate::type_predicate::TypePredicate;
 
@@ -75,7 +75,7 @@ impl Analyzer<'_> {
             Some(self.shapes.union(rejected))
         };
         let actor_arguments = bad_map
-            .filter(|&term| self.target == Target::Actor && self.shapes.is_sendable(term))
+            .filter(|&term| self.retains_arguments() && self.shapes.is_sendable(term))
             .map(|term| self.shapes.list(Some(term)));
         Ok((
             Type::Integer,
