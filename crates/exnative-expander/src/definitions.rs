@@ -168,7 +168,8 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
     let mut required: Vec<(String, Option<Exports>)> = (*top.loaded).clone().into_iter().collect();
     let mut protocols = BTreeMap::new();
     let mut available = top.protocols.clone();
-    for step in pending {
+    let mut pending = pending.into_iter();
+    while let Some(step) = pending.next() {
         let (declaration, mut e) = match step {
             Pending::Module(declaration, e) => (declaration, e),
             Pending::Protocol(contract, e) => {
@@ -211,6 +212,14 @@ pub(crate) fn expand_in(forms: &Term, mut top: Env) -> Expanded<Expansion> {
         if let Some(mut rejection) = compile_module(declaration, e, &mut modules)? {
             rejection.warnings = top.warnings.take();
             return Ok(Expansion::Rejected(rejection));
+        }
+        // The file's last declaration needs no copy of its own payload
+        // unless a protocol dispatcher can still be rebuilt below.
+        if pending.as_slice().is_empty()
+            && available.is_empty()
+            && modules[start..].iter().all(|m| m.protocol.is_none())
+        {
+            break;
         }
         // A declaration can compile nested modules before its own.
         for (offset, done) in modules[start..].iter().enumerate() {
@@ -520,7 +529,7 @@ fn compile_module(
         body,
         implementation,
     } = declaration;
-    let payload = compile(&meta, &module, &body, implementation.as_ref(), e, modules);
+    let payload = compile(&meta, &module, body, implementation.as_ref(), e, modules);
     let mut errors = logged.take();
     let rejected = |errors, raised| {
         Ok(Some(Rejection {

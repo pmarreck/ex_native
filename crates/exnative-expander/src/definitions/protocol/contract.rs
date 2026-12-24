@@ -161,7 +161,7 @@ impl Contract {
         e.errors = Rc::default();
         e.imported = Rc::default();
         e.line = meta::line(&self.meta);
-        let mut module = compile(&self.meta, &self.name, &body, None, e, &mut Vec::new())?;
+        let mut module = compile(&self.meta, &self.name, body, None, e, &mut Vec::new())?;
         if let Ok(Term::Tuple(parts)) = &mut module.payload
             && let Term::Map(info) = &mut parts[1]
             && let Some((_, Term::List { items, .. })) = info

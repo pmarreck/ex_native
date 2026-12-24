@@ -38,7 +38,7 @@ use super::top_eval::{nested_module, store_clause as store};
 pub(super) fn compile(
     meta: &Term,
     module: &str,
-    body: &Term,
+    body: Term,
     implementation: Option<&Implementation>,
     mut e: Env,
     modules: &mut Vec<ExpandedModule>,
@@ -111,9 +111,9 @@ pub(super) fn compile(
     let mut exception = None;
     let mut hooks = std::collections::VecDeque::new();
     let mut in_callback = false;
-    let mut form = body.clone();
+    let mut form = body;
     loop {
-        let (steps, next) = collect(module, &form, ExState::new(), e, &mut specs)?;
+        let (steps, next) = collect(module, form, ExState::new(), e, &mut specs)?;
         e = next;
         let mut queue: std::collections::VecDeque<Step> = steps.into();
         while let Some(mut step) = queue.pop_front() {
@@ -147,7 +147,7 @@ pub(super) fn compile(
                     let nested = compile(
                         &declaration.meta,
                         &declaration.module,
-                        &declaration.body,
+                        declaration.body,
                         declaration.implementation.as_ref(),
                         *captured,
                         modules,
@@ -244,7 +244,7 @@ pub(super) fn compile(
                 Step::Conditional(conditional, saved_s) => {
                     if let Some(branch) = conditional.select(module, &e)? {
                         let (branch_steps, next_e) =
-                            collect(module, &branch, *saved_s, e, &mut specs)?;
+                            collect(module, branch, *saved_s, e, &mut specs)?;
                         e = next_e;
                         for sub in branch_steps.into_iter().rev() {
                             queue.push_front(sub);
@@ -335,7 +335,7 @@ fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
 // @big_o {"function":"exnative_expander::definitions::body::collect","id":"body_pending","n":"expanded forms including macro results","work":"pending form visits excluding expansion and scope copies","model":"O(n)"}
 fn collect(
     module: &str,
-    body: &Term,
+    body: Term,
     mut s: ExState,
     mut e: Env,
     specs: &mut specs::Specs,
@@ -344,7 +344,7 @@ fn collect(
     // A macro can emit several declarations. Expand them one at a time
     // in the caller's evolving environment. In particular, use emits a
     // require followed by a call whose result can itself be a block.
-    let mut pending = vec![Pending::Form(body.clone(), 0)];
+    let mut pending = vec![Pending::Form(body, 0)];
     while let Some((mut item, depth)) = Pending::next(&mut pending, &mut s) {
         if let Term::Tuple(parts) = &mut item
             && let [Term::Atom(op), _, Term::List { items, tail: None }] = parts.as_mut_slice()
