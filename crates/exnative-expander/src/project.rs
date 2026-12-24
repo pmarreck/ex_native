@@ -140,9 +140,11 @@ impl Project {
         loader: Loader,
         settings: crate::settings::Settings,
     ) -> Expanded<Self> {
+        let settings = Rc::new(settings);
+        let initial = settings.snapshot();
         let mut project = Self {
             discovering: true,
-            settings: Some(Rc::new(settings)),
+            settings: Some(settings.clone()),
             ..Self::default()
         };
         let mut waiting: Vec<_> = sources.iter().collect();
@@ -256,6 +258,8 @@ impl Project {
             project.queries = Some(Rc::default());
         }
         project.relink(library, loader, changed)?;
+        // Final expansion runs the module bodies again from the initial config.
+        settings.restore(initial);
         project.discovering = false;
         Ok(project)
     }
@@ -285,7 +289,15 @@ impl Project {
                 Rc::make_mut(&mut env.compiled).insert(name.clone(), module.payload.clone());
             }
         }
-        expand_in(source.forms, env)
+        let before = self.settings.as_ref().map(|s| (s, s.snapshot()));
+        let result = expand_in(source.forms, env);
+        if let Some((settings, snapshot)) = before
+            && !matches!(&result, Ok(Expansion::Modules { modules, .. })
+                if modules.iter().all(|m| m.payload.is_ok() && m.exports.is_some()))
+        {
+            settings.restore(snapshot);
+        }
+        result
     }
 }
 
@@ -325,7 +337,92 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exnative_eval::Value;
     use exnative_syntax::parse::{Options, string_to_quoted};
+
+    #[test]
+    fn compile_time_cache_is_local_to_one_project_and_one_pass() {
+        let forms = string_to_quoted(
+            r#"
+            defmodule Cache do
+              :error = Application.fetch_env(:view, :engines)
+              :ok = Application.put_env(:view, :engines, %{heex: :live})
+              {:ok, %{heex: :live}} = Application.fetch_env(:view, :engines)
+              def engine, do: :live
+            end
+            "#,
+            "cache.ex",
+            Options::default(),
+        )
+        .unwrap();
+        let source = Source {
+            forms: &forms,
+            file: "cache.ex",
+            relative: "cache.ex",
+        };
+        let loader = Loader(Rc::new(|_| None));
+        let library = Library::default();
+        for _ in 0..2 {
+            let project = Project::prepare(
+                &library,
+                std::slice::from_ref(&source),
+                loader.clone(),
+                Default::default(),
+            )
+            .unwrap();
+            assert!(project.modules.contains_key("Elixir.Cache"));
+            let settings = project.settings.as_ref().unwrap();
+            let read = || {
+                settings
+                    .lookup("fetch_env", &[Value::atom("view"), Value::atom("engines")])
+                    .unwrap()
+                    .unwrap()
+                    .to_term()
+            };
+            assert_eq!(read(), Some(Term::atom("error")));
+            let Expansion::Modules { modules, .. } =
+                project.expand(&library, &source, loader.clone()).unwrap()
+            else {
+                panic!("expected Cache");
+            };
+            assert!(modules[0].payload.is_ok(), "{:?}", modules[0].payload);
+            let cached = read();
+            assert!(matches!(cached, Some(Term::Tuple(_))));
+            assert!(settings.entries().unwrap().is_empty());
+
+            // A later source can see the cache. If one of its modules
+            // cannot finish, the next attempt must see the original value.
+            let blocked = string_to_quoted(
+                r#"
+                defmodule Override do
+                  %{heex: :live} = Application.fetch_env!(:view, :engines)
+                  :ok = Application.put_env(:view, :engines, nil)
+                  nil = Application.get_env(:view, :engines, :absent)
+                end
+                defmodule Waiting do
+                  @engine Unavailable.engine()
+                  def engine, do: @engine
+                end
+                "#,
+                "blocked.ex",
+                Options::default(),
+            )
+            .unwrap();
+            let blocked = Source {
+                forms: &blocked,
+                file: "blocked.ex",
+                relative: "blocked.ex",
+            };
+            let Expansion::Modules { modules, .. } =
+                project.expand(&library, &blocked, loader.clone()).unwrap()
+            else {
+                panic!("expected Override and Waiting");
+            };
+            assert!(modules[0].payload.is_ok(), "{:?}", modules[0].payload);
+            assert!(modules[1].payload.is_err());
+            assert_eq!(read(), cached);
+        }
+    }
 
     #[test]
     fn nested_struct_published_before_enclosing_module_breaks_cross_file_cycle() {

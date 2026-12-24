@@ -6,7 +6,9 @@ mod access;
 mod file;
 mod merge;
 pub use file::{ConfigFile, ConfigStep};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use exnative_eval::{Evaluated, Value};
 use exnative_syntax::parse::{Options, string_to_quoted};
@@ -17,30 +19,35 @@ use crate::library::Library;
 use crate::state::{Env, ExState};
 use crate::{Expanded, Stop, unsupported};
 
+type Values = BTreeMap<(String, String), Value>;
+
 #[derive(Debug, Default)]
-pub struct Settings(
-    BTreeMap<(String, String), Value>,
-    Option<String>,
-    Vec<(String, String, String)>,
-);
+pub struct Settings {
+    configured: Values,
+    environment: Option<String>,
+    packages: Vec<(String, String, String)>,
+    // A compiler process can cache values with Application.put_env/3.
+    // Only configured values belong in the runtime application defaults.
+    writes: RefCell<Rc<Values>>,
+}
 
 impl Settings {
     pub fn with_environment(mut self, environment: String) -> Self {
-        self.1 = Some(environment);
+        self.environment = Some(environment);
         self
     }
 
     pub fn environment(&self) -> Option<&str> {
-        self.1.as_deref()
+        self.environment.as_deref()
     }
 
     pub fn with_packages(mut self, packages: Vec<(String, String, String)>) -> Self {
-        self.2 = packages;
+        self.packages = packages;
         self
     }
 
     pub fn package_for(&self, file: &str) -> Option<(&str, &str)> {
-        self.2
+        self.packages
             .iter()
             .filter(|(root, _, _)| file == root || file.starts_with(&format!("{root}/")))
             .max_by_key(|(root, _, _)| root.len())
@@ -80,7 +87,7 @@ impl Settings {
 impl Settings {
     /// Project settings in key order, escaped for use as literal expressions.
     pub fn entries(&self) -> Expanded<Vec<(String, String, Term)>> {
-        self.0
+        self.configured
             .iter()
             .map(|((app, key), value)| {
                 let Some(term) = value.to_term() else {
@@ -91,15 +98,30 @@ impl Settings {
             .collect()
     }
 
+    /// A source may be retried after a dependency becomes available. Keep a
+    /// cheap snapshot until we know all its modules expanded successfully.
+    pub(crate) fn snapshot(&self) -> Rc<Values> {
+        self.writes.borrow().clone()
+    }
+
+    pub(crate) fn restore(&self, snapshot: Rc<Values>) {
+        *self.writes.borrow_mut() = snapshot;
+    }
+
     pub(crate) fn lookup(&self, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (function, args) {
+            ("put_env", [Value::Atom(app), Value::Atom(key), value]) => {
+                Rc::make_mut(&mut self.writes.borrow_mut())
+                    .insert((app.clone(), key.clone()), value.clone());
+                Some(Ok(Value::atom("ok")))
+            }
             ("compile_env", [_, Value::Atom(app), key, default]) => Some(
                 self.fetch(app, key)
-                    .map(|found| found.cloned().unwrap_or_else(|| default.clone())),
+                    .map(|found| found.unwrap_or_else(|| default.clone())),
             ),
             ("compile_env!", [_, Value::Atom(app), key]) => {
                 Some(self.fetch(app, key).and_then(|found| match found {
-                    Some(value) => Ok(value.clone()),
+                    Some(value) => Ok(value),
                     None => {
                         exnative_eval::unsupported("missing application setting for compile_env!")
                     }
@@ -107,34 +129,34 @@ impl Settings {
             }
             ("get_env", [Value::Atom(app), key]) => Some(
                 self.fetch(app, key)
-                    .map(|found| found.cloned().unwrap_or_else(Value::nil)),
+                    .map(|found| found.unwrap_or_else(Value::nil)),
             ),
             ("get_env", [Value::Atom(app), key, default]) => Some(
                 self.fetch(app, key)
-                    .map(|found| found.cloned().unwrap_or_else(|| default.clone())),
+                    .map(|found| found.unwrap_or_else(|| default.clone())),
             ),
             ("fetch_env", [Value::Atom(app), key]) => {
                 Some(self.fetch(app, key).map(|found| match found {
-                    Some(value) => Value::tuple(vec![Value::atom("ok"), value.clone()]),
+                    Some(value) => Value::tuple(vec![Value::atom("ok"), value]),
                     None => Value::atom("error"),
                 }))
             }
             ("fetch_env!", [Value::Atom(app), key]) => {
                 Some(self.fetch(app, key).and_then(|found| match found {
-                    Some(value) => Ok(value.clone()),
+                    Some(value) => Ok(value),
                     None => {
                         exnative_eval::unsupported("missing application setting for fetch_env!")
                     }
                 }))
             }
             ("app_dir", [Value::Atom(app)]) => self
-                .2
+                .packages
                 .iter()
                 .find(|(_, name, _)| name == app)
                 .map(|(root, _, _)| Ok(Value::Binary(root.as_bytes().to_vec()))),
             ("app_dir", [Value::Atom(app), Value::Binary(sub)]) => {
                 let sub_str = std::str::from_utf8(sub).ok()?;
-                self.2
+                self.packages
                     .iter()
                     .find(|(_, name, _)| name == app)
                     .map(|(root, _, _)| {

@@ -350,7 +350,7 @@ impl ConfigFile {
                     });
                 }
                 settings
-                    .0
+                    .configured
                     .entry((application.clone(), field.clone()))
                     .and_modify(|old| *old = merge::merge(old, setting))
                     .or_insert_with(|| setting.clone());

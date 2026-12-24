@@ -4,7 +4,7 @@ use super::Settings;
 use exnative_eval::{Evaluated, Value, error, order::exactly_equal, unsupported};
 
 impl Settings {
-    pub(super) fn fetch(&self, app: &str, key: &Value) -> Evaluated<Option<&Value>> {
+    pub(super) fn fetch(&self, app: &str, key: &Value) -> Evaluated<Option<Value>> {
         let (first, rest): (&str, &[Value]) = match key {
             Value::Atom(name) => (name, &[]),
             Value::List { items, tail: None } => {
@@ -15,7 +15,9 @@ impl Settings {
             }
             _ => return error(Value::atom("function_clause")),
         };
-        let mut current = self.0.get(&(app.to_owned(), first.to_owned()));
+        let key = (app.to_owned(), first.to_owned());
+        let writes = self.writes.borrow();
+        let mut current = writes.get(&key).or_else(|| self.configured.get(&key));
         for key in rest {
             current = match current {
                 None => return Ok(None),
@@ -49,6 +51,6 @@ impl Settings {
                 _ => return error(Value::atom("function_clause")),
             };
         }
-        Ok(current)
+        Ok(current.cloned())
     }
 }
