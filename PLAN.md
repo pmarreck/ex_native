@@ -8,7 +8,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 - [ ] Compile and deploy a full Phoenix application after the independent implementation milestone, including the LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md, id: 01a249d53ff775eeacda5ede3412add4, impact: 10, exposure: 10, upfront: 10, carrying: 7)
 	- Extend the original-code measure to the Phoenix probe once its analysis finishes, verify all four totals are zero with complete trace evidence, and use the probe to prioritize the remaining framework dependencies and native operations (context: docs/plan_context/original-code-measure.md, id: 01a249d54002789ea05e84a448c2add3, impact: 10, exposure: 5, upfront: 4, carrying: 2)
-- [ ] Verify the emitter and frontend fixes against the unchanged string-slice instruction limits, then complete ./test in both configurations before integration. Include the later emitter commits through a1538926. (tags: #emitter #verification, impact: 10, exposure: 10, upfront: 3, carrying: 1, id: 01a2a909819c71f5815f7beffaef7fd5)
 
 ## Worktree continuity
 
