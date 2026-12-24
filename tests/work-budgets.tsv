@@ -4950,6 +4950,9 @@ values	instructions	2173490689	2173488007	elixir -r values/equality.ex -e Struct
 values	instructions	104058	133501	exnative-application-0.0.0 hit
 values	instructions	2173182819	2175307520	elixir -r values/equality.ex -e StructuralEquality.main() --
 values	instructions	95428	126987	exnative-application-0.0.0
+values	instructions	2262528928	2262539516	elixir -r values/equality.ex -e StructuralEquality.every_pair() --
+values	instructions	555821	874037	exnative-application-0.0.0
+values	instructions	3165147900	3165147226	exn emit-rust values/equality.ex --native --entry StructuralEquality.every_pair/0 --out-dir pairs
 values	instructions	2355224055	2354937602	elixir -r values/structs.ex -e NativeStructs.main() --
 values	instructions	70468	100262	exnative-application-0.0.0
 values	instructions	2747473579	2747440069	exn check values/structs.ex --native --entry NativeStructs.missing/0 --diagnostics json

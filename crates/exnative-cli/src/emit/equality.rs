@@ -3,14 +3,47 @@ use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+mod parts;
+
+/// Rust source of a comparison, or `None` when values of the two types
+/// are never equal. Two empty lists or maps are equal whatever their
+/// types say about elements, so only the caller knows what `None` means
+/// for the value around it.
+type Test = Option<String>;
+
+type Key = (bool, Repr, Repr);
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    /// The body is being written. A recursive type calls the function by
+    /// name before anything is known about it.
+    Open {
+        called: bool,
+    },
+    Function,
+    Never,
+}
+
+struct Function {
+    source: String,
+    uses: Vec<Key>,
+}
+
+/// The comparison functions of a program. Pairs of types that are never
+/// equal get no function: a union compared with a union asks for every
+/// pair of members, and nearly all of those pairs are unequal by type.
 #[derive(Default)]
 pub(super) struct Equality {
     pub source: String,
     pub mixed_numeric: bool,
-    emitted: BTreeSet<(bool, Repr, Repr)>,
+    states: BTreeMap<Key, State>,
+    functions: BTreeMap<Key, Function>,
+    /// The functions that the body being written calls, or outside of any
+    /// body the ones that the program calls.
+    uses: Vec<Key>,
 }
 
 impl Equality {
@@ -21,12 +54,12 @@ impl Equality {
                 if let ExprKind::Compare(operation, left, right) = &expr.kind
                     && needs_structural(left.ty, right.ty, representation)
                 {
-                    equality.require(operation.exact(), left.ty, right.ty, representation);
+                    equality.function(operation.exact(), left.ty, right.ty, representation);
                 }
                 if let ExprKind::ListMember(needle, list) = &expr.kind {
                     for &member in representation.shapes.alternatives(&list.ty) {
                         if let Some(Some(item)) = representation.shapes.list_element(member) {
-                            equality.require(true, needle.ty, item, representation);
+                            equality.function(true, needle.ty, item, representation);
                         }
                     }
                 }
@@ -39,7 +72,7 @@ impl Equality {
                     ..
                 } = &expr.kind
                 {
-                    equality.require(true, *item, *item, representation);
+                    equality.function(true, *item, *item, representation);
                 }
                 if let ExprKind::ListSubtract {
                     left_element: Some(item),
@@ -47,37 +80,116 @@ impl Equality {
                     ..
                 } = &expr.kind
                 {
-                    equality.require(true, *item, *removed, representation);
+                    equality.function(true, *item, *removed, representation);
                 }
             });
         }
+        equality.write_used();
         equality
     }
 
-    fn require(
+    /// A field that is never equal decides its tuple after the functions
+    /// of earlier fields exist. Write only what the program can call.
+    fn write_used(&mut self) {
+        let mut pending = std::mem::take(&mut self.uses);
+        while let Some(key) = pending.pop() {
+            if let Some(function) = self.functions.remove(&key) {
+                self.source.push_str(&function.source);
+                pending.extend(function.uses);
+            }
+        }
+    }
+
+    /// The name of a function that exists even if it only returns false,
+    /// for code that refers to it by name.
+    fn function(
         &mut self,
         exact: bool,
         left: Type,
         right: Type,
         representation: Representation<'_>,
     ) -> String {
-        let key = (
-            exact,
-            representation.shapes.repr(left),
-            representation.shapes.repr(right),
-        );
-        let name = function_name(exact, key.1, key.2);
-        if self.emitted.insert(key) {
-            let test = self.test(exact, left, right, representation);
-            writeln!(
-                self.source,
-                "fn {name}(_left: &{}, _right: &{}) -> bool {{ {test} }}\n",
-                representation.rust_type(left),
-                representation.rust_type(right)
-            )
-            .unwrap();
+        let shapes = representation.shapes;
+        let key = (exact, shapes.repr(left), shapes.repr(right));
+        if !self.may_equal(exact, left, right, representation) {
+            self.define(key, "false", Vec::new(), left, right, representation);
         }
-        name
+        self.uses.push(key);
+        function_name(exact, key.1, key.2)
+    }
+
+    /// A call that compares two values, unless they are never equal.
+    fn call(
+        &mut self,
+        exact: bool,
+        (left, left_value): (Type, &str),
+        (right, right_value): (Type, &str),
+        representation: Representation<'_>,
+    ) -> Test {
+        let shapes = representation.shapes;
+        self.may_equal(exact, left, right, representation).then(|| {
+            let name = function_name(exact, shapes.repr(left), shapes.repr(right));
+            format!("{name}({left_value}, {right_value})")
+        })
+    }
+
+    /// Whether the pair has a function, writing it at the first request.
+    fn may_equal(
+        &mut self,
+        exact: bool,
+        left: Type,
+        right: Type,
+        representation: Representation<'_>,
+    ) -> bool {
+        let shapes = representation.shapes;
+        let key = (exact, shapes.repr(left), shapes.repr(right));
+        match self.states.get_mut(&key) {
+            Some(State::Open { called }) => {
+                *called = true;
+                self.uses.push(key);
+                return true;
+            }
+            Some(State::Function) => {
+                self.uses.push(key);
+                return true;
+            }
+            Some(State::Never) => return false,
+            None => self.states.insert(key, State::Open { called: false }),
+        };
+        let outer = std::mem::take(&mut self.uses);
+        let test = self.test(exact, left, right, representation);
+        let uses = std::mem::replace(&mut self.uses, outer);
+        let called = self.states[&key] == State::Open { called: true };
+        match test.as_deref().or(called.then_some("false")) {
+            Some(test) => {
+                self.define(key, test, uses, left, right, representation);
+                self.uses.push(key);
+                true
+            }
+            None => {
+                self.states.insert(key, State::Never);
+                false
+            }
+        }
+    }
+
+    fn define(
+        &mut self,
+        key: Key,
+        test: &str,
+        uses: Vec<Key>,
+        left: Type,
+        right: Type,
+        representation: Representation<'_>,
+    ) {
+        let source = format!(
+            "fn {}(_left: &{}, _right: &{}) -> bool {{ {test} }}\n\n",
+            function_name(key.0, key.1, key.2),
+            representation.rust_type(left),
+            representation.rust_type(right)
+        );
+        self.states.insert(key, State::Function);
+        self.functions.insert(key, Function { source, uses });
     }
 
     fn test(
@@ -86,42 +198,26 @@ impl Equality {
         left: Type,
         right: Type,
         representation: Representation<'_>,
-    ) -> String {
+    ) -> Test {
         let shapes = representation.shapes;
         if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(left) {
-            let mut test = String::from("match _left { ");
-            for (index, member) in members.iter().enumerate() {
-                let name = self.require(exact, *member, right, representation);
-                write!(
-                    test,
-                    "Shape{id}::V{index}(member) => {name}(member, _right), "
-                )
-                .unwrap();
-            }
-            test.push('}');
-            return test;
+            let arms = members.iter().map(|&member| {
+                self.call(exact, (member, "member"), (right, "_right"), representation)
+            });
+            return parts::union("_left", id, "member", arms.collect());
         }
         if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(right) {
-            let mut test = String::from("match _right { ");
-            for (index, member) in members.iter().enumerate() {
-                let name = self.require(exact, left, *member, representation);
-                write!(
-                    test,
-                    "Shape{id}::V{index}(member) => {name}(_left, member), "
-                )
-                .unwrap();
-            }
-            test.push('}');
-            return test;
+            let arms = members.iter().map(|&member| {
+                self.call(exact, (left, "_left"), (member, "member"), representation)
+            });
+            return parts::union("_right", id, "member", arms.collect());
         }
         if let (Some(left), Some(right)) = (shapes.list_element(left), shapes.list_element(right)) {
             let (Some(left), Some(right)) = (left, right) else {
-                return "_left.len() == _right.len()".into();
+                return Some("_left.len() == _right.len()".into());
             };
-            let compare = self.require(exact, left, right, representation);
-            return format!(
-                "_left.len() == _right.len() && _left.iter().zip(_right.iter()).all(|(left, right)| {compare}(left, right))"
-            );
+            let item = self.call(exact, (left, "left"), (right, "right"), representation);
+            return Some(parts::items("_left", "_right", item));
         }
         match (shapes.get(left), shapes.get(right)) {
             (
@@ -148,42 +244,57 @@ impl Equality {
                     terminal: right_terminal,
                 }),
             ) => {
-                let item = self.require(exact, *left_item, *right_item, representation);
-                let terminal = self.require(exact, *left_terminal, *right_terminal, representation);
-                format!(
-                    "_left.0.len() == _right.0.len() && _left.0.iter().zip(_right.0.iter()).all(|(left, right)| {item}(left, right)) && {terminal}(&_left.1, &_right.1)"
-                )
+                let item = self.call(
+                    exact,
+                    (*left_item, "left"),
+                    (*right_item, "right"),
+                    representation,
+                );
+                let terminal = self.call(
+                    exact,
+                    (*left_terminal, "&_left.1"),
+                    (*right_terminal, "&_right.1"),
+                    representation,
+                )?;
+                let items = parts::items("_left.0", "_right.0", item);
+                Some(format!("{items} && {terminal}"))
             }
             (Some(Shape::ImproperList { item, terminal }), Some(Shape::ImproperCons { .. })) => {
                 let (heads, tail) = shapes.cons_prefix(right);
                 let mut test = format!("_left.0.len() == {} ", heads.len());
                 let mut depth = String::new();
                 for head in heads {
-                    let compare = self.require(exact, *item, head, representation);
-                    write!(
-                        test,
-                        "&& {compare}(_items.next().expect(\"cons cell index\"), &_right{depth}.0) "
-                    )
-                    .unwrap();
+                    let compare = self.call(
+                        exact,
+                        (*item, "_items.next().expect(\"cons cell index\")"),
+                        (head, &format!("&_right{depth}.0")),
+                        representation,
+                    )?;
+                    write!(test, "&& {compare} ").unwrap();
                     depth.push_str(".1");
                 }
-                let compare = self.require(exact, *terminal, tail, representation);
-                format!(
-                    "{{ let mut _items = _left.0.iter(); {test}&& {compare}(&_left.1, &_right{depth}) }}"
-                )
+                let compare = self.call(
+                    exact,
+                    (*terminal, "&_left.1"),
+                    (tail, &format!("&_right{depth}")),
+                    representation,
+                )?;
+                Some(format!(
+                    "{{ let mut _items = _left.0.iter(); {test}&& {compare} }}"
+                ))
             }
             (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { .. })) => {
-                let compare = self.require(exact, right, left, representation);
-                format!("{compare}(_right, _left)")
+                self.call(exact, (right, "_right"), (left, "_left"), representation)
             }
             (Some(Shape::RecursiveList(leaf)), _) => {
                 self.recursive_list(exact, *leaf, right, "_left", "_right", representation)
             }
             (_, Some(Shape::RecursiveList(_))) => {
-                let compare = self.require(exact, right, left, representation);
-                format!("{compare}(_right, _left)")
+                self.call(exact, (right, "_right"), (left, "_left"), representation)
             }
-            _ if left.is_bitstring_type() && right.is_bitstring_type() => "_left == _right".into(),
+            _ if left.is_bitstring_type() && right.is_bitstring_type() => {
+                Some("_left == _right".into())
+            }
             (
                 Some(Shape::Struct {
                     module: left_tag,
@@ -215,12 +326,11 @@ impl Equality {
                 Some(Shape::Map(Some((key, value)), _)),
             ) => self.struct_map(exact, module, fields, (*key, *value), representation),
             (Some(Shape::Map(Some(_), _)), Some(Shape::Struct { .. })) => {
-                let compare = self.require(exact, right, left, representation);
-                format!("{compare}(_right, _left)")
+                self.call(exact, (right, "_right"), (left, "_left"), representation)
             }
             (Some(Shape::Tuple(left)), Some(Shape::Tuple(right))) => {
                 if left.len() != right.len() {
-                    return "false".into();
+                    return None;
                 }
                 self.product(
                     exact,
@@ -239,14 +349,14 @@ impl Equality {
                     remote: b,
                     module_atom: right_atom,
                 }),
-            ) => (left == right && a == b && left_atom == right_atom).to_string(),
+            ) => (left == right && a == b && left_atom == right_atom).then(|| "true".into()),
             (Some(Shape::RegexProgram), Some(Shape::RegexProgram)) => {
-                "_left.same_pattern(_right)".into()
+                Some("_left.same_pattern(_right)".into())
             }
             (Some(Shape::ForeignHandle(left)), Some(Shape::ForeignHandle(right)))
                 if left == right =>
             {
-                "_left == _right".into()
+                Some("_left == _right".into())
             }
             (Some(Shape::ActorPid), Some(Shape::ActorPid))
             | (Some(Shape::TcpSocket), Some(Shape::TcpSocket))
@@ -254,7 +364,7 @@ impl Equality {
             | (Some(Shape::UdpSocket), Some(Shape::UdpSocket))
             | (Some(Shape::BinaryPatternReference), Some(Shape::BinaryPatternReference))
             | (Some(Shape::ActorReference), Some(Shape::ActorReference)) => {
-                "_left == _right".into()
+                Some("_left == _right".into())
             }
             (
                 Some(Shape::Closure {
@@ -277,16 +387,26 @@ impl Equality {
             (Some(Shape::Map(left, _)), Some(Shape::Map(right, _))) => {
                 let (Some((left_key, left_value)), Some((right_key, right_value))) = (left, right)
                 else {
-                    return "_left.len() == _right.len()".into();
+                    return Some("_left.len() == _right.len()".into());
                 };
-                if !shapes.map_key_layouts_overlap(*left_key, *right_key) {
-                    return "_left.is_empty() && _right.is_empty()".into();
-                }
+                let value = shapes
+                    .map_key_layouts_overlap(*left_key, *right_key)
+                    .then(|| {
+                        self.call(
+                            exact,
+                            (*left_value, "left"),
+                            (*right_value, "right"),
+                            representation,
+                        )
+                    })
+                    .flatten();
+                let Some(value) = value else {
+                    return Some("_left.is_empty() && _right.is_empty()".into());
+                };
                 let lookup = map_lookup("_right", "key", *left_key, *right_key, representation);
-                let compare = self.require(exact, *left_value, *right_value, representation);
-                format!(
-                    "_left.len() == _right.len() && _left.unordered().all(|(key, left)| ({lookup}).is_some_and(|right| {compare}(left, right)))"
-                )
+                Some(format!(
+                    "_left.len() == _right.len() && _left.unordered().all(|(key, left)| ({lookup}).is_some_and(|right| {value}))"
+                ))
             }
             _ if !needs_structural(left, right, representation) => {
                 let operation = if exact {
@@ -300,131 +420,11 @@ impl Equality {
                         (Type::Integer, Type::Float) | (Type::Float, Type::Integer)
                     );
                 let order = scalar_order(operation, left, right, representation);
-                format!("({order}).is_eq()")
+                // Values of different kinds have a constant order.
+                (!order.starts_with("std::cmp::Ordering::")).then(|| format!("({order}).is_eq()"))
             }
-            _ => "false".into(),
+            _ => None,
         }
-    }
-
-    fn recursive_list(
-        &mut self,
-        exact: bool,
-        leaf: Type,
-        other: Type,
-        left: &str,
-        right: &str,
-        representation: Representation<'_>,
-    ) -> String {
-        let shapes = representation.shapes;
-        if let Some(Shape::RecursiveList(other_leaf)) = shapes.get(other) {
-            let compare = self.require(exact, leaf, *other_leaf, representation);
-            return format!("equal_recursive_lists({left}, {right}, {compare})");
-        }
-        let Some(Some(element)) = shapes.list_element(other) else {
-            return if shapes.list_element(other).is_some() {
-                format!("({left}).len() == 0")
-            } else {
-                "false".into()
-            };
-        };
-        let item = self.recursive_item(
-            exact,
-            leaf,
-            element,
-            "_tree_item",
-            "_other_item",
-            representation,
-        );
-        format!(
-            "({left}).len() == ({right}).len() && ({left}).iter().zip(({right}).iter()).all(|(_tree_item, _other_item)| {item})"
-        )
-    }
-
-    fn recursive_item(
-        &mut self,
-        exact: bool,
-        leaf: Type,
-        other: Type,
-        left: &str,
-        right: &str,
-        representation: Representation<'_>,
-    ) -> String {
-        let shapes = representation.shapes;
-        if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(other) {
-            let mut result = format!("match {right} {{ ");
-            for (index, &member) in members.iter().enumerate() {
-                let compare =
-                    self.recursive_item(exact, leaf, member, left, "_member", representation);
-                write!(result, "Shape{id}::V{index}(_member) => {compare}, ").unwrap();
-            }
-            result.push('}');
-            return result;
-        }
-        let (pattern, test) = if shapes.is_flattenable_list(other) {
-            (
-                "Branch",
-                self.recursive_list(exact, leaf, other, "_value", right, representation),
-            )
-        } else {
-            let compare = self.require(exact, leaf, other, representation);
-            ("Leaf", format!("{compare}(_value, {right})"))
-        };
-        format!("match {left} {{ RecursiveItem::{pattern}(_value) => {test}, _ => false }}")
-    }
-
-    fn product(
-        &mut self,
-        exact: bool,
-        fields: impl Iterator<Item = (Type, Type)>,
-        representation: Representation<'_>,
-    ) -> String {
-        let tests: Vec<_> = fields
-            .enumerate()
-            .map(|(index, (left, right))| {
-                let compare = self.require(exact, left, right, representation);
-                format!("{compare}(&_left.{index}, &_right.{index})")
-            })
-            .collect();
-        if tests.is_empty() {
-            "true".into()
-        } else {
-            tests.join(" && ")
-        }
-    }
-
-    fn struct_map(
-        &mut self,
-        exact: bool,
-        module: &str,
-        fields: &[(String, Type)],
-        (key, value): (Type, Type),
-        representation: Representation<'_>,
-    ) -> String {
-        if !representation.shapes.overlaps(Type::ATOM, key) {
-            return "false".into();
-        }
-        let atom = self.require(exact, Type::ATOM, value, representation);
-        let tag = map_lookup("_right", "&\"__struct__\"", Type::ATOM, key, representation);
-        let size = fields.len() + 1;
-        let mut test = format!(
-            "_right.len() == {size} && ({tag}).is_some_and(|tag| {atom}(&{module:?}, tag))"
-        );
-        for (index, (field, ty)) in fields.iter().enumerate() {
-            let compare = self.require(exact, *ty, value, representation);
-            let lookup = map_lookup(
-                "_right",
-                &format!("&{field:?}"),
-                Type::ATOM,
-                key,
-                representation,
-            );
-            write!(
-                test,
-                " && ({lookup}).is_some_and(|value| {compare}(&_left.{index}, value))"
-            )
-            .unwrap();
-        }
-        test
     }
 }
 
