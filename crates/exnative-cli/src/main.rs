@@ -29,6 +29,8 @@ mod inspect_modes;
 mod int_checked;
 #[path = "runtime/int_digits.rs"]
 mod int_digits;
+#[cfg(test)]
+mod map_key_runtime;
 mod map_order;
 #[cfg(test)]
 mod map_runtime;
@@ -62,13 +64,6 @@ mod type_predicate;
     reason = "generated programs use the template's whole interface; the compiler only tests it"
 )]
 mod typed_map_hashed;
-#[cfg(test)]
-#[path = "runtime/map_sorted.rs"]
-#[expect(
-    dead_code,
-    reason = "generated programs use the template's whole interface; the compiler only tests it"
-)]
-mod typed_map_sorted;
 mod unicode_normalization;
 mod wire;
 mod work_report;

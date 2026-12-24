@@ -1,8 +1,7 @@
-// A map is a dense array of entries in insertion order, plus, once the map is
-// large enough, a hash index from keys to positions in that array (the shape of
-// an indexmap). Iteration walks the array, so it follows insertion order at
-// every size; replacing the value of an existing key keeps its position. The
-// order is a property of this representation, not a documented guarantee.
+// A map is a dense array of entries, plus, once the map is large enough, a hash
+// index from keys to positions in that array (the shape of an indexmap).
+// Replacing the value of an existing key keeps its position. map_by_key.rs or
+// map_by_insertion.rs has the order in which a map iterates its entries.
 //
 // Maps of at most SCAN_LIMIT entries have no index and are searched by
 // equality, which is invisible apart from speed. Larger maps hash every key
@@ -83,12 +82,17 @@ struct Flat<K, V> {
     // The same map in parts, once a copy has needed it. Other copies use it too, and
     // the map itself does if it changes later, so it is made at most once.
     parts: ExnOnceCell<Parts<K, V>>,
+    order: KnownOrder,
 }
 
 impl<K, V> Flat<K, V> {
-    fn new(index: Index) -> Option<Box<Self>> {
+    fn new(index: Index, order: KnownOrder) -> Option<Box<Self>> {
         let parts = ExnOnceCell::new();
-        Some(Box::new(Self { index, parts }))
+        Some(Box::new(Self {
+            index,
+            parts,
+            order,
+        }))
     }
 }
 
@@ -194,6 +198,19 @@ impl<K, V> Map<K, V> {
         }
     }
 
+    // The map of a literal. Its keys are different, and in the order in which a small map
+    // stores them, and there are at most SCAN_LIMIT of them.
+    #[inline]
+    pub fn from_literal(entries: Vec<Option<(K, V)>>) -> Self {
+        debug_assert!(entries.len() <= SCAN_LIMIT);
+        Self {
+            live: entries.len(),
+            entries,
+            index: None,
+            parts: None,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.live
     }
@@ -202,11 +219,52 @@ impl<K, V> Map<K, V> {
         self.live == 0
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    // The entries as they are stored, for results that do not depend on their order.
+    pub fn unordered(&self) -> impl Iterator<Item = (&K, &V)> {
         MapIter {
             items: self.entries.iter(),
-            parts: self.parts.as_deref(),
-            walk: None,
+            rest: match &self.parts {
+                Some(parts) => Rest::Parts(parts),
+                None => Rest::None,
+            },
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)>
+    where
+        K: TermOrder,
+    {
+        let rest = if self.index.is_some() || self.parts.is_some() {
+            self.rest_in_order()
+        } else {
+            Rest::None
+        };
+        let items = match rest {
+            Rest::FlatAt(..) => [].iter(),
+            _ => self.entries.iter(),
+        };
+        MapIter { items, rest }
+    }
+
+    #[inline(never)]
+    fn rest_in_order(&self) -> Rest<'_, K, V>
+    where
+        K: TermOrder,
+    {
+        if let Some(flat) = &self.index {
+            let key = |at: u32| self.entries[at as usize].as_ref().map(|(key, _)| key);
+            match flat.order.places(self.entries.len(), self.live, &key) {
+                KeyPlaces::Stored => Rest::None,
+                KeyPlaces::At(places) => Rest::FlatAt(&self.entries, places.iter()),
+            }
+        } else if let Some(parts) = &self.parts {
+            let key = |at: u32| parts.entry(at as usize).map(|(key, _)| key);
+            match parts.order.places(parts.used, self.live, &key) {
+                KeyPlaces::Stored => Rest::Parts(parts),
+                KeyPlaces::At(places) => Rest::PartsAt(parts, places.iter()),
+            }
+        } else {
+            Rest::None
         }
     }
 
@@ -247,11 +305,19 @@ impl<K, V> Map<K, V> {
     }
 }
 
-// Entries of a flat map, and then those in parts. A map has only one of them.
+// The entries of an array, and then the rest. A map has only one of them.
 struct MapIter<'a, K, V> {
     items: std::slice::Iter<'a, Option<(K, V)>>,
-    parts: Option<&'a Parts<K, V>>,
-    walk: Option<Box<PartsWalk<'a, K, V>>>,
+    rest: Rest<'a, K, V>,
+}
+
+enum Rest<'a, K, V> {
+    None,
+    Parts(&'a Parts<K, V>),
+    Walk(Box<PartsWalk<'a, K, V>>),
+    // At positions in key order
+    FlatAt(&'a [Option<(K, V)>], std::slice::Iter<'a, u32>),
+    PartsAt(&'a Parts<K, V>, std::slice::Iter<'a, u32>),
 }
 
 impl<'a, K, V> Iterator for MapIter<'a, K, V> {
@@ -262,18 +328,27 @@ impl<'a, K, V> Iterator for MapIter<'a, K, V> {
         if let Some((key, value)) = self.items.find_map(Option::as_ref) {
             return Some((key, value));
         }
-        self.parts?;
-        self.next_in_parts()
+        if matches!(self.rest, Rest::None) {
+            return None;
+        }
+        self.rest.next()
     }
 }
 
-impl<'a, K, V> MapIter<'a, K, V> {
+impl<'a, K, V> Rest<'a, K, V> {
     #[inline(never)]
-    fn next_in_parts(&mut self) -> Option<(&'a K, &'a V)> {
-        if self.walk.is_none() {
-            self.walk = Some(Box::new(self.parts?.walk()));
+    fn next(&mut self) -> Option<(&'a K, &'a V)> {
+        if let Self::Parts(parts) = self {
+            *self = Self::Walk(Box::new(parts.walk()));
         }
-        let (key, value) = self.walk.as_mut()?.next()?;
+        let (key, value) = match self {
+            Self::Walk(walk) => walk.next()?,
+            Self::FlatAt(entries, places) => {
+                places.find_map(|&at| entries[at as usize].as_ref())?
+            }
+            Self::PartsAt(parts, places) => places.find_map(|&at| parts.entry(at as usize))?,
+            Self::None | Self::Parts(_) => return None,
+        };
         Some((key, value))
     }
 }
@@ -311,14 +386,19 @@ impl<K: Clone, V: Clone> Map<K, V> {
             return (None, self.parts.clone());
         };
         if self.live <= LONGEST_COPIED || flat.index.copied.set(()).is_ok() {
-            return (Flat::new(flat.index.copy()), None);
+            return (Flat::new(flat.index.copy(), flat.order.clone()), None);
         }
         let parts = flat.parts.get_or_init(|| {
             let mut parts = Parts::new();
-            for (position, hash) in flat.index.hashes.iter().enumerate() {
-                if let Some(entry) = &self.entries[position] {
-                    parts.push(*hash as u32, entry.clone());
+            let mut push = |at: usize| {
+                if let Some(entry) = &self.entries[at] {
+                    parts.push(flat.index.hashes[at] as u32, entry.clone());
                 }
+            };
+            // An order that is known already becomes the one in which they are stored.
+            match flat.order.known() {
+                Some(KeyPlaces::At(places)) => places.iter().for_each(|&at| push(at as usize)),
+                _ => (0..self.entries.len()).for_each(&mut push),
             }
             parts
         });
@@ -326,7 +406,7 @@ impl<K: Clone, V: Clone> Map<K, V> {
     }
 }
 
-impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
+impl<K: Clone + Eq + Hash + TermOrder, V: Clone> Map<K, V> {
     // Before a change: whether the flat map also has parts. If so, it goes on in those.
     #[inline(always)]
     fn goes_on_in_parts(&mut self) -> bool {
@@ -358,11 +438,12 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
             self.live += usize::from(replaced.is_none());
             return replaced;
         }
-        self.entries.push(Some((key, value)));
-        self.live += 1;
         // Without an index the array holds no tombstones.
+        let place = place_for(&self.entries, &key);
+        self.entries.insert(place, Some((key, value)));
+        self.live += 1;
         if self.entries.len() > SCAN_LIMIT {
-            self.index = Flat::new(Index::with_entries(self.hashes()));
+            self.index = Flat::new(Index::with_entries(self.hashes()), KnownOrder::unknown());
         }
         None
     }
@@ -372,7 +453,8 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
         if self.goes_on_in_parts() {
             return self.insert(key, value);
         }
-        let index = &mut self.index.as_mut()?.index;
+        let flat = self.index.as_mut()?;
+        let index = &mut flat.index;
         let hash = key_hash(&key);
         if let Some(position) = index.find(&self.entries, hash, &key) {
             let (_, stored) = self.entries[position].as_mut()?;
@@ -381,6 +463,7 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
         self.entries.push(Some((key, value)));
         self.live += 1;
         index.push(hash);
+        flat.order.grew();
         None
     }
 
@@ -453,7 +536,9 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
         self.entries.retain(Option::is_some);
         self.index = None;
         if self.entries.len() > SCAN_LIMIT {
-            self.index = Flat::new(Index::with_entries(self.hashes()));
+            self.index = Flat::new(Index::with_entries(self.hashes()), KnownOrder::unknown());
+        } else {
+            arrange(&mut self.entries);
         }
     }
 
@@ -461,7 +546,7 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
     fn rebuilt(&self) -> Self {
         let mut map = Self::new();
         let mut parts = Parts::new();
-        for (key, value) in self.iter() {
+        for (key, value) in self.unordered() {
             if self.live > LONGEST_COPIED {
                 parts.push(key_hash(key) as u32, (key.clone(), value.clone()));
             } else {
@@ -483,7 +568,7 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
     }
 }
 
-impl<K: Clone + Eq + Hash, V: Clone, const N: usize> From<[(K, V); N]> for Map<K, V> {
+impl<K: Clone + Eq + Hash + TermOrder, V: Clone, const N: usize> From<[(K, V); N]> for Map<K, V> {
     fn from(entries: [(K, V); N]) -> Self {
         let mut map = Self::with_capacity(N);
         for (key, value) in entries {
@@ -493,7 +578,7 @@ impl<K: Clone + Eq + Hash, V: Clone, const N: usize> From<[(K, V); N]> for Map<K
     }
 }
 
-impl<K: Clone + Eq + Hash, V: Clone> FromIterator<(K, V)> for Map<K, V> {
+impl<K: Clone + Eq + Hash + TermOrder, V: Clone> FromIterator<(K, V)> for Map<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
         let entries = entries.into_iter();
         let mut map = Self::with_capacity(entries.size_hint().0);

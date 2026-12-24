@@ -63,7 +63,7 @@ defmodule NativeInPlaceGrowth do
     IO.inspect(rescued(data))
     IO.inspect(fallen_back(data))
     state = %{buffer: data, count: 0, seen: %{}}
-    # Fields one by one, as the order of a map's keys is not the same as in OTP.
+    # Fields one by one, as OTP orders atom keys by when each atom was made.
     for one <- [state(1, state), state_field(1, state), state_matched(1, state), state] do
       IO.inspect({one.buffer, one.count})
     end

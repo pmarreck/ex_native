@@ -9013,6 +9013,18 @@
           ${executable mapOperationsSource} ${executable mapShortLimitSource} \
           ${builder { src = mapServersSource; inherit actorVendor; cargoVendor = bigintVendor; }} > "$out" && cat "$out"
       '';
+      equalMapsSource = independentGeneratedRust "equal-maps" {
+        nativeBuildInputs = [ independentCompiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/map-order/equal.ex} --entry EqualMaps.main/0 --native --out-dir "$out"
+      '';
+      equalMaps = pkgs.runCommand "exnative-equal-maps" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+      } ''
+        bash ${./tests/map-order}/check.sh ${cliHelpersFor "map-order"}/cli-helpers.sh \
+          ${builder { src = equalMapsSource; cargoVendor = bigintVendor; ryu = floatShort; }} > "$out" && cat "$out"
+      '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"
         cp ${actorTransferCheck false} "$out/debug"
@@ -11251,7 +11263,7 @@
         inherit suiteOrchestration projectLoading erlangTranslation storedOtpTranslations storedStdlib erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference portableMath coreMathPort;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit parserOracle parserComparison parserScriptCorpus parserAliases parserAliasJoin parserMutations parserNormalization parserTokenText parserExnParse parserEnumeration parserReductions parserTokenizerCoverage parserTables expanderOracle expanderComparison evaluatorComparison independentFrontend unicodeTables upstreamNotices;
-        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates binaryPieces largeMaps m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        inherit frontendParser projectScheduler m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates binaryPieces largeMaps equalMaps m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsReference;
         windowsSdk = windowsSdkComparison;

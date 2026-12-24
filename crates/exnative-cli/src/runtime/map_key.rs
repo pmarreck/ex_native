@@ -115,27 +115,22 @@ impl KeyEncoding {
 }
 
 impl EncodedKey {
+    fn term_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        Self::exact_order(&self.0, &other.0)
+    }
+
     // Exact Erlang term order compares all integers before floats. Walking
     // the two preorder encodings in parallel also compares long lists
     // without recursing through their tails.
-    fn term_cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn exact_order(mut left: &[u8], mut right: &[u8]) -> std::cmp::Ordering {
         use std::cmp::Ordering;
 
-        let mut left = self.0.as_slice();
-        let mut right = other.0.as_slice();
         let mut remaining = 1;
         while remaining > 0 {
             remaining -= 1;
             let a = key_bytes(&mut left, 1)[0];
             let b = key_bytes(&mut right, 1)[0];
-            let rank = |tag| {
-                if tag == KEY_BIG_INTEGER {
-                    KEY_INTEGER
-                } else {
-                    tag
-                }
-            };
-            let order = rank(a).cmp(&rank(b));
+            let order = key_rank(a).cmp(&key_rank(b));
             if order.is_ne() {
                 return order;
             }
@@ -175,6 +170,15 @@ impl EncodedKey {
                     Ordering::Equal
                 }
                 (KEY_NIL, KEY_NIL) => Ordering::Equal,
+                (KEY_EXTERNAL_FUNCTION, KEY_EXTERNAL_FUNCTION) => {
+                    key_function(&mut left).cmp(&key_function(&mut right))
+                }
+                (KEY_MAP, KEY_MAP) => {
+                    let a = key_length(&mut left);
+                    let b = key_length(&mut right);
+                    a.cmp(&b)
+                        .then_with(|| key_map_order(&mut left, &mut right, a))
+                }
                 (KEY_LOCAL_PID, KEY_LOCAL_PID)
                 | (KEY_ACTOR_REFERENCE, KEY_ACTOR_REFERENCE)
                 | (KEY_COMPILED_PATTERN_REFERENCE, KEY_COMPILED_PATTERN_REFERENCE) => {
@@ -186,7 +190,8 @@ impl EncodedKey {
                     };
                     id(&mut left).cmp(&id(&mut right))
                 }
-                _ => unreachable!("internally encoded map key"),
+                // References of different kinds
+                _ => a.cmp(&b),
             };
             if order.is_ne() {
                 return order;
@@ -194,6 +199,79 @@ impl EncodedKey {
         }
         Ordering::Equal
     }
+}
+
+// The order of the classes of terms. Integers are before floats in a map.
+fn key_rank(tag: u8) -> u8 {
+    match tag {
+        KEY_INTEGER | KEY_BIG_INTEGER => 0,
+        KEY_FLOAT => 1,
+        KEY_ATOM => 2,
+        KEY_ACTOR_REFERENCE | KEY_COMPILED_PATTERN_REFERENCE => 3,
+        KEY_EXTERNAL_FUNCTION => 4,
+        KEY_LOCAL_PID => 5,
+        KEY_TUPLE => 6,
+        KEY_MAP => 7,
+        KEY_NIL => 8,
+        KEY_CONS => 9,
+        KEY_BITS => 10,
+        _ => unreachable!("internally encoded map key"),
+    }
+}
+
+// Maps of one size: first all of their keys in order, and then the values.
+fn key_map_order(left: &mut &[u8], right: &mut &[u8], size: usize) -> std::cmp::Ordering {
+    fn entries<'a>(map: &mut &'a [u8], size: usize) -> Vec<(&'a [u8], &'a [u8])> {
+        let mut entries: Vec<_> = (0..size).map(|_| (key_term(map), key_term(map))).collect();
+        entries.sort_unstable_by(|(a, _), (b, _)| EncodedKey::exact_order(a, b));
+        entries
+    }
+    let left = entries(left, size);
+    let right = entries(right, size);
+    let pairs = || left.iter().zip(&right);
+    pairs()
+        .map(|((a, _), (b, _))| EncodedKey::exact_order(a, b))
+        .chain(pairs().map(|((_, a), (_, b))| EncodedKey::exact_order(a, b)))
+        .find(|order| order.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+// Takes the first term of several.
+fn key_term<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
+    let all = *bytes;
+    let mut remaining = 1;
+    while remaining > 0 {
+        remaining -= 1;
+        let size = match key_bytes(bytes, 1)[0] {
+            KEY_INTEGER | KEY_FLOAT => 8,
+            KEY_BIG_INTEGER => {
+                key_bytes(bytes, 1);
+                key_length(bytes)
+            }
+            KEY_ATOM => key_length(bytes),
+            KEY_BITS => key_length(bytes).div_ceil(8),
+            KEY_LOCAL_PID | KEY_ACTOR_REFERENCE | KEY_COMPILED_PATTERN_REFERENCE => 16,
+            KEY_EXTERNAL_FUNCTION => {
+                key_function(bytes);
+                0
+            }
+            KEY_TUPLE => {
+                remaining += key_length(bytes);
+                0
+            }
+            KEY_MAP => {
+                remaining += 2 * key_length(bytes);
+                0
+            }
+            KEY_CONS => {
+                remaining += 2;
+                0
+            }
+            _ => 0,
+        };
+        key_bytes(bytes, size);
+    }
+    &all[..all.len() - bytes.len()]
 }
 
 fn key_function<'a>(bytes: &mut &'a [u8]) -> (&'a [u8], &'a [u8], usize) {
@@ -273,6 +351,12 @@ impl<K: Clone, V: Clone> EncodedKeyMap<K, V> {
 
     fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(_, (key, value))| (key, value))
+    }
+
+    fn unordered(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries
+            .unordered()
+            .map(|(_, (key, value))| (key, value))
     }
 
     fn get(&self, key: &EncodedKey) -> Option<&V> {

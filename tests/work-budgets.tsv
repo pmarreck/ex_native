@@ -1989,18 +1989,21 @@ in-place-updates	instructions	9456448	9402872	env EXN_WORKER_THREADS=4 exnative-
 in-place-updates	instructions	37872952741	37871828919	env ERL_COMPILER_OPTIONS=[no_ssa_opt_update_tuple] elixir -r exnative-in-place-random-states/random-states.ex -e NativeRandomStates.main()
 in-place-updates	instructions	20265971	21365834	exnative-application-0.0.0
 in-place-updates	backstop	120	-	ten times the longest command, 7 s: env ERL_COMPILER_OPTIONS=[no_ssa_opt_update_tuple] elixir -r exnative-in-place-random-states/random-states.ex -e NativeRandomStates.main()
-large-maps	instructions	2524151575	2525087314	elixir -r large-maps/operations.ex -e NativeMapOperations.main() -- 400 1 2 3
-large-maps	instructions	101064550	169674018	exnative-application-0.0.0 400 1 2 3
-large-maps	instructions	101927549	169912638	exnative-application-0.0.0 400 1 2 3
-large-maps	instructions	37376045	40956715	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 add 2000
-large-maps	instructions	143487619	190595032	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 add 8000
-large-maps	instructions	35163030	38251107	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 count 2000
-large-maps	instructions	113452861	123717306	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 count 8000
-large-maps	instructions	48018143	50606658	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 sessions 2000
-large-maps	instructions	189284861	199997521	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 sessions 8000
-large-maps	instructions	35221824	37156291	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tuples 2000
-large-maps	instructions	131412918	154520218	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tuples 8000
+large-maps	instructions	2525009383	2524890249	elixir -r large-maps/operations.ex -e NativeMapOperations.main() -- 400 1 2 3
+large-maps	instructions	124932545	193265149	exnative-application-0.0.0 400 1 2 3
+large-maps	instructions	126627672	195066034	exnative-application-0.0.0 400 1 2 3
+large-maps	instructions	44697028	48512141	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 add 2000
+large-maps	instructions	182541404	228780997	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 add 8000
+large-maps	instructions	40654661	43209908	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 count 2000
+large-maps	instructions	124051844	133772646	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 count 8000
+large-maps	instructions	53911751	56461265	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 sessions 2000
+large-maps	instructions	206555686	217183897	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 sessions 8000
+large-maps	instructions	44793941	46701805	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tuples 2000
+large-maps	instructions	184155186	207322467	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 tuples 8000
 large-maps	backstop	120	-	ten times the longest command, 1 s: elixir -r large-maps/operations.ex -e NativeMapOperations.main() -- 400 1 2 3
+map-order	instructions	2572806058	2573339373	elixir -r map-order/equal.ex -e EqualMaps.main()
+map-order	instructions	40972543	50182535	exnative-application-0.0.0
+map-order	backstop	120	-	ten times the longest command, 1 s: elixir -r map-order/equal.ex -e EqualMaps.main()
 local-processes	instructions	2138656137	2138932728	elixir -r m9/references.ex -e NativeActorReferences.main() --
 local-processes	instructions	148909	150833	exnative-application-0.0.0
 local-processes	instructions	2235281715	2233972887	elixir -r m9/registry.ex -e NativeActorRegistry.main() --
@@ -4886,12 +4889,12 @@ values	instructions	221682	260539	exnative-application-0.0.0
 values	instructions	221678	260538	exnative-application-0.0.0
 values	instructions	221682	260540	exnative-application-0.0.0
 values	instructions	221683	260539	exnative-application-0.0.0
-values	instructions	192465	211724	exnative-application-0.0.0
-values	instructions	192499	211657	exnative-application-0.0.0
-values	instructions	192540	211863	exnative-application-0.0.0
-values	instructions	192437	211721	exnative-application-0.0.0
-values	instructions	192526	211682	exnative-application-0.0.0
-values	instructions	192459	211890	exnative-application-0.0.0
+values	instructions	348923	457973	exnative-application-0.0.0
+values	instructions	348788	457865	exnative-application-0.0.0
+values	instructions	348803	457867	exnative-application-0.0.0
+values	instructions	348697	457386	exnative-application-0.0.0
+values	instructions	348752	457768	exnative-application-0.0.0
+values	instructions	349063	457609	exnative-application-0.0.0
 values	instructions	48750	48751	exnative-application-0.0.0 one two
 values	instructions	48721	48721	exnative-application-0.0.0 one two
 values	instructions	48721	48721	exnative-application-0.0.0 two one

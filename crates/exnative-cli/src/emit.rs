@@ -100,6 +100,7 @@ use crate::command_line::ApplicationProfile;
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
+use crate::map_order::MapOrder;
 use crate::shapes::{Repr, Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{BitOrder, RegexOption};
@@ -169,7 +170,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
-    map_order: crate::map_order::MapOrder,
+    map_order: MapOrder,
     owned_binary: bool,
     chardata: bool,
     bigint: bool,
@@ -228,7 +229,7 @@ pub fn package(
     small_allocator: bool,
     profile: ApplicationProfile,
     preference: crate::runtime_alternatives::Preference,
-    map_order: crate::map_order::MapOrder,
+    map_order: MapOrder,
     core_math: Option<&Path>,
 ) -> io::Result<()> {
     let indices: BTreeMap<_, _> = program
@@ -2442,6 +2443,15 @@ fn reachable_declarations(
         pending.extend(shape_references(&declaration));
         emitted.insert(id, declaration);
     }
+    let key_orders = map_keys::orders(
+        |name| match name.strip_prefix("Shape").and_then(|id| id.parse().ok()) {
+            Some(id) => emitted.contains_key::<usize>(&id),
+            None => ["struct {name}(", "enum {name} {"]
+                .iter()
+                .any(|start| source.contains(&start.replace("{name}", name))),
+        },
+        representation,
+    );
     let declarations = emitted
         .into_values()
         .chain(diagnostics.into_values())
@@ -2468,18 +2478,18 @@ fn reachable_declarations(
     let encoded_keys =
         identifiers().any(|name| matches!(name, "EncodedKeyMap" | "KeyEncoding" | "ets_term_cmp"));
     if encoded_keys || identifiers().any(|name| name == "NativeMap") {
-        // Every map uses the typed map, whose small maps keep insertion order
-        // without hashing, so iteration order is the same on every run.
+        // Every map uses the typed map, which map_order.rs selects.
         result.push_str("mod typed_map {\n");
         result.push_str(representation.map_order.template());
         result.push_str("}\nuse typed_map::Map as NativeMap;\n");
+        result.push_str(&key_orders);
     }
     result.push_str(&declarations);
     result.push_str(&path_declarations);
     if encoded_keys {
         result.push_str(include_str!("runtime/map_key.rs"));
         result.push('\n');
-        if representation.map_order == crate::map_order::MapOrder::Sorted {
+        if representation.map_order == MapOrder::Canonical {
             result.push_str("impl typed_map::TermOrder for EncodedKey { fn term_cmp(&self, other: &Self) -> std::cmp::Ordering { self.term_cmp(other) } }\n");
         }
         let encoders = identifiers().filter_map(map_keys::encoder_id).collect();
@@ -7699,6 +7709,34 @@ fn expression<'a>(
         ExprKind::Map(entries) => {
             let name = representation.rust_type(expr.ty);
             let fields = map_fields(expr.ty, representation.shapes);
+            if let Some((key_type, value_type)) = fields
+                && let Some(order) = map_keys::literal_order(entries, key_type, representation)
+            {
+                rust.push_str("{ ");
+                for (index, (_, value)) in entries.iter().enumerate() {
+                    let ty = representation.rust_type(value.ty);
+                    write!(rust, "let _value{index}: {ty} = ").unwrap();
+                    expression(value, indices, rust, line, mappings, representation);
+                    rust.push_str("; ");
+                }
+                write!(
+                    rust,
+                    "let _map: {name} = crate::ExnShared::new(NativeMap::from_literal(vec!["
+                )
+                .unwrap();
+                for index in order {
+                    let (key, value) = &entries[index];
+                    let shapes = representation.shapes;
+                    let mut constant = String::from("{ let _key = ");
+                    expression(key, indices, &mut constant, line, mappings, representation);
+                    constant.push_str("; _key }");
+                    let key = shapes.convert(&constant, key.ty, key_type);
+                    let value = shapes.convert(&format!("_value{index}"), value.ty, value_type);
+                    write!(rust, "Some(({key}, {value})), ").unwrap();
+                }
+                rust.push_str("])); _map }");
+                return;
+            }
             let capacity = entries.len().to_string();
             let create =
                 map_keys::constructor(fields.map(|(key, _)| key), Some(&capacity), representation);
@@ -9945,7 +9983,7 @@ fn emit_map_insertion(
         if let Some((old_key, old_value)) = fields {
             let widened_key = shapes.convert("(*_old_key).clone()", old_key, key_type);
             let widened_value = shapes.convert("(*_old_value).clone()", old_value, value_type);
-            write!(rust, "for (_old_key, _old_value) in _map.iter() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
+            write!(rust, "for (_old_key, _old_value) in _map.unordered() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
         }
         write!(
             rust,

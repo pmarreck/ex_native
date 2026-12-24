@@ -45,6 +45,7 @@ struct Parts<K, V> {
     // The levels of branches above the entries.
     levels: u32,
     used: usize,
+    order: KnownOrder,
 }
 
 impl Positions {
@@ -193,6 +194,7 @@ impl<K: Clone, V: Clone> Parts<K, V> {
             entries: Entries::Empty,
             levels: 0,
             used: 0,
+            order: KnownOrder::unknown(),
         }
     }
 
@@ -206,6 +208,7 @@ impl<K: Clone, V: Clone> Parts<K, V> {
         *self.entries.place(self.used, self.levels) = Entries::One(entry);
         self.positions.insert(hash, position, 0);
         self.used += 1;
+        self.order.grew();
     }
 
     #[inline(never)]

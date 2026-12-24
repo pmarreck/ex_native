@@ -223,22 +223,18 @@ clause_attempts 4 compound café ""
 check_clean function-missing functions NativeFunctionClauses.missing $'before\n!café\n' compound "!café" ""
 for app in functions function-missing; do no_dependencies "$app" function-clauses; done
 
-# Decision 0006 preserves the native map's own order in diagnostics.
-# Check both complete values and keep comparing source frames to BEAM.
+# The map of an error has the order in which it iterates. For these keys that is the
+# same as in Elixir. The reference error has the source frames of BEAM.
 map_error() {
-    local prefix=$'** (CaseClauseError) no case clause matching:\n\n    '
-    local reference=$1 native=$2
-    shift 2
+    local error=$'** (CaseClauseError) no case clause matching:\n\n    '"$1"$'\n\n'
+    shift
     check_failure_messages map-failure case NativeCase.map_failure $'before\n' \
-        "$prefix$reference"$'\n\n' "$prefix$native"$'\n\n' "$@"
+        "$error" "$error" "$@"
 }
-map_error '%{a: %NativeDetail{z: 1, a: 2}, "bad key": 10}' \
-          '%{a: %NativeDetail{z: 1, a: 2}, "bad key": 10}'
-map_error '%{-20 => :neg, 10 => :ten, -12.5 => :other, 1.0 => :one, "key" => :end}' \
-          '%{1.0 => :one, -20 => :neg, -12.5 => :other, 10 => :ten, "key" => :end}' keys
-map_error '%{{:b} => :s, {:a, 1} => :i, {:a, 1.0} => :f, "z" => :b}' \
-          '%{{:a, 1.0} => :f, {:a, 1} => :i, {:b} => :s, "z" => :b}' tuples
-map_error '%{}' '%{}' empty
+map_error '%{a: %NativeDetail{z: 1, a: 2}, "bad key": 10}'
+map_error '%{-20 => :neg, 10 => :ten, -12.5 => :other, 1.0 => :one, "key" => :end}' keys
+map_error '%{{:b} => :s, {:a, 1} => :i, {:a, 1.0} => :f, "z" => :b}' tuples
+map_error '%{}' empty
 
 suffix=$'8\n9\n42\na\nb\ntail\ntrue\nempty tail\ntrue\ntail\ntrue\ntrue\nprefix\ntail\ntrue\ntrue\n'
 list_pattern() {

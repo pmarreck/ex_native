@@ -285,7 +285,7 @@ impl Equality {
                 let lookup = map_lookup("_right", "key", *left_key, *right_key, representation);
                 let compare = self.require(exact, *left_value, *right_value, representation);
                 format!(
-                    "_left.len() == _right.len() && _left.iter().all(|(key, left)| ({lookup}).is_some_and(|right| {compare}(left, right)))"
+                    "_left.len() == _right.len() && _left.unordered().all(|(key, left)| ({lookup}).is_some_and(|right| {compare}(left, right)))"
                 )
             }
             _ if !needs_structural(left, right, representation) => {
@@ -504,7 +504,7 @@ pub(super) fn map_key_call(
         let needle = map_keys::identity(key, source, representation);
         let candidate = map_keys::identity("candidate", domain, representation);
         return format!(
-            "{{ let needle = {needle}; let stored = ({map}).iter().find_map(|(candidate, _)| ({candidate} == needle).then(|| (*candidate).clone())); stored.and_then(|stored| {map}.{method}(&stored)) }}"
+            "{{ let needle = {needle}; let stored = ({map}).unordered().find_map(|(candidate, _)| ({candidate} == needle).then(|| (*candidate).clone())); stored.and_then(|stored| {map}.{method}(&stored)) }}"
         );
     }
     let key = if needs_clone(source, representation) {

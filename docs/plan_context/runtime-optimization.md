@@ -517,8 +517,7 @@ servers above allocate linearly.
 
 ## Large maps that change while the old value is in use
 
-A map is an array of entries in the order of insertion, and has a hash index above
-16 entries. A change to a map with another owner copied both. For the state of a
+A map is an array of entries, and has a hash index above 16 entries. A change to a map with another owner copied both. For the state of a
 GenServer that meant a copy for each message.
 
 Such a map of more than 32 entries is now copied once at most, and then continues in
@@ -535,7 +534,7 @@ something else uses, so it costs O(log n). A copy costs O(1).
   map changes later, it goes on with them, so it is put in parts at most once.
 * A removal leaves a gap. When most positions are gaps, the map is built again, which
   the removals before have paid for.
-* Maps in parts iterate in the order of insertion too.
+* The order of iteration is the same in all forms. See the next section.
 
 A GenServer that changes a map in its state for each of 20,000 messages, in millions of
 instructions in user mode, in a release build with one worker thread. The same program
@@ -684,7 +683,9 @@ order per program, chosen by `MapOrder` in `map_order.rs` (default
 variable and configuration layers are for the integration branch to add).
 Each order has a runtime template with the same interface and its own tests:
 
-* `Insertion` (`runtime/map.rs`): a dense entry array in insertion order plus,
+* `Canonical` (`runtime/map_by_key.rs`), the default: iteration in key order at every
+  size, with the storage of `Insertion`. See [Maps in key order](#maps-in-key-order).
+* `Insertion` (`runtime/map_by_insertion.rs`): a dense entry array in insertion order plus,
   above sixteen entries, an open-addressing index of positions with the keyed
   SipHash-1-3 hashes stored beside the entries. Replacing a value keeps the
   key's position. Removal from an indexed map leaves a tombstone, which keeps
@@ -706,14 +707,9 @@ Each order has a runtime template with the same interface and its own tests:
   at every size, an ordered tree on (hash, collision counter). Different from
   run to run, same within a run and for equal key sets regardless of
   insertion order.
-* `Sorted` (`runtime/map_sorted.rs`): iteration in key term order at every
-  size, an ordered tree. Keys supply their order through a `TermOrder`
-  trait; the template implements it for machine integers and atoms. The
-  emitter does not yet generate it for `Integer`, binaries, tuples, floats or
-  shapes, so a program with such keys does not compile in this order yet.
 
 Measured on one pinned core, fast profile (ms, lower is better; the trie row
-is the previous default):
+was the default then). `Sorted` was an ordered tree, which `Canonical` has replaced:
 
 | Row | Trie | Insertion | Hash | Sorted | BEAM |
 |---|---:|---:|---:|---:|---:|
@@ -726,12 +722,47 @@ Insertion order is faster than the trie on three of the four rows (large maps
 83 to 52 ms, now 2.2 times faster than BEAM) and about 5 percent slower on
 `put_in`, which copies small maps whole. Hash and sorted pay for an ordered
 tree. `map-determinism.ex` checks that small and large maps give identical
-bytes across runs, that a 40 entry map written in scrambled order iterates in
-that order, and a control (a program that prints its arguments) whose output the check must see
+bytes across runs, that two equal maps of 40 entries iterate the same, and a control (a program that prints its arguments) whose output the check must see
 change. Tests per order are the unit tests in each template (order at sizes
 0, 1, 2, 3, 15 to 18, 100 and 1000, replacement and clone behavior, exact hash
-collisions); only the insertion order is reachable from a built program until
-the flag exists.
+collisions); only the default is reachable from a built program until the flag
+exists.
+
+## Maps in key order
+
+Equal maps have to look the same: `Map.to_list/1`, `inspect/2` and all iteration depend
+on the entries alone, not on how the map was made ([decision 0006](../decisions/0006-map-hashing.md)).
+Maps therefore iterate in the exact order of their keys (`runtime/map_by_key.rs`):
+
+* A map without an index stores a new key at its place.
+* A larger map stores new keys at the end. When something iterates it, it sorts the keys
+  that are new since the last time, and merges them with the order from before, which it
+  remembers. Values can change, and keys can go, without a new order. Keys that were
+  added in ascending order need no list of places.
+* The compiler sorts the keys of a literal, if they are atoms or integers.
+* Equality, `Map.merge/2` and keys that contain maps do not need an order, and do not
+  look for one.
+
+Millions of instructions in user mode, in release builds, compared with the order of
+insertion:
+
+| Work | Insertion | Key order | Change |
+|---|---:|---:|---:|
+| change a shared map of 10 entries | 1,495 | 959 | -36% |
+| build and read a map literal | 3,920 | 3,005 | -23% |
+| update a state of 4 fields | 4,107 | 3,972 | -3% |
+| count words, look up, iterate, delete, compare | | | 0% to +2% |
+| build a map of 12 entries, last key first | 492 | 676 | +37% |
+
+Most of the gain for literals is from making them in one step, which the order of
+insertion can do too. The servers of the section above read all values after every 500
+messages, and pay for the new keys then: adding entries takes 516 M instead of 414 M,
+with tuples as keys 416 M instead of 273 M, sessions 362 M instead of 346 M, and
+counting 204 M instead of 198 M.
+
+A sorted tree instead of the array was slower for lookups in large maps. Sorting small
+maps at iteration, instead of when a key is added, made iteration after a change up to
+four times slower.
 
 ## Shared wide-map updates
 

@@ -1,5 +1,5 @@
 # Builds a map with Enum.reduce and Map.put, then deletes every key in
-# insertion order. When each update reaches a uniquely owned map, the map is
+# the same order. When each update reaches a uniquely owned map, the map is
 # changed in place and the allocation count grows with the logarithm of the
 # size; copying the map at each update would allocate at every step
 # (tests/in-place/check.sh, docs/plan_context/runtime-optimization.md).

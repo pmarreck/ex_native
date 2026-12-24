@@ -228,3 +228,11 @@ fn the_index_exists_only_above_the_scan_limit() {
     map.insert(SCAN_LIMIT, 0);
     assert!(map.index.is_some());
 }
+
+#[test]
+fn a_literal_keeps_the_order_of_its_entries() {
+    let mut map = Map::from_literal(vec![Some(("c", 1)), Some(("a", 2))]);
+    map.insert("b", 3);
+    assert_eq!(keys(&map), ["c", "a", "b"]);
+    assert_eq!((map.len(), map.get("a")), (3, Some(&2)));
+}

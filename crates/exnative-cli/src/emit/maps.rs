@@ -383,7 +383,7 @@ pub(super) fn maps<'a>(
                     };
                     let inserted_key = shapes.convert("(*_k).clone()", entry_key, key);
                     let inserted_value = shapes.convert("(*_v).clone()", entry_value, value);
-                    write!(rust, "for (_k, _v) in _layout.iter() {{ _entries.insert({inserted_key}, {inserted_value}); }}").unwrap();
+                    write!(rust, "for (_k, _v) in _layout.unordered() {{ _entries.insert({inserted_key}, {inserted_value}); }}").unwrap();
                 });
             }
             rust.push_str("crate::ExnShared::new(_entries) }");
@@ -404,7 +404,7 @@ pub(super) fn maps<'a>(
                     // return None for keys outside the first map's domain.
                     let present = contains("(&_map1)", &first, "_k", key, representation);
                     let create = map_keys::constructor(Some(key), None, representation);
-                    write!(rust, "let mut _entries = {create}; for (_k, _v) in _layout.iter() {{ if {present} {{ _entries.insert((*_k).clone(), (*_v).clone()); }} }} let _layout = crate::ExnShared::new(_entries); {wrap}").unwrap();
+                    write!(rust, "let mut _entries = {create}; for (_k, _v) in _layout.unordered() {{ if {present} {{ _entries.insert((*_k).clone(), (*_v).clone()); }} }} let _layout = crate::ExnShared::new(_entries); {wrap}").unwrap();
                 },
             );
             rust.push('}');

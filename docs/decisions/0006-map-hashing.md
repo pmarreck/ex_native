@@ -31,7 +31,10 @@ Consequences:
     function of the map's contents alone, the same in every run and on
     every machine, so equal maps print, iterate, encode, and hash
     identically. Maps are stored hashed; the first iteration after a
-    change sorts the keys and caches the order until the next change.
+    change sorts the new keys and caches the order until the next change.
+    The owner confirmed this default on 2026-12-23. The promise to programs
+    is that equal maps behave the same, as in Elixir. The order itself stays
+    unspecified, so programs must not rely on it.
   - `insertion`: every map iterates in the order its keys were first added.
     The fastest iteration, but equal maps built in different orders
     iterate, print, and encode differently.

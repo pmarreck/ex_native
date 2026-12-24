@@ -72,6 +72,10 @@ impl<K, V> Map<K, V> {
         self.entries.is_empty()
     }
 
+    pub fn unordered(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.iter()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.values().map(|(key, value)| (key, value))
     }
