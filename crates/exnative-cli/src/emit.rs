@@ -1716,6 +1716,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     (false, _) => ("    Ok(", ")\n}\n\n"),
                 };
                 rust.push_str(start);
+                let value = rust.len();
                 expression(
                     &function.body,
                     indices,
@@ -1724,6 +1725,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     &mut mappings,
                     representation,
                 );
+                case::without_braces(&function.body, &mut rust, value);
                 rust.push_str(end);
             }
         }

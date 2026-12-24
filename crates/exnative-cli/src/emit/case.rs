@@ -442,6 +442,22 @@ fn emit_case<'a>(
     rust.insert_str(view_at, &declarations);
 }
 
+/// Takes the braces off a case that was written as an argument, if it has no
+/// subject to declare. The block of its clauses is a value by itself, but not
+/// behind an `&`, so only the caller can know that this is fine.
+pub(super) fn without_braces(case: &TypedExpr, rust: &mut String, start: usize) {
+    if !matches!(&case.kind, ExprKind::Case { subjects, .. } if subjects.is_empty()) {
+        return;
+    }
+    let inner = rust[start..]
+        .strip_prefix("{ ")
+        .and_then(|rest| rest.strip_suffix(" }"));
+    if inner.is_some_and(|inner| inner.starts_with(['\'', '{']) && inner.ends_with('}')) {
+        rust.truncate(rust.len() - " }".len());
+        rust.replace_range(start..start + "{ ".len(), "");
+    }
+}
+
 /// Whether a clause changes the parameter that it matches in place.
 pub(super) fn changes_parameter(subjects: &[TypedExpr], clause: &CaseClause) -> bool {
     tail_append(subjects, clause).is_some() || tail_cursor(subjects, clause).is_some()
