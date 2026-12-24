@@ -2,6 +2,7 @@
 //!
 //! A failed built-in is the first frame of `__STACKTRACE__`, with its
 //! arguments. Only a program that reads a stacktrace keeps them.
+use super::ets::EtsOperation;
 use super::iodata::IodataOperation;
 use super::{Analyzer, ExprKind, ListAccess, RadixOp, Target, Type, TypedExpr};
 use crate::shapes::{Repr, Shapes};
@@ -77,6 +78,25 @@ impl ExprKind {
                 (function, &call.value, call.encoding.as_deref())
             }
             Self::BinaryCopy(binary, count) => ("copy", binary, Some(count.as_ref())),
+            // The others report errors in a match specification, too.
+            Self::Ets(call) => {
+                let function = match call.operation {
+                    EtsOperation::Insert => "insert",
+                    EtsOperation::InsertNew => "insert_new",
+                    EtsOperation::Lookup => "lookup",
+                    EtsOperation::LookupElement { .. } => "lookup_element",
+                    EtsOperation::Member => "member",
+                    EtsOperation::Take => "take",
+                    EtsOperation::Delete | EtsOperation::DeleteTable => "delete",
+                    EtsOperation::DeleteObject => "delete_object",
+                    _ => return None,
+                };
+                return Some(BuiltinCall {
+                    module: "ets",
+                    function,
+                    operands: call.args.iter().collect(),
+                });
+            }
             _ => return None,
         };
         let module = if matches!(self, Self::BinaryCopy(..)) {

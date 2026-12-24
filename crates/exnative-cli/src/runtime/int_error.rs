@@ -151,6 +151,7 @@ struct BuiltinFrame {
     module: &'static str,
     function: &'static str,
     error_info_module: &'static str,
+    error_info_cause: Option<&'static str>,
     arguments: Box<MatchExceptionTerm>,
 }
 
@@ -185,6 +186,12 @@ struct SourceFrame {
     column: u32,
 }
 
+// Errors of the ets module, which OTP also tells apart by a cause.
+const TABLE_MISSING: &str = "  * 1st argument: the table identifier does not refer to an existing ETS table\n";
+const TABLE_ACCESS: &str = "  * 1st argument: the table identifier refers to an ETS table with insufficient access rights\n";
+const TABLE_TYPE: &str = "  * 1st argument: not an atom or a table identifier\n";
+const TABLE_KEY: &str = "  * 2nd argument: not a key that exists in the table\n";
+
 const ARITHMETIC_ERROR_MESSAGE: &str = "bad argument in arithmetic expression";
 const EMPTY_ENUMERATION_MESSAGE: &str = "empty error";
 const DEFAULT_BACKTRACE_DEPTH: usize = 8;
@@ -207,6 +214,16 @@ impl RuntimeError {
             failure.callers.push(frame);
         }
         self
+    }
+
+    fn table_cause(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::BifArgument(TABLE_MISSING) => "id",
+            Self::BifArgument(TABLE_ACCESS) => "access",
+            Self::BifArgument(TABLE_TYPE) => "type",
+            Self::BifArgument(TABLE_KEY) => "badkey",
+            _ => return None,
+        })
     }
 
     fn source_error(&self) -> &Self {

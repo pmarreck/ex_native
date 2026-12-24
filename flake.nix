@@ -1335,6 +1335,7 @@
         "rescue-order-actor ${./tests/project/rescue-order.ex} actor RescueOrder.run"
         "builtin-stacktrace-native ${./tests/project/builtin-stacktrace.ex} native BuiltinStack.run"
         "builtin-stacktrace-actor ${./tests/project/builtin-stacktrace.ex} actor BuiltinStack.run"
+        "table-stacktrace ${./tests/project/table-stacktrace.ex} actor TableStack.run"
         "reraise-native ${./tests/project/reraise.ex} native RepeatedFailure.run"
         "reraise-actor ${./tests/project/reraise.ex} actor RepeatedFailure.run"
         "selected-exception-native ${./tests/project/selected-exception.ex} native SelectedException.run"

@@ -67,8 +67,10 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
     let table = dispatch("_ets_arg0", call.args[0].ty, rep, |value, ty| {
         match (ty, rep.shapes.get(ty)) {
             (Type::Atom(_), _) => format!("actor_runtime::TableIdentifier::Named({value})"),
-            (_, Some(Shape::ActorReference)) => format!("actor_runtime::TableIdentifier::Reference({value})"),
-            _ => r#"return Err(RuntimeError::BifArgument("  * 1st argument: the table identifier does not refer to an existing ETS table\n"))"#.into(),
+            (_, Some(Shape::ActorReference)) => {
+                format!("actor_runtime::TableIdentifier::Reference({value})")
+            }
+            _ => "return Err(RuntimeError::BifArgument(TABLE_TYPE))".into(),
         }
     });
     let operation = match call.operation {
@@ -220,8 +222,7 @@ const LOOKUP_POSITION_ERROR: &str = r#"RuntimeError::BifArgument("  * 3rd argume
 fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     const RANGE: &str = r#"RuntimeError::BifArgument("  * 3rd argument: out of range\n")"#;
     const INTEGER: &str = r#"RuntimeError::BifArgument("  * 3rd argument: not an integer\n")"#;
-    const KEY: &str =
-        r#"RuntimeError::BifArgument("  * 2nd argument: not a key that exists in the table\n")"#;
+    const KEY: &str = "RuntimeError::BifArgument(TABLE_KEY)";
     let index = dispatch("_ets_arg2", call.args[2].ty, rep, |value, ty| {
         if !ty.is_integer() {
             format!("return Err({INTEGER})")
@@ -341,8 +342,8 @@ fn table_result(call: &str) -> String {
             actor_runtime::TableError::SystemLimit => RuntimeError::SystemLimit,
             actor_runtime::TableError::InvalidObject => RuntimeError::BifArgument(\"\"),
             actor_runtime::TableError::NameTaken => RuntimeError::BifArgument(\"  * 1st argument: table name already exists\\n\"),
-            actor_runtime::TableError::UnknownTable => RuntimeError::BifArgument(\"  * 1st argument: the table identifier does not refer to an existing ETS table\\n\"),
-            actor_runtime::TableError::Access => RuntimeError::BifArgument(\"  * 1st argument: the table identifier refers to an ETS table with insufficient access rights\\n\"),
+            actor_runtime::TableError::UnknownTable => RuntimeError::BifArgument(TABLE_MISSING),
+            actor_runtime::TableError::Access => RuntimeError::BifArgument(TABLE_ACCESS),
         }})?"
     )
 }

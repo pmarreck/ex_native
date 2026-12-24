@@ -470,6 +470,7 @@ tests/project/boolean-rescue.ex
 tests/project/rescue-order.ex
 tests/project/reraise.ex
 tests/project/builtin-stacktrace.ex
+tests/project/table-stacktrace.ex
 tests/project/selected-exception.ex
 tests/project/bound-erlang.ex
 tests/project/mixed-arithmetic.ex

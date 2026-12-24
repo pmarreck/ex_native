@@ -4693,7 +4693,22 @@ fn expression<'a>(
                 expression(argument, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
-            rust.push_str(&ets::operation(call, expr.ty, representation));
+            let operation = ets::operation(call, expr.ty, representation);
+            let names: Vec<_> = (0..call.args.len())
+                .map(|index| format!("_ets_arg{index}"))
+                .collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            if located_builtin(expr, "error", &names, representation).is_some() {
+                // The operation moves its operands, and the frame needs them.
+                let copies: String = names
+                    .iter()
+                    .map(|name| format!("let {name} = {name}.clone(); "))
+                    .collect();
+                let body = format!("{copies}{operation}");
+                rust.push_str(&located_body(expr, &names, body, representation));
+            } else {
+                rust.push_str(&operation);
+            }
             rust.push_str(" }");
         }
         ExprKind::ActorTimer(call) => {
@@ -8256,7 +8271,7 @@ fn expression<'a>(
                         ("erlang", "is_map_key", "erl_erts_errors")
                     };
                     format!(
-                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
+                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
                     )
                 } else {
                     error
@@ -11316,8 +11331,14 @@ fn located_bif_error_in(
             .expect("actor BIF arguments retained");
         let frame = source_frame(origin, &expression.span, representation);
         let values = values(arguments);
+        // Only a call of the ets module binds the error to this name.
+        let cause = if module == "ets" {
+            "error.table_cause()"
+        } else {
+            "None"
+        };
         format!(
-            "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new() }}))"
+            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
         )
     } else {
         error

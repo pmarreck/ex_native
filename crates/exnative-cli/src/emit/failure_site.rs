@@ -58,6 +58,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::AtomToBinary {
             actor_arguments, ..
         } => frame(actor_arguments.is_some()),
+        kind @ ExprKind::Ets(_) => frame(kind.builtin_call().is_some()),
         ExprKind::DecodePacket(call) => frame(call.actor_arguments.is_some()),
         ExprKind::Project { projection, .. } => {
             frame(matches!(projection, Projection::ActorTupleElement { .. }))
@@ -105,7 +106,6 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         ExprKind::PortableTermHash { .. }
         | ExprKind::RegistryLockIdentity { .. }
         | ExprKind::RegexVersion { .. }
-        | ExprKind::Ets { .. }
         | ExprKind::GlobalName { .. }
         | ExprKind::UndefinedMfa { .. }
         | ExprKind::UndefinedExternalCall { .. }

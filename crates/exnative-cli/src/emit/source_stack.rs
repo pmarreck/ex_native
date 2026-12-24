@@ -65,7 +65,7 @@ pub(super) fn emit(
             r#"
     if let Some(builtin) = &failure.builtin {{
         let arguments = match builtin.arguments.as_ref() {{ {cases} _ => unreachable!("retained BIF arguments") }};
-        let error_info = crate::ExnShared::new(NativeMap::from([("module", builtin.error_info_module)]));
+        let error_info = crate::ExnShared::new(builtin.error_info_cause.map(|cause| ("cause", cause)).into_iter().chain([("module", builtin.error_info_module)]).collect::<NativeMap<_, _>>());
         let location = List::from_array([crate::ExnShared::new(("error_info", {error_info}))]);
         frames.push(crate::ExnShared::new((builtin.module, builtin.function, arguments, location)));
     }}
