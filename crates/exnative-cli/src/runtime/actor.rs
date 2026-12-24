@@ -652,6 +652,12 @@ struct ProcessCompletion<M, R: ExitReason> {
 }
 
 impl<M, R: ExitReason> ProcessCompletion<M, R> {
+    // Dropping the completion reads this. rustc misses that for a plain
+    // assignment in the task, and warns about it.
+    fn record_panic(&mut self) {
+        self.panicked = true;
+    }
+
     async fn run<T, F: Future<Output = T>>(&mut self, start: impl FnOnce() -> F) -> Option<T> {
         if self.signals.received_exit.get().is_some() {
             self.panicked = catch_actor_panic(|| drop(start)).is_err();
@@ -1426,7 +1432,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
             if ready.await.is_ok() {
                 let result = completion.run(|| entry(child)).await;
                 if catch_actor_panic(|| drop(result)).is_err() {
-                    completion.panicked = true;
+                    completion.record_panic();
                 }
             }
         });
