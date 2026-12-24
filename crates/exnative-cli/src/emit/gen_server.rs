@@ -274,8 +274,8 @@ fn init_result(plan: &GenServerStartPlan, representation: Representation<'_>) ->
     {
         let mut cases = String::from("match initialized { ");
         for (index, &member) in members.iter().enumerate() {
-            let handled = init_alternative(member, "value", plan, representation);
-            write!(cases, "Shape{id}::V{index}(value) => {handled}, ").unwrap();
+            let handled = init_alternative(member, "member", plan, representation);
+            cases.push_str(&super::layout::variant_arm(id, index, &handled));
         }
         cases.push('}');
         cases

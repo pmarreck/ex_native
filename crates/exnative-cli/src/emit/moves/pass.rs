@@ -28,7 +28,13 @@ pub(super) fn follow(shapes: &Shapes, body: &TypedExpr, parameters: &[(u32, Type
     for &(parameter, _) in parameters {
         pass.regions.insert(Some(parameter), 0);
     }
-    pass.walk(body, &mut Live::default());
+    let mut live = Live::default();
+    pass.walk(body, &mut live);
+    pass.moves.unread = parameters
+        .iter()
+        .map(|&(parameter, _)| parameter)
+        .filter(|&parameter| !live.contains(Some(parameter)))
+        .collect();
     pass.moves
 }
 

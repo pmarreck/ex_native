@@ -45,7 +45,7 @@ fn coerce(value: &str, source: Repr, destination: Repr, shapes: &Shapes) -> Stri
         let mut arms = String::new();
         for (index, &ty) in members.iter().enumerate() {
             let selected = coerce("member", shapes.repr(ty), destination, shapes);
-            write!(arms, "Shape{id}::V{index}(member) => {selected}, ").unwrap();
+            arms.push_str(&variant_arm(id, index, &selected));
         }
         return format!("match {value} {{ {arms} }}");
     }
@@ -53,6 +53,14 @@ fn coerce(value: &str, source: Repr, destination: Repr, shapes: &Shapes) -> Stri
         .variant(source, shapes)
         .expect("union contains the source layout");
     format!("Shape{id}::V{index}({value})")
+}
+
+/// The arm of a match on a union whose body calls the value `member`, or
+/// ignores it.
+pub(super) fn variant_arm(id: usize, index: usize, body: &str) -> String {
+    let used = super::rust_identifiers(body).any(|name| name == "member");
+    let member = if used { "member" } else { "_" };
+    format!("Shape{id}::V{index}({member}) => {body}, ")
 }
 
 fn member_pattern(name: &str, ty: Repr, member: Repr, shapes: &Shapes) -> Option<String> {

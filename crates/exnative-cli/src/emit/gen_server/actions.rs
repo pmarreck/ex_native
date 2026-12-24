@@ -1,7 +1,6 @@
 use super::{Representation, Shape, Type};
 use crate::emit::actor_delay;
 use crate::shapes::Repr;
-use std::fmt::Write;
 
 pub(super) fn next(
     value: &str,
@@ -34,7 +33,7 @@ pub(super) fn next(
             let mut arms = format!("match {value} {{ ");
             for (index, &member) in members.iter().enumerate() {
                 let branch = next("member", member, continuation, representation);
-                write!(arms, "Shape{id}::V{index}(member) => {branch}, ").unwrap();
+                arms.push_str(&crate::emit::layout::variant_arm(id, index, &branch));
             }
             arms.push('}');
             arms

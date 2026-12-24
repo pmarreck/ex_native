@@ -1603,7 +1603,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 } else {
                     ""
                 };
-                format!("{mutable}v{version}: {}", representation.rust_type(*ty))
+                let ty = representation.rust_type(*ty);
+                // The caller for warnings passes its parameters on by name.
+                let named = looping || representation.warning_callers.is_some();
+                if !named && moves::is_unread_parameter(*version) {
+                    return format!("_: {ty}");
+                }
+                format!("{mutable}v{version}: {ty}")
             })
             .chain(
                 representation

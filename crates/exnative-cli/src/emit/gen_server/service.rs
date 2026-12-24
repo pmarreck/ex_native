@@ -301,7 +301,7 @@ fn callback_result(
                 continuation,
                 representation,
             );
-            write!(cases, "Shape{id}::V{index}(member) => {decoded}, ").unwrap();
+            cases.push_str(&crate::emit::layout::variant_arm(id, index, &decoded));
         }
         cases.push('}');
         return cases;

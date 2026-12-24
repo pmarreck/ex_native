@@ -157,6 +157,13 @@ fn finds_bindings_that_nothing_reads() {
         vec![clause(&[2], Vec::new(), case(read(0), vec![nested]))],
     );
     assert_eq!(unread(&body), [(2, true), (2, false)]);
+    // A parameter counts as well.
+    let _scope = FunctionScope::enter(
+        &Shapes::default(),
+        &read(0),
+        &[(0, Type::Binary), (1, Type::Binary)],
+    );
+    assert!(!is_unread_parameter(0) && is_unread_parameter(1));
     // Any other value stays, as making it may have an effect.
     let mut body = case(read(0), vec![clause(&[2], Vec::new(), read(0))]);
     if let ExprKind::Case { clauses, .. } = &mut body.kind {

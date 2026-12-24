@@ -77,6 +77,10 @@ pub(super) fn dispatchers<'a>(
                 &function.params,
             );
             for (version, _) in &function.params {
+                if super::moves::is_unread_parameter(*version) {
+                    rust.push_str("_, ");
+                    continue;
+                }
                 let mutability = super::moves::mutability(*version);
                 write!(rust, "{mutability}v{version}, ").unwrap();
             }
@@ -132,7 +136,7 @@ pub(super) fn narrow_result(source: Type, destination: Type, shapes: &Shapes) ->
         .filter(|(_, ty)| shapes.contains_repr(allowed, **ty))
     {
         let member = shapes.convert("member", ty, destination);
-        write!(code, "Shape{id}::V{index}(member) => {member}, ").unwrap();
+        code.push_str(&super::layout::variant_arm(id, index, &member));
     }
     code.push_str("_ => unreachable!(\"dispatcher returned outside its entry result domain\"), }");
     code

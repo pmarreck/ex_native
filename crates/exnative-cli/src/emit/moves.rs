@@ -66,6 +66,8 @@ struct Moves {
     vacated: HashMap<usize, Vacated>,
     /// The variables that give up a field.
     changed: HashSet<u32>,
+    /// The parameters that nothing reads.
+    unread: HashSet<u32>,
     /// The updates that read their base after their other operands.
     late_bases: HashSet<usize>,
     /// The subject that a case borrows after the others, by its first clause.
@@ -134,6 +136,11 @@ pub(super) fn take_vacated(read: &TypedExpr) -> Option<Vacated> {
 /// Whether a variable gives up a field.
 pub(super) fn is_changed(binding: u32) -> bool {
     MOVES.with(|moves| moves.borrow().changed.contains(&binding))
+}
+
+/// Whether nothing in the function reads a parameter.
+pub(super) fn is_unread_parameter(parameter: u32) -> bool {
+    MOVES.with(|moves| moves.borrow().unread.contains(&parameter))
 }
 
 /// Whether a binding of a clause needs no code: nothing reads it, and its

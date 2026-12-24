@@ -367,7 +367,7 @@ pub(super) fn startup_error_reason(
         } else {
             fallback.clone()
         };
-        write!(branches, "Shape{id}::V{index}(member) => {branch}, ").unwrap();
+        branches.push_str(&super::layout::variant_arm(id, index, &branch));
     }
     branches.push('}');
     branches
@@ -389,7 +389,7 @@ fn startup_result(
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {
                 let member = startup_result("member", ty, factory, representation);
-                write!(branches, "Shape{id}::V{index}(member) => {member}, ").unwrap();
+                branches.push_str(&super::layout::variant_arm(id, index, &member));
             }
             branches.push('}');
             branches
@@ -448,7 +448,7 @@ pub(super) fn is_shutdown(value: &str, ty: Type, representation: Representation<
             let mut branches = format!("match {value} {{ ");
             for (index, &ty) in members.iter().enumerate() {
                 let member = is_shutdown("member", ty, representation);
-                write!(branches, "Shape{id}::V{index}(member) => {member}, ").unwrap();
+                branches.push_str(&super::layout::variant_arm(id, index, &member));
             }
             branches.push('}');
             branches

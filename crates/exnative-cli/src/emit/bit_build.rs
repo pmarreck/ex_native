@@ -246,7 +246,7 @@ fn float_input(
                 .enumerate()
             {
                 let part = float_input("member", member, segment, representation);
-                write!(branches, "Shape{id}::V{index}(member) => {part}, ").unwrap();
+                branches.push_str(&super::layout::variant_arm(id, index, &part));
             }
             branches.push('}');
             branches
