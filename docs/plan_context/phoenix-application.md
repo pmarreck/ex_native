@@ -503,6 +503,28 @@ the end:
    `Ecto.Query.Builder`, `Ecto.Association`, `Ecto.Changeset`, `Phoenix.Router`,
    `Phoenix.LiveView`, and `Jason`. The probe now completes in `20.74s` and
    reaches `deps/ecto/lib/ecto/json.ex: unsupported a top-level for`.
+   On 2026-12-24, adding top-level `=`/`for`/remote-call evaluation (`Module.create/3`),
+   module-body dynamic `def`/`defp`/`defmacro`/`defmacrop` and `@spec`, built-in
+   `Record` (`defrecord`/`defrecordp`/`is_record`/`Record.extract/2` over embedded
+   OTP 28 headers), built-in `EEx` (`function_from_file`/`function_from_string`
+   and pure Rust SmartEngine compilation), built-in `Mix.Task`/`Mix.Generator`,
+   per-package `Mix.Project.config/0`, nested `defprotocol` and self-aliased
+   nested `defmodule`, macros and `@attr` in bitstring specifiers, Erlang
+   string-literal bitstring segments (`plug_multipart.erl`), dynamic `quote line:`,
+   unquoted `@type`/`@spec`, `@attr.t()` typespecs, computed `defexception`,
+   dotted `Left.unquote(name)(...)` fragments, `@derive Inspect`, Kernel `in`
+   (range structs and non-literal bounds), remote Kernel macro captures,
+   remote-call `reraise`, and expanded compile-time stdlib builtins brought
+   22 locked Phoenix Hex packages (`bandit`, `plug`, `plug_crypto`,
+   `thousand_island`, `websock`, `hpax`, `jason`, `decimal`, `mime`,
+   `db_connection`, `dns_cluster`, `phoenix_html`, `phoenix_template`,
+   `phoenix_pubsub`, `telemetry_metrics`, `nimble_pool`, `file_system`,
+   `fine`, `esbuild`, `tailwind`, `elixir_make`, `cc_precompiler`) to 100%
+   end-to-end `exn check --actor` expansion, alongside full `postgrex`
+   (including `Postgrex.DefaultTypes` compile-time codegen) and `mint`
+   expansion. `.#phoenix-rust-actor-probe` now runs in `35.85s` and reaches
+   `deps/phoenix/lib/phoenix/test/conn_test.ex: unsupported a require of
+   Elixir.ExUnit.Assertions, which the expander cannot tell is loaded`.
    This gives a fast ratchet to retire Phoenix expander, OTP, and type
    blockers in order.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
