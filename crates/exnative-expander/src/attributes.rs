@@ -349,8 +349,7 @@ pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
         file: e.file.clone(),
         attributes: Rc::clone(&e.attributes),
         defined: Rc::clone(&e.defined),
-        generated_defs: Rc::clone(&e.generated_defs),
-        created_modules: Rc::clone(&e.created_modules),
+        body_eval: Rc::clone(&e.body_eval),
         loaded: Rc::clone(&e.loaded),
         queries: e.queries.clone(),
         settings: e.settings.clone(),
@@ -369,7 +368,12 @@ pub(crate) fn run(module: &str, e: &Env, value: &Term) -> Evaluated<Value> {
             crate::library::HostModules::Elixir(_)
         ))
         .with_host(host(module, e));
-    evaluate_in(&program, module, value, &mut e.body_bindings.borrow_mut())
+    evaluate_in(
+        &program,
+        module,
+        value,
+        &mut e.body_eval.bindings.borrow_mut(),
+    )
 }
 
 /// `Macro.escape(value, generated: true)`: the code that builds `value`,

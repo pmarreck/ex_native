@@ -451,7 +451,7 @@ fn top_level(
                 top.context_modules.clear();
             }
             for mut declaration in declarations {
-                if !top.body_bindings.borrow().is_empty() {
+                if !top.body_eval.bindings.borrow().is_empty() {
                     declaration.body = top_eval::substitute_unquotes(&declaration.body, s, top)?;
                 }
                 // Protocol implementations are created when the body runs.

@@ -20,8 +20,7 @@ pub(super) struct Module {
     pub file: String,
     pub attributes: Rc<RefCell<Attributes>>,
     pub(crate) defined: crate::functions::SharedDefinitions,
-    pub(crate) generated_defs: Rc<RefCell<crate::state::GeneratedDefs>>,
-    pub(crate) created_modules: Rc<RefCell<Vec<(String, Term, i64)>>>,
+    pub(crate) body_eval: Rc<crate::state::BodyEval>,
     pub loaded: Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
     pub queries: Option<Rc<crate::project::Queries>>,
     pub settings: Option<Rc<crate::settings::Settings>>,
@@ -60,7 +59,11 @@ impl Host for Module {
                 let Ok(id) = usize::try_from(*env_id) else {
                     return Some(unsupported("an invalid generated definition id"));
                 };
-                self.generated_defs.borrow_mut().forms.push((id, term));
+                self.body_eval
+                    .generated_defs
+                    .borrow_mut()
+                    .forms
+                    .push((id, term));
                 return Some(Ok(Value::atom("ok")));
             }
             ("Elixir.Application", _, _) => return self.settings.as_ref()?.lookup(function, args),
@@ -278,7 +281,8 @@ impl Module {
                 .unwrap_or(1),
             _ => 1,
         };
-        self.created_modules
+        self.body_eval
+            .created_modules
             .borrow_mut()
             .push((target.to_owned(), body, line));
         Ok(Value::tuple(vec![

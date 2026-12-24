@@ -22,6 +22,22 @@ use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, file_error, function_error, module_error, unsupported, worded};
 
+fn is_module_def_in_code(name: &str, arity: usize, e: &Env) -> bool {
+    e.module.is_some()
+        && e.function.is_none()
+        && e.context == Context::None
+        && crate::kernel_macros::defines_function(name)
+        && matches!(arity, 1 | 2)
+        && !macros::is_local_macro(name, arity, e)
+        && e.macros.iter().any(|(m, list)| {
+            m == "Elixir.Kernel" && list.iter().any(|(n, a)| n == name && *a == arity)
+        })
+        && !e
+            .functions
+            .iter()
+            .any(|(_, list)| list.iter().any(|(n, a)| n == name && *a == arity))
+}
+
 /// A local call: to an imported function, as a remote call, or to a
 /// function of the module.
 pub(crate) fn expand_local_call(
@@ -31,9 +47,24 @@ pub(crate) fn expand_local_call(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
+    if is_module_def_in_code(name, args.len(), &e) {
+        crate::definitions::fragments::expand_in_code(name, meta, args, s, e)
+    } else {
+        expand_local_call_inner(name, meta, args, s, e)
+    }
+}
+
+fn expand_local_call_inner(
+    name: &str,
+    meta: &Term,
+    args: &[Term],
+    s: ExState,
+    e: Env,
+) -> Expanded<Out> {
     if args.is_empty()
-        && let Some((environment, target)) = &e.config_env
+        && let Some(pair) = &e.config_env
     {
+        let (environment, target) = pair.as_ref();
         let value = match name {
             "config_env" => Some(environment),
             "config_target" => Some(target),
@@ -56,22 +87,6 @@ pub(crate) fn expand_local_call(
         return file_error(meta, worded("op_ambiguity", message));
     }
     let arity = args.len();
-    if e.module.is_some()
-        && e.function.is_none()
-        && e.context == Context::None
-        && crate::kernel_macros::defines_function(name)
-        && matches!(arity, 1 | 2)
-        && !macros::is_local_macro(name, arity, &e)
-        && e.macros.iter().any(|(m, list)| {
-            m == "Elixir.Kernel" && list.iter().any(|(n, a)| n == name && *a == arity)
-        })
-        && !e
-            .functions
-            .iter()
-            .any(|(_, list)| list.iter().any(|(n, a)| n == name && *a == arity))
-    {
-        return crate::definitions::fragments::expand_in_code(name, meta, args, s, e);
-    }
     let import = match dispatch::dispatch_quoted(meta, name, arity, &e) {
         Some(import) => import?,
         None => {

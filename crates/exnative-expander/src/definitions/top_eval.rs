@@ -24,7 +24,8 @@ fn eval_env(top: &Env) -> Env {
 
 /// Look up the latest atom-valued binding for `var` in `e.body_bindings`.
 pub(super) fn lookup_atom(var: &str, e: &Env) -> Option<String> {
-    e.body_bindings
+    e.body_eval
+        .bindings
         .borrow()
         .iter()
         .rev()
@@ -44,7 +45,9 @@ pub(super) fn eval_remote(
     let (expanded, _, _) = expand(form, s.clone(), eval_env(top))?;
     attributes::run("Elixir.Kernel", top, &expanded)
         .map_err(|err| Stop::Unsupported(format!("top-level call: {err:?}")))?;
-    Ok(std::mem::take(&mut *top.created_modules.borrow_mut()))
+    Ok(std::mem::take(
+        &mut *top.body_eval.created_modules.borrow_mut(),
+    ))
 }
 
 /// Evaluate a top-level `lhs = rhs` assignment, recording its variables in
@@ -127,7 +130,11 @@ where
 
 fn scoped_env(top: &Env) -> Env {
     let mut env = top.clone();
-    env.body_bindings = Rc::new(RefCell::new(top.body_bindings.borrow().clone()));
+    env.body_eval = Rc::new(crate::state::BodyEval {
+        bindings: RefCell::new(top.body_eval.bindings.borrow().clone()),
+        generated_defs: RefCell::default(),
+        created_modules: RefCell::default(),
+    });
     env
 }
 

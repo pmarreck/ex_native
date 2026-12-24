@@ -28,7 +28,7 @@ pub(crate) fn expand_in_code(
     let form = Term::call(Term::atom(name), meta.clone(), args_term.clone());
     let def_env = kernel_macros::capture_definition(name, &args_term, &e);
     let env_id = {
-        let mut defs = e.generated_defs.borrow_mut();
+        let mut defs = e.body_eval.generated_defs.borrow_mut();
         let id = defs.envs.len();
         defs.envs.push(def_env);
         id

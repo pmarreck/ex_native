@@ -95,8 +95,7 @@ pub(super) fn compile(
     // the attributes take their values and the definitions are stored, in
     // order, their bodies expanding as they are.
     e.counter = Rc::new(Cell::new(0));
-    e.body_bindings = Rc::default();
-    e.generated_defs = Rc::default();
+    e.body_eval = Rc::default();
     e.attributes = Rc::new(RefCell::new(Attributes::default()));
     if let Some(implementation) = implementation {
         implementation.validate(&e)?;
@@ -183,9 +182,10 @@ pub(super) fn compile(
                     if let Err(stop) = attributes::run(module, &e, &value) {
                         return unsupported(format!("a module expression stopped: {stop:?}"));
                     }
-                    let generated = std::mem::take(&mut e.generated_defs.borrow_mut().forms);
+                    let generated =
+                        std::mem::take(&mut e.body_eval.generated_defs.borrow_mut().forms);
                     for (env_id, form) in generated {
-                        let mut def_env = e.generated_defs.borrow().envs[env_id].clone();
+                        let mut def_env = e.body_eval.generated_defs.borrow().envs[env_id].clone();
                         def_env.loaded = e.loaded.clone();
                         def_env.compiled = e.compiled.clone();
                         store(&form, &def_env, &mut definitions)?;

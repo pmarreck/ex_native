@@ -233,7 +233,7 @@ impl ConfigFile {
                 let (module, _, _) =
                     expand(module, self.current.state.clone(), self.current.env.clone())?;
                 if atom(&module) == Some("Elixir.Config") {
-                    self.current.env.config_env = Some(self.profile.clone());
+                    self.current.env.config_env = Some(Box::new(self.profile.clone()));
                     continue;
                 }
             }
