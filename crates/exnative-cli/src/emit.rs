@@ -3101,13 +3101,19 @@ fn list_access(
     source: Type,
     result: Type,
     operation: ListAccess,
+    empty: &str,
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
+    let nonempty = if empty == "RuntimeError::NonemptyList" {
+        format!("ok_or({empty})?")
+    } else {
+        format!("ok_or_else(|| {empty})?")
+    };
     if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) {
         let mut access = format!("match {value} {{ ");
         for (index, member) in members.iter().enumerate() {
-            let read = list_access("_member", *member, result, operation, representation);
+            let read = list_access("_member", *member, result, operation, empty, representation);
             write!(access, "Shape{id}::V{index}(_member) => {read}, ").unwrap();
         }
         access.push('}');
@@ -3141,29 +3147,26 @@ fn list_access(
                 let first_leaf = shapes.convert("_leaf.clone()", *leaf, result);
                 let first_branch = shapes.convert("_branch.clone()", source, result);
                 format!(
-                    "match {value}.first().ok_or(RuntimeError::NonemptyList)? {{
+                    "match {value}.first().{nonempty} {{
                         RecursiveItem::Leaf(_leaf) => {first_leaf},
                         RecursiveItem::Branch(_branch) => {first_branch},
                     }}"
                 )
             }
             ListAccess::Tail => shapes.convert(
-                &format!("{value}.match_prefix::<1>(false).ok_or(RuntimeError::NonemptyList)?.1"),
+                &format!("{value}.match_prefix::<1>(false).{nonempty}.1"),
                 source,
                 result,
             ),
         };
     }
     let Some(element) = shapes.list_element(source).flatten() else {
-        return "return Err(RuntimeError::NonemptyList)".into();
+        return format!("return Err({empty})");
     };
     let (read, ty) = match operation {
-        ListAccess::Head => (
-            format!("{value}.first().cloned().ok_or(RuntimeError::NonemptyList)?"),
-            element,
-        ),
+        ListAccess::Head => (format!("{value}.first().cloned().{nonempty}"), element),
         ListAccess::Tail => (
-            format!("{value}.match_prefix::<1>(false).ok_or(RuntimeError::NonemptyList)?.1"),
+            format!("{value}.match_prefix::<1>(false).{nonempty}.1"),
             source,
         ),
     };
@@ -6971,6 +6974,50 @@ fn expression<'a>(
             value,
             radix,
         } => {
+            if *operation != RadixOp::Format
+                && let Some(error) =
+                    located_builtin(expr, "error", &["_input", "_radix"], representation)
+            {
+                rust.push_str("{ let _input = ");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str("; let _radix = ");
+                if let Some(radix) = radix {
+                    expression(radix, indices, rust, line, mappings, representation);
+                } else if representation.bigint {
+                    rust.push_str("Integer::Small(10)");
+                } else {
+                    rust.push_str("10i64");
+                }
+                let parsed = if *operation == RadixOp::ParseChars {
+                    let bytes = charlist_values("_input", value.ty, false, representation);
+                    format!(
+                        "let _text: Option<Vec<u8>> = {bytes}; required_radix(_radix.clone()).and_then(|radix| parse_integer_digits(&_text.ok_or(RuntimeError::InvalidIntegerText)?, radix))"
+                    )
+                } else {
+                    let bytes = |name: &str| {
+                        if representation.owned_binary {
+                            format!("{name}.as_bytes()")
+                        } else {
+                            format!("*{name}")
+                        }
+                    };
+                    let text = if value.ty.is_binary() {
+                        format!("Some({})", bytes("(&_input)"))
+                    } else {
+                        let pattern = representation
+                            .shapes
+                            .pattern_for("_binary", value.ty, Type::Binary)
+                            .expect("analysis admits a binary alternative");
+                        let text = bytes("_binary");
+                        format!("match &_input {{ {pattern} => Some({text}), _ => None }}")
+                    };
+                    format!(
+                        "let _text = {text}; parse_integer_optional_binary(_text, _radix.clone())"
+                    )
+                };
+                write!(rust, "; {parsed}.map_err(|error| {error})? }}").unwrap();
+                return;
+            }
             if *operation == RadixOp::ParseChars {
                 rust.push_str("{ let _chars = ");
                 expression(value, indices, rust, line, mappings, representation);
@@ -8495,7 +8542,16 @@ fn expression<'a>(
         ExprKind::ListAccess(operation, value) => {
             rust.push_str("{ let _list = ");
             expression(value, indices, rust, line, mappings, representation);
-            let outcome = list_access("_list", value.ty, expr.ty, *operation, representation);
+            let error = "RuntimeError::NonemptyList";
+            let located = located_builtin(expr, error, &["_list"], representation);
+            // The error needs the whole list, so reading must not move it.
+            let list = if located.is_some() {
+                "(&_list)"
+            } else {
+                "_list"
+            };
+            let error = located.as_deref().unwrap_or(error);
+            let outcome = list_access(list, value.ty, expr.ty, *operation, error, representation);
             write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::ListEndpoint {
@@ -11161,6 +11217,39 @@ fn located_bif_error(
         values,
         representation,
     )
+}
+
+/// The error of a built-in with its frame and arguments, where a handler
+/// reads them. `names` are the variables that hold the operands.
+fn located_builtin(
+    expression: &TypedExpr,
+    error: &str,
+    names: &[&str],
+    representation: Representation<'_>,
+) -> Option<String> {
+    let call = expression.kind.builtin_call()?;
+    let shapes = representation.shapes;
+    let lists = &representation.actor_failures?.argument_lists;
+    let arguments = call.argument_list(lists, shapes)?;
+    representation
+        .actor_frames
+        .get(&actor_frames::site(expression))?;
+    let values = |arguments| {
+        let element = list_element(arguments, shapes).expect("BIF arguments have an element");
+        let operands = call.operands.iter().zip(names);
+        operands
+            .map(|(operand, name)| shapes.convert(&format!("{name}.clone()"), operand.ty, element))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Some(located_bif_error(
+        expression,
+        call.function,
+        error.into(),
+        Some(arguments),
+        values,
+        representation,
+    ))
 }
 
 fn located_bif_error_in(

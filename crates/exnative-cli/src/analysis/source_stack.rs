@@ -223,6 +223,7 @@ impl Analyzer<'_> {
             badarg,
             erlang_atom,
             builtin_arguments,
+            argument_lists: self.argument_lists.clone(),
             source_arguments,
             cond_clause,
             timeout_value,

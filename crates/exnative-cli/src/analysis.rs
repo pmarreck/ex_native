@@ -2,6 +2,7 @@ mod actor_timer;
 mod app_env;
 mod application;
 pub mod atom_words;
+pub(crate) mod builtin_call;
 mod catch;
 mod receive;
 mod reraise;
@@ -3262,6 +3263,7 @@ pub struct ActorFailures {
     pub badarg: Option<Type>,
     pub erlang_atom: Option<Type>,
     pub builtin_arguments: BTreeMap<Repr, Type>,
+    pub argument_lists: builtin_call::ArgumentLists,
     pub source_arguments: BTreeMap<Repr, Type>,
     pub cond_clause: Option<Type>,
     pub timeout_value: Option<Type>,
@@ -6261,6 +6263,7 @@ fn lower_functions<'a>(
             caught_stack_depth: None,
             caught_bindings: reraise::CaughtBindings::default(),
             stacktrace_requested: false,
+            argument_lists: BTreeMap::new(),
             ets_row,
             actor_exit,
             actor_failures: None,
@@ -6822,6 +6825,7 @@ struct Analyzer<'a> {
     caught_stack_depth: Option<usize>,
     caught_bindings: reraise::CaughtBindings,
     stacktrace_requested: bool,
+    argument_lists: builtin_call::ArgumentLists,
     ets_row: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<ActorFailures>,
@@ -9764,7 +9768,11 @@ impl Analyzer<'_> {
             adapter
         };
         Ok(match adapter {
-            Some(adapter) => self.lower_adapter(adapter, args, span)?,
+            Some(adapter) => {
+                let (ty, kind) = self.lower_adapter(adapter, args, span)?;
+                self.retain_builtin_arguments(&kind);
+                (ty, kind)
+            }
             None => {
                 let mut args = args;
                 if self.target == Target::Native {

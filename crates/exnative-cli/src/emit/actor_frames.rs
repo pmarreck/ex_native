@@ -64,17 +64,18 @@ pub(super) fn collect(
         }
     }
     if program.actor_failures.is_some() || native_frames || native_float_frames {
+        // A native program has these failures when a handler reads a stack.
+        let selected = |expr: &TypedExpr, _: bool| {
+            (native && native_failure(expr))
+                || (program.actor_failures.is_some() && actor_failure(expr))
+        };
         for function in program.functions.values() {
             let callers = !native_float_frames || function.origin_verified;
             collect_calls(
                 &function.body,
                 &function.origin,
                 true,
-                if native {
-                    &|expr, _| native_failure(expr)
-                } else {
-                    &|expr, _| actor_failure(expr)
-                },
+                &selected,
                 callers,
                 &mut frames,
             );
@@ -225,6 +226,7 @@ fn actor_failure(expression: &TypedExpr) -> bool {
                 ..
             }
         )
+        || expression.kind.builtin_call().is_some()
         || matches!(&expression.kind, ExprKind::DecodePacket(call) if call.actor_arguments.is_some())
         || matches!(
             &expression.kind,

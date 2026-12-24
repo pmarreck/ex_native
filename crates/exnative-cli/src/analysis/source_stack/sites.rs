@@ -225,6 +225,12 @@ impl Analyzer<'_> {
                     builtin_arguments.extend([retained(*arguments)]);
                     has_badarg = true;
                 }
+                kind if let Some(call) = kind.builtin_call() => {
+                    if let Some(arguments) = call.argument_list(&self.argument_lists, &self.shapes) {
+                        builtin_arguments.extend([retained(arguments)]);
+                        has_badarg = true;
+                    }
+                }
                 ExprKind::DecodePacket(call) => {
                     if let Some(arguments) = call.actor_arguments {
                         builtin_arguments.extend([retained(arguments)]);
