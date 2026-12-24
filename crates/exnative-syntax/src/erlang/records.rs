@@ -1,6 +1,61 @@
 //! A record is a tuple in declaration order. A match ignores omitted
 //! fields, construction supplies defaults, and update checks tag and size.
-use super::{BTreeMap, Fields, Mode, Parser, Result, Term, Token};
+use super::{
+    BTreeMap, BTreeSet, Fields, Mode, Parser, Result, Term, Token, lex, macros, specifications,
+};
+
+/// Extract the fields and literal defaults of `-record(record_name, {...}).`
+/// from an Erlang header file, preprocessing `-define`/`-ifdef`/`-include`.
+pub fn extract_record(
+    source: &str,
+    path: Option<&str>,
+    record_name: &str,
+    mut load: impl FnMut(Option<&str>, &str, bool) -> Result<(String, String)>,
+) -> Result<Option<Vec<(String, Term)>>> {
+    let input = lex::tokens(source)?;
+    let lines = macros::line_numbers(&input);
+    let storage = macros::storage(&input);
+    let file = path.map(macros::quoted_file);
+    let mut parser = Parser {
+        tokens: macros::preprocess(
+            &input,
+            &lines,
+            &storage,
+            file.as_deref(),
+            Some("28"),
+            &mut load,
+        )?,
+        index: 0,
+        depth: 0,
+        in_guard: false,
+        exports: BTreeSet::new(),
+        specifications: BTreeSet::new(),
+        types: specifications::LocalTypes::default(),
+        module_doc: false,
+        pending_doc: false,
+        records: BTreeMap::new(),
+        definitions: BTreeSet::new(),
+        calls: BTreeMap::new(),
+        bound: BTreeSet::new(),
+        pending: BTreeSet::new(),
+        recursive: None,
+        helpers: Vec::new(),
+    };
+    while !parser.peek().text.is_empty() {
+        if parser.eat("-") && parser.eat("record") && parser.eat("(") {
+            parser.record_declaration()?;
+            parser.require(")")?;
+            parser.require(".")?;
+            continue;
+        }
+        while !parser.peek().text.is_empty() {
+            if parser.take()?.text == "." {
+                break;
+            }
+        }
+    }
+    Ok(parser.records.remove(record_name))
+}
 
 struct Initializers {
     fields: BTreeMap<String, Term>,

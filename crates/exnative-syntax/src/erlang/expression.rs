@@ -292,7 +292,8 @@ impl<'a> Parser<'a> {
         let mut fields = Vec::new();
         if self.peek().text != ">>" {
             loop {
-                let value = self.expression(8, mode)?;
+                let is_string = self.peek().text.starts_with('"');
+                let raw_value = self.expression(8, mode)?;
                 let token = self.peek();
                 let size = if self.eat(":") {
                     Some(token.call("size", vec![self.expression(8, Mode::Value)?]))
@@ -318,6 +319,28 @@ impl<'a> Parser<'a> {
                     ))
                 } else {
                     None
+                };
+                let value = if is_string && let Term::List { items, tail: None } = &raw_value {
+                    let mut bytes = Vec::with_capacity(items.len());
+                    let is_utf8 = matches!(&kind, Some(Term::Tuple(p)) if matches!(p.first(), Some(Term::Atom(a)) if a == "utf8"));
+                    for item in items {
+                        let Term::Integer(crate::term::Integer::Small(code)) = item else {
+                            return Err(token.error("unsupported Erlang string bitstring segment"));
+                        };
+                        if is_utf8 {
+                            let Some(ch) = u32::try_from(*code).ok().and_then(char::from_u32)
+                            else {
+                                return Err(token.error("invalid utf8 codepoint in bitstring"));
+                            };
+                            let mut buf = [0u8; 4];
+                            bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        } else {
+                            bytes.push(*code as u8);
+                        }
+                    }
+                    Term::Binary(bytes)
+                } else {
+                    raw_value
                 };
                 let spec = match (kind, size) {
                     (Some(kind), Some(size)) => Some(token.call("-", vec![kind, size])),

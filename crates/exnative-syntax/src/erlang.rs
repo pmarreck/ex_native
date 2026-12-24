@@ -12,6 +12,7 @@ mod filters;
 mod functions;
 mod lex;
 mod macros;
+pub use records::extract_record;
 mod records;
 mod specifications;
 mod strings;
