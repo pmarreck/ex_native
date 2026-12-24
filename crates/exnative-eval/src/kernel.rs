@@ -56,7 +56,9 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             (Some(base), Value::Int(exponent)) if *exponent >= 0 => power(&base, *exponent as u64),
             _ => unsupported("Kernel.**/2 of anything but an integer and an exponent not negative"),
         },
-        ("inspect", [value]) => Ok(Value::Binary(inspect_value(value).into_bytes())),
+        ("inspect", [value]) | ("inspect", [value, _]) => {
+            Ok(Value::Binary(inspect_value(value).into_bytes()))
+        }
         _ => unsupported(format!(
             "Kernel.{function}/{}, which the evaluator does not run yet",
             args.len()

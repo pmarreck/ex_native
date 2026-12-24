@@ -442,6 +442,9 @@ impl<'p> Frame<'p> {
             if let Some(result) = self.program.host_call(module, function, &args) {
                 return result;
             }
+            if let Some(result) = self.builtin(module, function, &args) {
+                return result;
+            }
             return erlang::call(function, args);
         }
         // Kernel's functions the evaluator runs natively, but for those

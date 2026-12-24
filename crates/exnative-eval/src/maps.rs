@@ -55,13 +55,15 @@ impl Frame<'_> {
         let at = match (function, args.len()) {
             ("new", 0) => return Ok(Value::Map(Vec::new())),
             ("from_list", 1) => return from_list(&args[0]),
-            ("get" | "find" | "remove" | "is_key", 2) | ("map" | "filter", 2) => 1,
+            ("from_keys", 2) => return from_keys(&args[0], &args[1]),
+            ("next", 1) => return next_iter(&args[0]),
+            ("get" | "find" | "remove" | "take" | "is_key", 2) | ("map" | "filter", 2) => 1,
             ("get", 3) => 1,
             ("put" | "update" | "update_with" | "fold", 3) => 2,
             // update_with(key, fun, initial, map).
             ("update_with", 4) => 3,
             ("merge", 2) => 0,
-            ("to_list" | "keys" | "values" | "size", 1) => 0,
+            ("to_list" | "keys" | "values" | "size" | "iterator", 1) => 0,
             ("with" | "without", 2) => 1,
             _ => {
                 return unsupported(format!(
@@ -117,6 +119,25 @@ impl Frame<'_> {
                     .cloned()
                     .collect(),
             ),
+            ("take", [key, _]) => {
+                if let Some(pos) = entries
+                    .iter()
+                    .position(|(k, _)| crate::order::exactly_equal(k, key))
+                {
+                    let mut rest = entries.clone();
+                    let (_, val) = rest.remove(pos);
+                    Value::tuple(vec![val, Value::Map(rest)])
+                } else {
+                    Value::atom("error")
+                }
+            }
+            ("iterator", [_]) => {
+                let pairs = ordered(entries, self.program.deterministic_map_order())?
+                    .iter()
+                    .map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()]))
+                    .collect();
+                Value::tuple(vec![Value::atom("__exn_map_iter__"), Value::list(pairs)])
+            }
             ("merge", [_, other]) => {
                 let Value::Map(more) = other else {
                     return badmap(other);
@@ -228,4 +249,44 @@ fn from_list(list: &Value) -> Evaluated<Value> {
         }
     }
     Ok(Value::Map(entries))
+}
+
+fn from_keys(list: &Value, value: &Value) -> Evaluated<Value> {
+    let Value::List { items, tail: None } = list else {
+        return unsupported(":maps.from_keys/2 of what is not a proper list");
+    };
+    let mut entries = Vec::new();
+    for key in items {
+        put(&mut entries, key.clone(), value.clone());
+    }
+    Ok(Value::Map(entries))
+}
+
+fn next_iter(iter: &Value) -> Evaluated<Value> {
+    let Value::Tuple(parts) = iter else {
+        return unsupported(":maps.next/1 on non-iterator");
+    };
+    let [Value::Atom(tag), Value::List { items, tail: None }] = parts.as_slice() else {
+        return unsupported(":maps.next/1 on non-iterator");
+    };
+    if tag != "__exn_map_iter__" {
+        return unsupported(":maps.next/1 on non-iterator");
+    }
+    let Some((first, rest)) = items.split_first() else {
+        return Ok(Value::atom("none"));
+    };
+    let Value::Tuple(pair) = first else {
+        return unsupported(":maps.next/1 malformed iterator");
+    };
+    let [k, v] = pair.as_slice() else {
+        return unsupported(":maps.next/1 malformed iterator");
+    };
+    Ok(Value::tuple(vec![
+        k.clone(),
+        v.clone(),
+        Value::tuple(vec![
+            Value::atom("__exn_map_iter__"),
+            Value::list(rest.to_vec()),
+        ]),
+    ]))
 }

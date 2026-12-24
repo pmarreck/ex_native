@@ -424,3 +424,71 @@ pub(super) fn access_fetch_bang(container: &Value, key: &Value) -> Evaluated<Val
         _ => crate::error(Value::atom("Elixir.KeyError")),
     }
 }
+
+pub(super) fn split_patterns(text: &[u8], patterns: &Value, opts: &Value) -> Evaluated<Value> {
+    let Value::List { items, tail: None } = patterns else {
+        return unsupported("String.split with non-list pattern");
+    };
+    let mut pats: Vec<&[u8]> = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::Binary(p) = item else {
+            return unsupported("String.split with non-binary pattern element");
+        };
+        if p.is_empty() {
+            return unsupported("String.split with empty binary pattern");
+        }
+        pats.push(p.as_slice());
+    }
+    let Value::List {
+        items: opt_items,
+        tail: None,
+    } = opts
+    else {
+        return unsupported("String.split/3 with non-list options");
+    };
+    let mut trim = false;
+    let mut parts_limit: Option<usize> = None;
+    for opt in opt_items {
+        let Value::Tuple(pair) = opt else {
+            return unsupported("String.split/3 with non-keyword option");
+        };
+        match pair.as_slice() {
+            [Value::Atom(k), Value::Atom(v)] if k == "trim" && v == "true" => trim = true,
+            [Value::Atom(k), Value::Atom(v)] if k == "trim" && v == "false" => trim = false,
+            [Value::Atom(k), Value::Atom(v)] if k == "parts" && v == "infinity" => {
+                parts_limit = None
+            }
+            [Value::Atom(k), Value::Int(n)] if k == "parts" && *n >= 1 => {
+                parts_limit = Some(*n as usize);
+            }
+            _ => return unsupported("String.split/3 with unsupported option"),
+        }
+    }
+    let mut out: Vec<Value> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i <= text.len() {
+        if let Some(limit) = parts_limit
+            && out.len() + 1 == limit
+        {
+            break;
+        }
+        if i < text.len()
+            && let Some(matched) = pats.iter().find(|p| text[i..].starts_with(p))
+        {
+            let chunk = &text[start..i];
+            if !trim || !chunk.is_empty() {
+                out.push(Value::Binary(chunk.to_vec()));
+            }
+            i += matched.len();
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    let rest = &text[start..];
+    if !trim || !rest.is_empty() {
+        out.push(Value::Binary(rest.to_vec()));
+    }
+    Ok(Value::list(out))
+}

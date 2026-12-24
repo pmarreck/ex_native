@@ -1,0 +1,105 @@
+//! `Path` string-manipulation builtins for compile-time evaluation.
+
+use crate::{Evaluated, Value, unsupported};
+
+pub(super) fn path_builtin(function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+    match (function, args) {
+        ("basename", [Value::Binary(path)]) => Some(Ok(Value::Binary(basename(path)))),
+        ("basename", [Value::Binary(path), Value::Binary(ext)]) => {
+            let mut base = basename(path);
+            if !ext.is_empty() && base.ends_with(ext) && base.len() > ext.len() {
+                base.truncate(base.len() - ext.len());
+            }
+            Some(Ok(Value::Binary(base)))
+        }
+        ("dirname", [Value::Binary(path)]) => Some(Ok(Value::Binary(dirname(path)))),
+        ("extname", [Value::Binary(path)]) => Some(Ok(Value::Binary(extname(path)))),
+        ("rootname", [Value::Binary(path)]) => Some(Ok(Value::Binary(rootname(path, None)))),
+        ("rootname", [Value::Binary(path), Value::Binary(ext)]) => {
+            Some(Ok(Value::Binary(rootname(path, Some(ext)))))
+        }
+        ("relative_to_cwd", [Value::Binary(path)]) => Some(Ok(Value::Binary(path.clone()))),
+        _ => None,
+    }
+}
+
+pub(super) fn string_duplicate(bytes: &[u8], count: i64) -> Evaluated<Value> {
+    let Ok(n) = usize::try_from(count) else {
+        return unsupported("String.duplicate/2 with negative count");
+    };
+    let Some(total) = bytes.len().checked_mul(n) else {
+        return unsupported("String.duplicate/2 overflow");
+    };
+    if total > 16 * 1024 * 1024 {
+        return unsupported("String.duplicate/2 result exceeds 16 MiB");
+    }
+    let mut out = Vec::with_capacity(total);
+    for _ in 0..n {
+        out.extend_from_slice(bytes);
+    }
+    Ok(Value::Binary(out))
+}
+
+fn trim_trailing_slashes(mut path: &[u8]) -> &[u8] {
+    while path.len() > 1 && path.ends_with(b"/") {
+        path = &path[..path.len() - 1];
+    }
+    path
+}
+
+fn basename(path: &[u8]) -> Vec<u8> {
+    let trimmed = trim_trailing_slashes(path);
+    if trimmed.is_empty() || trimmed == b"/" {
+        return Vec::new();
+    }
+    match trimmed.iter().rposition(|&b| b == b'/') {
+        Some(pos) => trimmed[pos + 1..].to_vec(),
+        None => trimmed.to_vec(),
+    }
+}
+
+fn dirname(path: &[u8]) -> Vec<u8> {
+    let trimmed = trim_trailing_slashes(path);
+    if trimmed.is_empty() {
+        return b".".to_vec();
+    }
+    if trimmed == b"/" {
+        return b"/".to_vec();
+    }
+    match trimmed.iter().rposition(|&b| b == b'/') {
+        None => b".".to_vec(),
+        Some(0) => b"/".to_vec(),
+        Some(pos) => trim_trailing_slashes(&trimmed[..pos]).to_vec(),
+    }
+}
+
+fn extname(path: &[u8]) -> Vec<u8> {
+    let base = basename(path);
+    if base.len() <= 1 {
+        return Vec::new();
+    }
+    match base.iter().rposition(|&b| b == b'.') {
+        Some(pos) if pos > 0 => base[pos..].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn rootname(path: &[u8], ext: Option<&[u8]>) -> Vec<u8> {
+    match ext {
+        Some(suffix) => {
+            if !suffix.is_empty() && path.ends_with(suffix) {
+                path[..path.len() - suffix.len()].to_vec()
+            } else {
+                path.to_vec()
+            }
+        }
+        None => {
+            let ext = extname(path);
+            if ext.is_empty() {
+                path.to_vec()
+            } else {
+                path[..path.len() - ext.len()].to_vec()
+            }
+        }
+    }
+}

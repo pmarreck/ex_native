@@ -380,6 +380,65 @@ pub(super) fn string_trim(text: &[u8]) -> Evaluated<Value> {
     Ok(Value::Binary(s.trim().as_bytes().to_vec()))
 }
 
+pub(super) fn string_trim_leading(text: &[u8], pat: Option<&[u8]>) -> Evaluated<Value> {
+    match pat {
+        None => {
+            let Ok(s) = std::str::from_utf8(text) else {
+                return unsupported("String.trim_leading/1 on non-UTF-8 input");
+            };
+            Ok(Value::Binary(s.trim_start().as_bytes().to_vec()))
+        }
+        Some([]) => Ok(Value::Binary(text.to_vec())),
+        Some(p) => {
+            let mut cur = text;
+            while let Some(rest) = cur.strip_prefix(p) {
+                cur = rest;
+            }
+            Ok(Value::Binary(cur.to_vec()))
+        }
+    }
+}
+
+pub(super) fn string_trim_trailing(text: &[u8], pat: Option<&[u8]>) -> Evaluated<Value> {
+    match pat {
+        None => {
+            let Ok(s) = std::str::from_utf8(text) else {
+                return unsupported("String.trim_trailing/1 on non-UTF-8 input");
+            };
+            Ok(Value::Binary(s.trim_end().as_bytes().to_vec()))
+        }
+        Some([]) => Ok(Value::Binary(text.to_vec())),
+        Some(p) => {
+            let mut cur = text;
+            while let Some(rest) = cur.strip_suffix(p) {
+                cur = rest;
+            }
+            Ok(Value::Binary(cur.to_vec()))
+        }
+    }
+}
+
+pub(super) fn string_contains(text: &[u8], pattern: &Value) -> Evaluated<Value> {
+    let found = match pattern {
+        Value::Binary(p) => p.is_empty() || text.windows(p.len()).any(|w| w == p.as_slice()),
+        Value::List { items, tail: None } => {
+            let mut any = false;
+            for item in items {
+                let Value::Binary(p) = item else {
+                    return unsupported("String.contains?/2 with non-binary list element");
+                };
+                if p.is_empty() || text.windows(p.len()).any(|w| w == p.as_slice()) {
+                    any = true;
+                    break;
+                }
+            }
+            any
+        }
+        _ => return unsupported("String.contains?/2 with unsupported pattern"),
+    };
+    Ok(Value::boolean(found))
+}
+
 pub(super) fn map_keys(entries: &[(Value, Value)], ordered: bool) -> Value {
     let mut keys: Vec<Value> = entries.iter().map(|(k, _)| k.clone()).collect();
     if ordered {

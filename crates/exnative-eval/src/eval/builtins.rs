@@ -1,8 +1,13 @@
 //! Pure operations used while evaluating generated definitions.
 //! Loaded modules always have precedence over these fallbacks.
+mod enum_extra;
 mod enum_ops;
+mod etf_md5;
 mod extra;
 mod helpers;
+mod macro_ops;
+mod path_ops;
+mod phash2;
 
 use super::{Evaluated, Frame, Value, unsupported};
 use crate::bigint::Big;
@@ -10,13 +15,14 @@ use crate::comprehensions::elements_in;
 use extra::{
     access_fetch, access_fetch_bang, access_get, array_from_orddict, array_resize,
     array_to_orddict, date_gregorian_days, enum_count, enum_empty, enum_join, enum_uniq,
-    io_lib_format, module_concat, module_split, naive_gregorian_seconds, time_to_seconds,
+    io_lib_format, module_concat, module_split, naive_gregorian_seconds, split_patterns,
+    time_to_seconds,
 };
 use helpers::{
-    chardata_to_string, enum_concat, enum_concat_pair, enum_fetch_bang, enum_in, enum_intersperse,
-    enum_into, enum_reverse, enum_reverse_onto, enum_split, macro_env_location, map_keys,
-    path_expand, path_join_list, path_join_pair, split_binary, split_binary_opts, split_whitespace,
-    string_replace, string_to_integer, string_trim, zip,
+    chardata_to_string, enum_concat, enum_concat_pair, enum_in, enum_intersperse, enum_reverse,
+    enum_reverse_onto, macro_env_location, map_keys, path_expand, path_join_list, path_join_pair,
+    split_binary, split_binary_opts, split_whitespace, string_contains, string_replace,
+    string_to_integer, string_trim, string_trim_leading, string_trim_trailing, zip,
 };
 
 impl Frame<'_> {
@@ -85,6 +91,20 @@ impl Frame<'_> {
             }
             // Interpolation dispatches through String.Chars. In particular,
             // nil differs from Atom.to_string/1 and binaries stay byte-exact.
+            ("Elixir.Function", "identity", [value]) => Some(Ok(value.clone())),
+            ("exnative_bif", function, args) => self.exnative_bif(function, args),
+            ("Elixir.IO", "warn", [_]) | ("Elixir.IO", "warn", [_, _]) => {
+                Some(Ok(Value::atom("ok")))
+            }
+            ("Elixir.IO", "iodata_to_binary", [value]) => {
+                Some(crate::erlang::call("iolist_to_binary", vec![value.clone()]))
+            }
+            ("Elixir.Atom", "to_string", [Value::Atom(name)]) => {
+                Some(Ok(Value::Binary(name.as_bytes().to_vec())))
+            }
+            ("Elixir.String", "duplicate", [Value::Binary(bytes), Value::Int(count)]) => {
+                Some(path_ops::string_duplicate(bytes, *count))
+            }
             ("Elixir.String.Chars", "to_string", [value]) => match value {
                 Value::Binary(_) => Some(Ok(value.clone())),
                 Value::Atom(atom) if atom == "nil" => Some(Ok(Value::Binary(Vec::new()))),
@@ -117,11 +137,29 @@ impl Frame<'_> {
             ("Elixir.String", "ends_with?", [Value::Binary(text), Value::Binary(suffix)]) => {
                 Some(Ok(Value::boolean(text.ends_with(suffix))))
             }
+            ("Elixir.String", "contains?", [Value::Binary(text), pattern]) => {
+                Some(string_contains(text, pattern))
+            }
+            ("Elixir.String", "trim_leading", [Value::Binary(text)]) => {
+                Some(string_trim_leading(text, None))
+            }
+            ("Elixir.String", "trim_leading", [Value::Binary(text), Value::Binary(pat)]) => {
+                Some(string_trim_leading(text, Some(pat)))
+            }
+            ("Elixir.String", "trim_trailing", [Value::Binary(text)]) => {
+                Some(string_trim_trailing(text, None))
+            }
+            ("Elixir.String", "trim_trailing", [Value::Binary(text), Value::Binary(pat)]) => {
+                Some(string_trim_trailing(text, Some(pat)))
+            }
             ("Elixir.String", "split", [Value::Binary(text)]) => Some(Ok(split_whitespace(text))),
             ("Elixir.String", "split", [Value::Binary(text), Value::Binary(pattern)])
                 if !pattern.is_empty() =>
             {
                 Some(Ok(split_binary(text, pattern)))
+            }
+            ("Elixir.String", "split", [Value::Binary(text), patterns @ Value::List { .. }]) => {
+                Some(split_patterns(text, patterns, &Value::list(vec![])))
             }
             (
                 "Elixir.String",
@@ -132,6 +170,15 @@ impl Frame<'_> {
                     opts @ Value::List { .. },
                 ],
             ) if !pattern.is_empty() => Some(split_binary_opts(text, pattern, opts)),
+            (
+                "Elixir.String",
+                "split",
+                [
+                    Value::Binary(text),
+                    patterns @ Value::List { .. },
+                    opts @ Value::List { .. },
+                ],
+            ) => Some(split_patterns(text, patterns, opts)),
             ("Elixir.String", "trim", [Value::Binary(text)]) => Some(string_trim(text)),
             ("Elixir.Map", "keys", [Value::Map(entries)]) => Some(Ok(map_keys(
                 entries,
@@ -144,6 +191,13 @@ impl Frame<'_> {
             ("Elixir.String", "to_integer", [Value::Binary(text)]) => {
                 Some(string_to_integer(text, 10))
             }
+            ("erlang", "phash2", [term]) => Some(phash2::phash2(term, None)),
+            ("erlang", "phash2", [term, range]) => Some(phash2::phash2(term, Some(range))),
+            ("erlang", "term_to_binary", [term]) => Some(etf_md5::term_to_binary(term)),
+            ("erlang", "md5", [data]) => Some(etf_md5::md5(data)),
+            ("crypto", "hash", [Value::Atom(alg), data]) if alg == "md5" => {
+                Some(etf_md5::md5(data))
+            }
             ("Elixir.String", "to_integer", [Value::Binary(text), Value::Int(base)])
                 if (2..=36).contains(base) =>
             {
@@ -151,21 +205,7 @@ impl Frame<'_> {
             }
             ("Elixir.Macro.Env", "location", [env]) => Some(macro_env_location(env)),
             ("re", "import", [compiled]) => Some(Ok(compiled.clone())),
-            ("Elixir.Macro", "var", [Value::Atom(var_name), Value::Atom(context)]) => {
-                Some(Ok(Value::tuple(vec![
-                    Value::atom(var_name),
-                    Value::list(vec![]),
-                    Value::atom(context),
-                ])))
-            }
-            ("Elixir.Macro", "inspect_atom", [Value::Atom(kind), Value::Atom(atom)]) => {
-                let text = match kind.as_str() {
-                    "literal" => crate::kernel::inspect_atom_literal(atom),
-                    "remote_call" => atom.clone(),
-                    _ => return None,
-                };
-                Some(Ok(Value::Binary(text.into_bytes())))
-            }
+            ("Elixir.Macro", function, args) => self.macro_builtin(function, args),
             ("Elixir.List", "to_string", [value])
             | ("unicode", "characters_to_binary", [value]) => Some(chardata_to_string(value)),
             ("io_lib", "format", [fmt, args]) => Some(io_lib_format(fmt, args)),
@@ -183,6 +223,7 @@ impl Frame<'_> {
                     Some(path_join_pair(root, path))
                 }
             }
+            ("Elixir.Path", function, args) => path_ops::path_builtin(function, args),
             ("Elixir.System", "version", []) => Some(Ok(Value::Binary(b"1.20.5".to_vec()))),
             ("Elixir.System", "otp_release", []) => Some(Ok(Value::Binary(b"28".to_vec()))),
             // A malformed byte is a single codepoint for String.codepoints/1.
@@ -283,6 +324,39 @@ impl Frame<'_> {
                 Some(self.flat_map(input, callback))
             }
             ("Elixir.Enum", "map", [input, callback]) => Some(self.enum_map(input, callback)),
+            ("Elixir.Enum", "map_intersperse", [input, sep, callback]) => {
+                Some(self.enum_map_intersperse(input, sep, callback))
+            }
+            ("Elixir.Enum", "find_value", [input, callback]) => {
+                Some(self.enum_find_value(input, &Value::nil(), callback))
+            }
+            ("Elixir.Enum", "find_value", [input, default, callback]) => {
+                Some(self.enum_find_value(input, default, callback))
+            }
+            ("Elixir.Enum", "take", [input, Value::Int(count)]) => {
+                Some(self.enum_take(input, *count))
+            }
+            ("Elixir.Enum", "drop", [input, Value::Int(count)]) => {
+                Some(self.enum_drop(input, *count))
+            }
+            ("Elixir.Enum", "at", [input, Value::Int(index)]) => {
+                Some(self.enum_at(input, *index, &Value::nil()))
+            }
+            ("Elixir.Enum", "at", [input, Value::Int(index), default]) => {
+                Some(self.enum_at(input, *index, default))
+            }
+            ("Elixir.Enum", "map_reduce", [input, acc, callback]) => {
+                Some(self.enum_map_reduce(input, acc, callback))
+            }
+            ("Elixir.Enum", "flat_map_reduce", [input, acc, callback]) => {
+                Some(self.enum_flat_map_reduce(input, acc, callback))
+            }
+            ("Elixir.Enum", "map_join", [input, callback]) => {
+                Some(self.enum_map_join(input, b"", callback))
+            }
+            ("Elixir.Enum", "map_join", [input, Value::Binary(sep), callback]) => {
+                Some(self.enum_map_join(input, sep, callback))
+            }
             ("Elixir.Enum", "each", [input, callback]) => Some(self.enum_each(input, callback)),
             ("Elixir.Enum", "reverse", [input]) => {
                 Some(enum_reverse(input, self.program.deterministic_map_order()))
@@ -319,27 +393,7 @@ impl Frame<'_> {
             ("Elixir.Enum", "uniq_by", [input, callback]) => {
                 Some(self.enum_uniq_by(input, callback))
             }
-            ("Elixir.Enum", "reduce", [input, acc, callback]) => {
-                Some(self.enum_reduce(input, acc, callback))
-            }
-            ("Elixir.Enum", "split", [input, Value::Int(count)]) => Some(enum_split(
-                input,
-                *count,
-                self.program.deterministic_map_order(),
-            )),
-            ("Elixir.Enum", "split_while", [input, callback]) => {
-                Some(self.enum_split_while(input, callback))
-            }
-            ("Elixir.Enum", "into", [input, target]) => Some(enum_into(
-                input,
-                target,
-                self.program.deterministic_map_order(),
-            )),
-            ("Elixir.Enum", "fetch!", [input, Value::Int(index)]) => Some(enum_fetch_bang(
-                input,
-                *index,
-                self.program.deterministic_map_order(),
-            )),
+            ("Elixir.Enum", function, args) => self.enum_extra(function, args),
             ("Elixir.Date", "to_gregorian_days", [date]) => Some(date_gregorian_days(date)),
             ("Elixir.NaiveDateTime", "to_gregorian_seconds", [ndt]) => {
                 Some(naive_gregorian_seconds(ndt))
