@@ -1,5 +1,6 @@
 mod actor_frames;
 mod app_env;
+mod append;
 mod application;
 mod arithmetic_blame;
 mod binary_atoms;
@@ -8509,7 +8510,9 @@ fn expression<'a>(
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
             expression(right, indices, rust, line, mappings, representation);
-            rust.push_str("; let mut _items = Vec::new(); ");
+            rust.push_str("; ");
+            rust.push_str(&append::unless_nothing(left.ty, right.ty, expr.ty, shapes));
+            rust.push_str("{ let mut _items = Vec::new(); ");
             if let Some(element) = list_element(expr.ty, shapes) {
                 collect_list_items(rust, "&_left", left.ty, element, false, shapes);
                 if !shapes.same_repr(right.ty, expr.ty) {
@@ -8517,9 +8520,9 @@ fn expression<'a>(
                 }
             }
             if shapes.same_repr(right.ty, expr.ty) {
-                rust.push_str("_right.prepend(_items.into_iter()) }");
+                rust.push_str("_right.prepend(_items.into_iter()) } }");
             } else {
-                rust.push_str("List::from_values(_items.into_iter()) }");
+                rust.push_str("List::from_values(_items.into_iter()) } }");
             }
         }
         ExprKind::ListAppendTail {
@@ -8538,7 +8541,9 @@ fn expression<'a>(
             )
             .unwrap();
             expression(right, indices, rust, line, mappings, representation);
-            rust.push_str("; let mut _items = Vec::new(); ");
+            rust.push_str("; ");
+            rust.push_str(&append::unless_nothing(left.ty, right.ty, expr.ty, shapes));
+            rust.push_str("{ let mut _items = Vec::new(); ");
             collect_list_items(rust, "&_left", left.ty, *element, false, shapes);
             let empty = shapes.convert("_right", right.ty, expr.ty);
             write!(
@@ -8556,7 +8561,7 @@ fn expression<'a>(
             } else {
                 rust.push_str(&append_tail(right.ty, layouts[0], expr.ty, shapes));
             }
-            rust.push_str(" } }");
+            rust.push_str(" } } }");
         }
         ExprKind::ListFlatten { list, tail } => {
             let shapes = representation.shapes;

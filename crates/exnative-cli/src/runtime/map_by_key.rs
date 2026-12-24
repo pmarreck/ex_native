@@ -159,7 +159,7 @@ impl KeyOrder {
         };
         let filled = |at: &u32| key(*at).is_some();
         let covered = before.map_or(0, |order| order.covered);
-        let mut new: Vec<u32> = (covered as u32..used as u32).filter(filled).collect();
+        let new: Vec<u32> = (covered as u32..used as u32).filter(filled).collect();
         let mut old: Vec<u32> = match before.map(|order| &order.places) {
             Some(KeyPlaces::At(places)) => places.clone(),
             _ => {
@@ -181,17 +181,17 @@ impl KeyOrder {
         if live < used {
             old.retain(filled);
         }
-        new.sort_unstable_by(|left, right| {
-            if less(left, right) {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            }
-        });
+        // To find the key of a position takes longer than to compare two keys.
+        let mut new: Vec<(u32, &K)> = new
+            .into_iter()
+            .filter_map(|at| key(at).map(|found| (at, found)))
+            .collect();
+        new.sort_unstable_by(|(_, left), (_, right)| left.term_cmp(right));
         let mut places = Vec::with_capacity(old.len() + new.len());
         let mut rest = &old[..];
-        for at in new {
-            let (smaller, larger) = rest.split_at(rest.partition_point(|other| less(other, &at)));
+        for (at, found) in new {
+            let smaller = |other: &u32| key(*other).is_some_and(|key| key.term_cmp(found).is_lt());
+            let (smaller, larger) = rest.split_at(rest.partition_point(smaller));
             places.extend_from_slice(smaller);
             places.push(at);
             rest = larger;

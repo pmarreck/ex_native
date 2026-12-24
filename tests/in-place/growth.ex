@@ -39,7 +39,8 @@ defmodule NativeInPlaceGrowth do
     "struct_matched",
     "struct_fields",
     "put_elem",
-    "inner_map"
+    "inner_map",
+    "list_nothing"
   ]
 
   def main do
@@ -92,6 +93,14 @@ defmodule NativeInPlaceGrowth do
     )
 
     IO.inspect(Enum.map(["x", "y"], fn item -> data <> item end))
+    IO.inspect(nothing_added([%{a: 1}, %{a: 2}]))
+    for left <- [[], [1], ["x", nil]], right <- [[], [:more]], do: IO.inspect(left ++ right)
+  end
+
+  # The same list, which then gets another start and another end.
+  defp nothing_added(list) do
+    same = list ++ missing(1)
+    {[0 | same], list, same ++ missing(0), same}
   end
 
   # Every step keeps what there was before it.
@@ -232,6 +241,7 @@ defmodule NativeInPlaceGrowth do
   defp run("struct_fields", n), do: byte_size(struct_fields(n, %__MODULE__{}).buffer)
   defp run("put_elem", n), do: byte_size(elem(put_pair(n, {"", 0}), 0))
   defp run("inner_map", n), do: map_size(inner_map(n, new_state()).seen)
+  defp run("list_nothing", n), do: length(list_nothing(n, Enum.to_list(1..n)))
 
   defp run("reduce", n) do
     Enum.reduce(1..n, "", fn number, data ->
@@ -446,6 +456,13 @@ defmodule NativeInPlaceGrowth do
 
   defp put_pair(0, pair), do: pair
   defp put_pair(n, pair), do: put_pair(n - 1, put_elem(pair, 0, elem(pair, 0) <> piece(n)))
+
+  # A list with nothing added to it is the same list, not a copy.
+  defp list_nothing(0, list), do: list
+  defp list_nothing(n, list), do: list_nothing(n - 1, list ++ missing(n))
+
+  defp missing(n) when n > 0, do: []
+  defp missing(n), do: [n]
 
   defp inner_map(0, state), do: state
   defp inner_map(n, state), do: inner_map(n - 1, %{state | seen: Map.put(state.seen, n, true)})

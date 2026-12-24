@@ -548,9 +548,27 @@ differed by less than 2 M, and on the BEAM by less than 11 M:
 | adds a session and ends an old one, of 1,000 | 1,870 | 346 | 168 |
 | counts one of 1,000 keys | 1,403 | 198 | 136 |
 
-The BEAM still needs fewer instructions for these servers. Copies cost more time than the
-instructions suggest, as they wait for memory: the CPU time of the first server went from
-3,764 ms to 62 ms.
+Copies cost more time than the instructions suggest, as they wait for memory: the CPU
+time of the first server went from 3,764 ms to 62 ms.
+
+The BEAM still needs fewer instructions for these servers. With [maps in key
+order](#maps-in-key-order), and after the two changes below, they take 368 M, 362 M, 356 M
+and 199 M, which is 1.5 to 2.1 times as many. A profile of the calls showed what they are
+for:
+
+* `list ++ []` copied the list. In Erlang the result is the same list, and now it is here
+  too (`emit/append.rs`). That was a quarter of the first server, which reads its values
+  with `Map.values(a) ++ Map.values(b)`. `inPlaceUpdates` has a loop that adds nothing to
+  a list, and fails if that takes memory for the whole list each time.
+* To sort new keys, each comparison looked for both keys in the tree. Now that finds
+  each new key once, which saved an eighth of the server with tuples.
+* What is left is mostly the copy of one path for each change, and the end of the old
+  one. The old state stays in use during a callback, as a failure reports it and
+  `terminate/2` gets it. The BEAM copies a path too, but it does not count references,
+  and takes memory from its heap without a search. In the third server, about half of
+  the instructions are for nodes, their counts and `malloc`.
+* The release profile builds for size. With `opt-level = 3` the servers take 14% to 18%
+  fewer instructions, and the program is 1.52 MB instead of 1.27 MB.
 
 The compiler makes code for each type of map, so a second form costs compile time. A
 first version had separate nodes for branches and entries, and an index that depended on
@@ -679,7 +697,7 @@ machinery and a stdlib of our own rather than captured library code.
 Observable behavior must not change with a map's size, so the previous
 "insertion order up to sixteen entries, hash order above" is replaced by one
 order per program, chosen by `MapOrder` in `map_order.rs` (default
-`Insertion`, passed to `emit::package`; the command line flag, environment
+`Canonical`, passed to `emit::package`; the command line flag, environment
 variable and configuration layers are for the integration branch to add).
 Each order has a runtime template with the same interface and its own tests:
 
@@ -756,9 +774,9 @@ insertion:
 
 Most of the gain for literals is from making them in one step, which the order of
 insertion can do too. The servers of the section above read all values after every 500
-messages, and pay for the new keys then: adding entries takes 516 M instead of 414 M,
-with tuples as keys 416 M instead of 273 M, sessions 362 M instead of 346 M, and
-counting 204 M instead of 198 M.
+messages, and pay for the new keys then. When this order was added, adding entries took
+516 M instead of 414 M, with tuples as keys 416 M instead of 273 M, sessions 362 M
+instead of 346 M, and counting 204 M instead of 198 M.
 
 A sorted tree instead of the array was slower for lookups in large maps. Sorting small
 maps at iteration, instead of when a key is added, made iteration after a change up to

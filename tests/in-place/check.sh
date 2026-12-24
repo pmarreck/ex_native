@@ -52,7 +52,7 @@ allocated() {
 allocated all 500
 small=$bytes
 mapfile -t kinds < <(cut -d' ' -f1 "$stdout")
-(( ${#kinds[@]} >= 33 )) || die "only ${#kinds[@]} kinds of loops ran"
+(( ${#kinds[@]} >= 34 )) || die "only ${#kinds[@]} kinds of loops ran"
 allocated all 2000
 large=$bytes
 if (( large > 6 * small )); then
