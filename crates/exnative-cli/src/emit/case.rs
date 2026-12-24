@@ -1,3 +1,4 @@
+use super::case_label::Label;
 pub(super) use super::diagnostic_text::value_text;
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression,
@@ -122,7 +123,8 @@ fn emit_case<'a>(
         .collect();
     let views = super::view::Scope::enter(views);
     let view_at = rust.len();
-    rust.push_str("'exn_case: { ");
+    let mut label = Label::open(rust);
+    rust.push_str("{ ");
     for (index, clause) in clauses.iter().enumerate() {
         let append = if select {
             None
@@ -198,7 +200,8 @@ fn emit_case<'a>(
             }
         }
         if select {
-            write!(rust, "break 'exn_case Some(ReceiveArm::Case{index}(").unwrap();
+            label.leave(rust);
+            write!(rust, "Some(ReceiveArm::Case{index}(").unwrap();
             for (version, _) in &clause.bindings {
                 write!(rust, "v{version}, ").unwrap();
             }
@@ -258,7 +261,9 @@ fn emit_case<'a>(
             let result = representation
                 .shapes
                 .convert("_body", clause.body.ty, expr.ty);
-            write!(rust, "; break 'exn_case {result}; ").unwrap();
+            rust.push_str("; ");
+            label.leave(rust);
+            write!(rust, "{result}; ").unwrap();
         }
         if guarded {
             rust.push_str("} ");
@@ -280,10 +285,11 @@ fn emit_case<'a>(
     } else if !exhaustive && matches!(failure, MatchFailure::Comprehension) {
         rust.push_str("continue 'exn_for; ");
     } else if !exhaustive && matches!(failure, MatchFailure::BinaryFrame) {
+        label.leave(rust);
         rust.push_str(if representation.bigint {
-            "break 'exn_case Integer::Small(-1); "
+            "Integer::Small(-1); "
         } else {
-            "break 'exn_case -1i64; "
+            "-1i64; "
         });
     } else if !exhaustive && matches!(failure, MatchFailure::Unreachable) {
         rust.push_str("unreachable!(\"all native variants handled\"); ");
@@ -424,6 +430,7 @@ fn emit_case<'a>(
         write!(rust, "return Err({runtime}); ").unwrap();
     }
     rust.push_str("} }");
+    label.close(rust);
     // Bind the views that the clauses read, ahead of the first clause.
     let declarations: String = views
         .finish()

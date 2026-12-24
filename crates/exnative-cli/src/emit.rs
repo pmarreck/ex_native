@@ -8,6 +8,7 @@ mod binary_pattern;
 mod binary_search;
 mod bit_build;
 mod case;
+mod case_label;
 mod comprehension;
 mod decode_packet;
 mod diagnostic_text;
