@@ -9,6 +9,7 @@
 use super::Mapping;
 use items::{Items, Role};
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 
 mod items;
@@ -35,13 +36,36 @@ pub(super) fn apply(rust: &mut String, mappings: &mut Vec<Mapping<'_>>) {
     *rust = kept;
 }
 
+/// A hash for names of the program itself. The default one resists chosen
+/// keys, which costs more here than all of the reading.
+#[derive(Default)]
+struct NameHasher(u64);
+
+impl Hasher for NameHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for part in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..part.len()].copy_from_slice(part);
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word))
+                .wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        // The table takes its position from the low bits.
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+type Names<'a, T> = HashMap<&'a str, T, BuildHasherDefault<NameHasher>>;
+
 /// The parts of the source to leave out, in order. Every item is visited
 /// once and every mention looked up once: O(source) with hashing.
 fn unused(source: &str) -> Vec<Range<usize>> {
     let read = tokens::read(source);
     let Items { items, modules } = items::split(source, &read);
     let modules: HashSet<_> = modules.into_iter().collect();
-    let mut definitions = HashMap::<&str, Vec<usize>>::new();
+    let mut definitions = Names::<Vec<usize>>::default();
     let mut layouts = HashSet::new();
     for (index, item) in items.iter().enumerate() {
         if let Role::Definition { names, layout } = &item.role {
@@ -107,14 +131,15 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         pending.extend((index + 1..).zip(functions).filter_map(|(function, item)| {
             (mentioned[function] || matches!(item.role, Role::Root)).then_some(function)
         }));
-        for name in &items[index].uses {
+        let mentions = &read.tokens[items[index].mentions.clone()];
+        items::mentions(source, mentions, |name| {
             for user in definitions.remove(name).unwrap_or_default() {
                 mentioned[user] = true;
                 if items[user].parent.is_none_or(|parent| kept[parent]) {
                     pending.push(user);
                 }
             }
-        }
+        });
     }
     items
         .iter()

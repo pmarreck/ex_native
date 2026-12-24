@@ -34,17 +34,19 @@ pub(super) fn read(source: &str) -> Tokens {
             at += 1;
             continue;
         }
-        if bytes[at..].starts_with(b"//") {
-            at = line_end(bytes, at);
+        if byte == b'/' && matches!(bytes.get(at + 1), Some(b'/' | b'*')) {
+            at = if bytes[at + 1] == b'/' {
+                line_end(bytes, at)
+            } else {
+                block_comment(bytes, at)
+            };
             comments.push(start..at);
             continue;
         }
-        if bytes[at..].starts_with(b"/*") {
-            at = block_comment(bytes, at);
-            comments.push(start..at);
-            continue;
-        }
-        let kind = if let Some(end) = string(bytes, at) {
+        let text = matches!(byte, b'"' | b'b' | b'c' | b'r')
+            .then(|| string(bytes, at))
+            .flatten();
+        let kind = if let Some(end) = text {
             at = end;
             Kind::Text
         } else if byte == b'\'' {
@@ -71,8 +73,20 @@ pub(super) fn read(source: &str) -> Tokens {
     Tokens { tokens, comments }
 }
 
+/// The bytes of a name or a number, also outside of ASCII.
+const WORD: [bool; 256] = {
+    let mut word = [false; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let ascii = byte as u8;
+        word[byte] = ascii.is_ascii_alphanumeric() || ascii == b'_' || !ascii.is_ascii();
+        byte += 1;
+    }
+    word
+};
+
 fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+    WORD[usize::from(byte)]
 }
 
 fn word_end(bytes: &[u8], at: usize) -> usize {

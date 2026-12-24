@@ -23,7 +23,8 @@ pub(super) struct Item<'a> {
     /// functions, and they stay only with it.
     pub parent: Option<usize>,
     pub range: Range<usize>,
-    pub uses: Vec<&'a str>,
+    /// The tokens whose names the item mentions.
+    pub mentions: Range<usize>,
 }
 
 pub(super) struct Items<'a> {
@@ -91,12 +92,13 @@ impl<'a> Reader<'a, '_> {
     /// with a body, after its braces.
     fn end(&self, mut at: usize, body: bool) -> usize {
         loop {
-            match self.text(at) {
-                ";" => return at + 1,
-                "{" if body => return self.group(at),
-                "(" | "[" | "{" => at = self.group(at),
-                "" => panic!("generated Rust ends inside of an item"),
-                _ => at += 1,
+            let token = self.tokens.get(at);
+            match token.map(|token| token.kind) {
+                Some(Kind::Mark(b';')) => return at + 1,
+                Some(Kind::Mark(b'{')) if body => return self.group(at),
+                Some(Kind::Mark(b'(' | b'[' | b'{')) => at = self.group(at),
+                Some(_) => at += 1,
+                None => panic!("generated Rust ends inside of an item"),
             }
         }
     }
@@ -246,22 +248,11 @@ impl<'a> Reader<'a, '_> {
 
     /// Adds an item that mentions the names before the token `mentions`.
     fn push(&mut self, role: Role<'a>, tokens: Range<usize>, mentions: usize) {
-        let mut uses = Vec::new();
-        for token in &self.tokens[tokens.start..mentions] {
-            let text = &self.source[token.range.clone()];
-            match token.kind {
-                Kind::Name => uses.push(text.strip_prefix("r#").unwrap_or(text)),
-                Kind::Text => uses.extend(format_arguments(text)),
-                _ => {}
-            }
-        }
-        uses.sort_unstable();
-        uses.dedup();
         self.found.items.push(Item {
             role,
             parent: self.parent,
             range: self.start(tokens.start)..self.tokens[tokens.end - 1].range.end,
-            uses,
+            mentions: tokens.start..mentions,
         });
     }
 
@@ -290,6 +281,18 @@ impl<'a> Reader<'a, '_> {
             taken = start;
         }
         taken
+    }
+}
+
+/// Calls `visit` with each name that the tokens mention.
+pub(super) fn mentions<'a>(source: &'a str, tokens: &[Token], mut visit: impl FnMut(&'a str)) {
+    for token in tokens {
+        let text = &source[token.range.clone()];
+        match token.kind {
+            Kind::Name => visit(text.strip_prefix("r#").unwrap_or(text)),
+            Kind::Text => format_arguments(text).for_each(&mut visit),
+            _ => {}
+        }
     }
 }
 
