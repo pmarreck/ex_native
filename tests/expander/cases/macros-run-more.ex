@@ -19,11 +19,45 @@ defmodule ExpanderCase.MacrosRunMore.Lib do
   defmacro sum(items), do: quote(do: :lists.sum([0, unquote_splicing(items)]))
 
   defmacro chars, do: quote(do: String.Chars)
+
+  # Like Phoenix.Component, return separate quoted forms from __using__.
+  defmacro __using__(opts) do
+    setup = quote do: @items [1, 2]
+
+    definitions =
+      quote bind_quoted: [opts: opts] do
+        import Kernel, except: [def: 2]
+        for {key, value} <- opts do
+          @doc false
+          def unquote(key)(), do: {unquote(value), @items}
+        end
+        @items [3, 4]
+        def second, do: @items
+      end
+
+    [setup, definitions]
+  end
+
+  defmacro values, do: [1, 2]
+
+  # A list element reads the previous binding, even after a nested list
+  # has written a new one. The new binding is visible after the list.
+  defmacro siblings do
+    write = quote do: var!(value) = :after
+    read = quote do: @seen var!(value)
+    [[write], read]
+  end
 end
 
 defmodule ExpanderCase.MacrosRunMore do
   require ExpanderCase.MacrosRunMore.Lib
   alias ExpanderCase.MacrosRunMore.Lib
+  @data Lib.values()
+  def data, do: @data
+  value = :before
+  Lib.siblings()
+  @later value
+  def bindings, do: {@seen, @later}
 
   defmacrop inner(x), do: quote(do: {unquote(x) + 1, :inner})
   defmacrop outer(x), do: quote(generated: true, do: inner(unquote(x)))
@@ -36,4 +70,6 @@ defmodule ExpanderCase.MacrosRunMore do
   def e, do: Lib.chars()
   def f(z), do: outer(z)
   def g, do: Lib.bump(1)
+
+  use Lib, first: true, other: false
 end

@@ -7,8 +7,46 @@ use crate::attributes;
 use crate::kernel_macros;
 use crate::meta::{atom, list, triple};
 use crate::quote::brace;
-use crate::state::Env;
+use crate::state::{Env, ExState};
 use crate::{Expanded, unsupported};
+
+/// A macro in statement position can return a list of quoted declarations.
+/// Each element sees preceding directives, but reads bindings from before
+/// the list, just as in expand_list_literal. Keep the unvisited siblings
+/// on the existing work stack so nested lists need no Rust recursion.
+pub(super) enum Pending {
+    Form(Term, usize),
+    Siblings(std::vec::IntoIter<Term>, usize, Box<ExState>),
+}
+
+impl Pending {
+    // @big_o {"function":"exnative_expander::definitions::fragments::Pending::next","id":"module_list_siblings","n":"forms and list boundaries","m":"maximum bindings per scope plus one","work":"form visits and binding copies across traversal","model":"O(n*m)"}
+    pub(super) fn next(stack: &mut Vec<Self>, state: &mut ExState) -> Option<(Term, usize)> {
+        while let Some(entry) = stack.pop() {
+            match entry {
+                Self::Form(Term::List { items, tail: None }, depth)
+                    if depth > 0
+                        && !matches!(items.last().and_then(triple), Some((Term::Atom(op), _, _)) if op == "|") =>
+                {
+                    let upper = Box::new(state.clone());
+                    *state = std::mem::take(state).prepare_write_always();
+                    stack.push(Self::Siblings(items.into_iter(), depth, upper));
+                }
+                Self::Siblings(mut rest, depth, upper) => {
+                    if let Some(form) = rest.next() {
+                        *state = std::mem::take(state).reset_read(&upper);
+                        stack.push(Self::Siblings(rest, depth, upper));
+                        stack.push(Self::Form(form, depth));
+                    } else {
+                        *state = std::mem::take(state).close_write(&upper);
+                    }
+                }
+                Self::Form(form, depth) => return Some((form, depth)),
+            }
+        }
+        None
+    }
+}
 
 /// A `def`/`defp`/`defmacro`/`defmacrop` called inside a module-body expression
 /// (`Enum.reduce`, `Enum.each`, `for` with `case`, etc.): expand its unquoted

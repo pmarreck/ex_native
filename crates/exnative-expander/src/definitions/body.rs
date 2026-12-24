@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use super::fragments::Pending;
 use super::payload::payload;
 use super::{
     Declaration, ExpandedModule, Implementation, exception, fragments, guards, protocol, specs,
@@ -331,6 +332,7 @@ fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
     Step::Nested(declaration, Box::new(captured))
 }
 
+// @big_o {"function":"exnative_expander::definitions::body::collect","id":"body_pending","n":"expanded forms including macro results","work":"pending form visits excluding expansion and scope copies","model":"O(n)"}
 fn collect(
     module: &str,
     body: &Term,
@@ -342,13 +344,13 @@ fn collect(
     // A macro can emit several declarations. Expand them one at a time
     // in the caller's evolving environment. In particular, use emits a
     // require followed by a call whose result can itself be a block.
-    let mut pending = vec![(body.clone(), 0)];
-    while let Some((mut item, depth)) = pending.pop() {
+    let mut pending = vec![Pending::Form(body.clone(), 0)];
+    while let Some((mut item, depth)) = Pending::next(&mut pending, &mut s) {
         if let Term::Tuple(parts) = &mut item
             && let [Term::Atom(op), _, Term::List { items, tail: None }] = parts.as_mut_slice()
             && op == "__block__"
         {
-            pending.extend(items.drain(..).rev().map(|form| (form, depth)));
+            pending.extend(items.drain(..).rev().map(|form| Pending::Form(form, depth)));
             continue;
         }
         let form = &item;
@@ -359,7 +361,7 @@ fn collect(
             if depth >= 256 {
                 return unsupported("more than 256 successive module macro expansions");
             }
-            pending.push((result, depth + 1));
+            pending.push(Pending::Form(result, depth + 1));
             continue;
         }
         if let Some(unwrapped) = macro_expand::unwrap_kernel_def(form, &e) {
