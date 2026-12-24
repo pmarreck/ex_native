@@ -19,6 +19,7 @@ mod ets;
 mod ets_projection;
 mod exception;
 mod exit_text;
+mod failure_site;
 mod file_handle;
 mod file_info;
 mod filelib_name;

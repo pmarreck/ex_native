@@ -1,5 +1,6 @@
+use super::failure_site::{FailureSite, failure_site};
 use crate::analysis::{
-    ExprKind, FunctionId, MatchFailure, Program, Projection, TypedExpr, actor_division_name,
+    ExprKind, FunctionId, MatchFailure, Program, TypedExpr, actor_division_name,
 };
 use crate::wire::DirectFloatFrame;
 use std::collections::{BTreeMap, BTreeSet};
@@ -182,62 +183,7 @@ fn collect_calls<'a>(
 }
 
 fn actor_failure(expression: &TypedExpr) -> bool {
-    actor_division_name(&expression.kind).is_some()
-        || expression.actor_timeout_failure_span().is_some()
-        || matches!(
-            &expression.kind,
-            ExprKind::Cond(_)
-                | ExprKind::BadFunction(_)
-                | ExprKind::ActorIdentityText(_, _)
-                | ExprKind::BadArity { .. }
-                | ExprKind::BadMap { .. }
-                | ExprKind::MapField { .. }
-                | ExprKind::MapGetRequired { .. }
-                | ExprKind::MapReplace(_)
-        )
-        || matches!(
-            &expression.kind,
-            ExprKind::MapHasKey {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::MapSize {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::ListLength {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::TupleSize {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::Project {
-                projection: Projection::ActorTupleElement { .. },
-                ..
-            } | ExprKind::DynamicTupleElement {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::BitSize {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::BinaryPart {
-                actor_arguments: Some(_),
-                ..
-            } | ExprKind::AtomToBinary {
-                actor_arguments: Some(_),
-                ..
-            }
-        )
-        || expression.kind.builtin_call().is_some()
-        || matches!(&expression.kind, ExprKind::DecodePacket(call) if call.actor_arguments.is_some())
-        || matches!(
-            &expression.kind,
-            ExprKind::MapPut {
-                require_present: true,
-                ..
-            }
-        )
-        || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
-            if matches!(failure, crate::analysis::MatchFailure::Function(_, Some(_), _) | crate::analysis::MatchFailure::Arithmetic(_))
-                || (failure.actor_exception().is_some() && !matches!(failure, crate::analysis::MatchFailure::WithElse(_))))
+    matches!(failure_site(expression), FailureSite::Frame)
 }
 
 fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {
