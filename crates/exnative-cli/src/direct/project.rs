@@ -1,5 +1,6 @@
 //! Load a local project without starting Mix or reading its build products.
 mod configuration;
+mod files;
 mod headers;
 mod manifest;
 mod resources;
@@ -361,7 +362,7 @@ pub(super) fn compile(
         }
     }
     runtime::prepare(&mut graph, &root, &mut out)?;
-    let loader = headers::project_resource_loader(path, &graph.paths);
+    let (loader, host) = files::project_resources(path, &graph.paths);
     let sources: Vec<_> = graph.units.iter().map(Unit::source).collect();
     let packages: Vec<(String, String, String)> = graph
         .paths
@@ -375,7 +376,7 @@ pub(super) fn compile(
         })
         .collect();
     let settings = settings.with_packages(packages);
-    let project = Project::prepare(lib, &sources, loader.clone(), settings)
+    let project = Project::prepare_with_host(lib, &sources, loader.clone(), settings, Some(host))
         .map_err(|e| stopped(source_path, e))?;
     let mut declared = BTreeMap::new();
     let mut expanded = vec![];

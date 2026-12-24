@@ -9,7 +9,7 @@ use exnative_syntax::term::Term;
 
 use crate::definitions::{Contract, Expansion, expand_in};
 use crate::library::Library;
-use crate::state::{Env, Exports, Loader};
+use crate::state::{Env, Exports, ExtraHost, Loader};
 use crate::{Expanded, unsupported};
 
 #[derive(Debug)]
@@ -26,6 +26,7 @@ pub struct Project {
     modules: BTreeMap<String, Module>,
     queries: Option<Rc<Queries>>,
     settings: Option<Rc<crate::settings::Settings>>,
+    host: Option<ExtraHost>,
 }
 
 /// Code.ensure_compiled may report a missing module only after
@@ -140,11 +141,23 @@ impl Project {
         loader: Loader,
         settings: crate::settings::Settings,
     ) -> Expanded<Self> {
+        Self::prepare_with_host(library, sources, loader, settings, None)
+    }
+
+    /// Give macros the same project resources in discovery and final expansion.
+    pub fn prepare_with_host(
+        library: &Library,
+        sources: &[Source<'_>],
+        loader: Loader,
+        settings: crate::settings::Settings,
+        host: Option<ExtraHost>,
+    ) -> Expanded<Self> {
         let settings = Rc::new(settings);
         let initial = settings.snapshot();
         let mut project = Self {
             discovering: true,
             settings: Some(settings.clone()),
+            host,
             ..Self::default()
         };
         let mut waiting: Vec<_> = sources.iter().collect();
@@ -274,6 +287,7 @@ impl Project {
         env.discovering = self.discovering;
         source.relative.clone_into(&mut env.relative_file);
         env.loader = Some(loader);
+        env.host = self.host.clone();
         env.library = library.clone();
         env.queries = self.queries.clone();
         env.settings = self.settings.clone();
@@ -321,6 +335,7 @@ impl Project {
             let mut env = Env::new(&provider.file);
             env.library = library.clone();
             env.loader = Some(loader.clone());
+            env.host = self.host.clone();
             env.settings = self.settings.clone();
             let compiled = self
                 .modules

@@ -2,14 +2,12 @@
 //! pinned OTP standard library headers embedded at compiler build time.
 //! Never search the host code path, a build directory or a sibling dependency.
 use super::{Graph, Term, utf8};
-use exnative_expander::state::Loader;
 use exnative_syntax::erlang::{Module, module_at};
 use std::{
     collections::BTreeMap,
     fs,
     io::ErrorKind,
     path::{Component, Path, PathBuf},
-    rc::Rc,
 };
 
 include!(concat!(env!("EXN_OTP_HEADERS"), "/headers.rs"));
@@ -37,45 +35,7 @@ fn normalize_otp_subpath(rest: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// Allow compile-time `File.read!/1` (e.g. `@external_resource` READMEs)
-/// and `Record.extract/2` (`otp_lib:` embedded OTP 28 headers) only for
-/// UTF-8 text files inside the project root, its loaded deps, or embedded OTP.
-pub(super) fn project_resource_loader(
-    root: &Path,
-    dep_paths: &BTreeMap<String, PathBuf>,
-) -> Loader {
-    let mut allowed: Vec<PathBuf> = Vec::with_capacity(dep_paths.len() + 1);
-    if let Ok(canon) = fs::canonicalize(root) {
-        allowed.push(canon);
-    }
-    for dir in dep_paths.values() {
-        if let Ok(canon) = fs::canonicalize(dir)
-            && !allowed.contains(&canon)
-        {
-            allowed.push(canon);
-        }
-    }
-    let root_dir = root.to_path_buf();
-    Loader(Rc::new(move |requested| {
-        if let Some(lib_path) = requested.strip_prefix("otp_lib:") {
-            let (app, rest) = lib_path.split_once('/')?;
-            return otp_header(app, rest).ok().flatten().map(|(_, text)| text);
-        }
-        let candidate = Path::new(requested);
-        let full = if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            root_dir.join(candidate)
-        };
-        let canon = fs::canonicalize(&full).ok()?;
-        if !allowed.iter().any(|base| canon.starts_with(base)) {
-            return None;
-        }
-        fs::read_to_string(&canon).ok()
-    }))
-}
-
-fn otp_header(app: &str, rest: &str) -> Result<Option<(String, String)>, String> {
+pub(super) fn otp_header(app: &str, rest: &str) -> Result<Option<(String, String)>, String> {
     let prefix = format!("{app}/");
     if !OTP_HEADERS
         .iter()

@@ -54,6 +54,7 @@ impl Host for Expansion {
             "Elixir.Module"
                 | "Elixir.Application"
                 | "Elixir.File"
+                | "Elixir.Path"
                 | "Elixir.Mix"
                 | "Elixir.Mix.Project"
                 | "Elixir.IO"
