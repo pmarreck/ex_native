@@ -608,7 +608,7 @@ impl Proof<'_> {
             | ExprKind::UnicodeNormalization { .. }
             | ExprKind::CompileBinaryPattern(..)
             | ExprKind::BinaryPatternNeedles { .. }
-            | ExprKind::BinaryFirstMatch(..)
+            | ExprKind::BinaryMatch(..)
             | ExprKind::StringMyersDifference(..)
             | ExprKind::JaroSimilarity { .. }
             | ExprKind::GraphemeRange { .. }

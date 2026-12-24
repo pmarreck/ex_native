@@ -82,6 +82,23 @@ profiling the existing workloads with the same checksums and CPU affinity:
   (440 MB scanned total), the `--release` native binary matched BEAM output
   in 0.376 s total CPU (0.375 s user, 0.001 s sys) versus 8.679 s total CPU
   (5.716 s user, 2.963 s sys) for precompiled BEAM.
+- With `[:global]`, these functions and `String.replace/3,4` get all matches from one
+  call (`runtime/binary_search.rs`), which also makes the parts or the new binary
+  (`runtime/binary_cut.rs`). Before, there was a call for each match. The search was
+  linear, but took only 5% of the instructions. Most of the others were for the result of
+  each call, for lists that were built and then reversed, and for `malloc`. Millions of
+  instructions in user mode for 160,000 matches in 960 kB, without the start of the
+  program:
+
+  | Function | Before, `--release` | Now | Before, `--fast` | Now | BEAM |
+  |---|---:|---:|---:|---:|---:|
+  | `:binary.matches/2` | 227 | 121 | 104 | 46 | 55 |
+  | `:binary.matches/2`, 2 patterns, 320,000 matches | 526 | 288 | 272 | 139 | 107 |
+  | `:binary.split/3` | 433 | 83 | 224 | 45 | 58 |
+  | `:binary.replace/4` | 644 | 35 | 339 | 30 | 292 |
+  | `String.replace/3` | 644 | 35 | 339 | 30 | 215 |
+
+  A function as the replacement, and `insert_replaced`, still take a step for each match.
 - Prime counting emits tagged integer operations for multiplication,
   remainder, and comparison in the trial division loop. Measure the cost of
   small-integer checks, promotion branches, and division in optimized code.

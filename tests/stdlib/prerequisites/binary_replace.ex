@@ -4,6 +4,70 @@ defmodule BinaryReplaceContract do
     raw_callbacks()
     messages()
     strings()
+    searches()
+    search_errors()
+  end
+
+  # Every way to search for all matches, with every combination of a few sources, patterns
+  # and scopes.
+  defp searches do
+    for source <- sources(), pattern <- patterns() do
+      IO.inspect({source, pattern, scoped(source, pattern)}, limit: :infinity)
+      inserted = :binary.replace(source, pattern, "[]", [:global, {:insert_replaced, 1}])
+      called = :binary.replace(source, pattern, fn match -> match <> match end, [:global])
+      IO.inspect({inserted, called, String.replace(source, pattern, "-")})
+    end
+  end
+
+  defp scoped(source, pattern) do
+    compiled = :binary.compile_pattern(pattern)
+    size = byte_size(source)
+    scopes = [{0, size}, {1, size - 1}, {size, -size}, {div(size, 2), 1}, {0, 0}]
+
+    for {offset, length} <- scopes, offset <= size, offset + length >= 0, offset + length <= size do
+      scope = {:scope, {offset, length}}
+
+      {:binary.matches(source, pattern, [scope]),
+       :binary.split(source, compiled, [:global, scope]), :binary.split(source, pattern, [scope]),
+       :binary.split(source, pattern, [:global, :trim, scope]),
+       :binary.split(source, pattern, [scope, :trim_all, :global]),
+       :binary.replace(source, compiled, "<>", [:global, scope]),
+       :binary.replace(source, pattern, "", [scope])}
+    end
+  end
+
+  defp search_errors do
+    for subject <- ["abc", 1, <<1::3>>],
+        pattern <- ["b", "", ["a", ""], ["a", 1], []],
+        options <- [[], [:x], [{:scope, {2, 5}}], [:global, {:scope, {2, 5}}]] do
+      IO.inspect({subject, pattern, options})
+      IO.puts(failure(fn -> :binary.match(subject, pattern, options) end))
+      IO.puts(failure(fn -> :binary.matches(subject, pattern, options) end))
+      IO.puts(failure(fn -> :binary.split(subject, pattern, options) end))
+      IO.puts(failure(fn -> :binary.replace(subject, pattern, "-", options) end))
+    end
+
+    IO.puts(failure(fn -> :binary.match("abc", "") end))
+    IO.puts(failure(fn -> :binary.matches("abc", ["a", ""]) end))
+    IO.puts(failure(fn -> :binary.split("abc", []) end))
+    IO.puts(failure(fn -> String.replace("abc", ["a", ""], "x") end))
+  end
+
+  defp failure(work) do
+    inspect(work.())
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  # One is part of another binary, and one is made in steps.
+  defp sources do
+    <<_, part::binary-size(6), _::binary>> = "xabcabcab"
+    steps = Enum.reduce(1..5, "", &(&2 <> <<?a + rem(&1 * &1, 3)>>))
+    ["", "a", "ab", "aaaaa", "abcabc", "cabbac\0é", part, steps]
+  end
+
+  defp patterns do
+    ["a", "ab", "aa", "abc", "é", ["a", "ab"], ["c", "bc", "abc"], ["b", "a", "c"], ["z"]]
   end
 
   def deprecated_option do

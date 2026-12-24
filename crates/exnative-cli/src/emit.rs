@@ -432,6 +432,7 @@ pub fn package(
     let unicode_normalization = capabilities.contains_key("unicode-normalization");
     let compiled_binary_pattern = capabilities.contains_key("compiled-binary-pattern");
     let binary_first_match = capabilities.contains_key("binary-first-match");
+    let binary_cut = capabilities.contains_key("binary-cut");
     let regex = program.uses_regex();
     let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
     let random = program.reachability.capabilities.contains_key("random");
@@ -597,6 +598,7 @@ pub fn package(
             || string_case
             || unicode_normalization
             || compiled_binary_pattern
+            || binary_cut
             || argv
             || join
             || formatting
@@ -1040,6 +1042,10 @@ pub fn package(
     }
     if binary_first_match {
         rust.push_str(include_str!("runtime/binary_search.rs"));
+        rust.push('\n');
+    }
+    if binary_cut {
+        rust.push_str(include_str!("runtime/binary_cut.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -5207,7 +5213,7 @@ fn expression<'a>(
                 "; let (Some(_tag), Some(_reference)) = ({tag}, {reference}) else {{ return Err(invalid_binary_pattern(2)); }};
                  _reference.needles(_tag)? }}").unwrap();
         }
-        ExprKind::BinaryFirstMatch(call) => {
+        ExprKind::BinaryMatch(call) => {
             rust.push_str("{ let _subject_arg = ");
             expression(&call.args[0], indices, rust, line, mappings, representation);
             rust.push_str("; let _patterns_arg = ");
@@ -5216,7 +5222,11 @@ fn expression<'a>(
             expression(&call.args[2], indices, rust, line, mappings, representation);
             rust.push_str("; let _finish_arg = ");
             expression(&call.args[3], indices, rust, line, mappings, representation);
-            let body = binary_search::first_match(call, expr.ty, representation);
+            if let Some(replacement) = call.args.get(4) {
+                rust.push_str("; let _replacement_arg = ");
+                expression(replacement, indices, rust, line, mappings, representation);
+            }
+            let body = binary_search::binary_match(call, expr.ty, representation);
             write!(rust, "; {body} }}").unwrap();
         }
         ExprKind::UnicodeConversion(call) => {

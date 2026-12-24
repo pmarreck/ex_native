@@ -44,8 +44,7 @@ defmodule ExNative.Native.StringReplace do
   defp replace_with(subject, pattern, replacement, options) do
     case Keyword.get(options, :insert_replaced) do
       insert when insert === nil or insert === false ->
-        hits = match_positions(subject, pattern, Keyword.get(options, :global, true))
-        ExNative.Native.ErlangBinary.replace_matches(subject, hits, replacement)
+        replace_hits(subject, pattern, replacement, Keyword.get(options, :global, true))
 
       insert ->
         IO.puts(
@@ -60,16 +59,20 @@ defmodule ExNative.Native.StringReplace do
     end
   end
 
-  defp match_positions(subject, pattern, nil), do: match_positions(subject, pattern, false)
-
-  defp match_positions(subject, pattern, false) do
+  defp replace_hits(subject, pattern, replacement, global) when global === nil or global === false do
     case :binary.match(subject, pattern) do
-      :nomatch -> []
-      position -> [position]
+      :nomatch -> subject
+      hit -> ExNative.Native.ErlangBinary.replace_matches(subject, [hit], replacement)
     end
   end
 
-  defp match_positions(subject, pattern, _global), do: :binary.matches(subject, pattern)
+  defp replace_hits(subject, pattern, replacement, _global) when is_binary(replacement),
+    do: :binary.replace(subject, pattern, replacement, [:global])
+
+  defp replace_hits(subject, pattern, replacement, _global) do
+    hits = :binary.matches(subject, pattern)
+    ExNative.Native.ErlangBinary.replace_matches(subject, hits, replacement)
+  end
 
   defp between_graphemes([], _replacement, reversed),
     do: :erlang.iolist_to_binary(:lists.reverse(reversed))

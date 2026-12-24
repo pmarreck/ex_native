@@ -220,3 +220,34 @@ fn maximal_suffix(needle: &[u8], reverse: bool) -> (usize, usize) {
     }
     (left, period)
 }
+
+// All matches from left to right that do not overlap. Each search starts after the match
+// before it, so this reads the haystack once.
+fn binary_all_matches(
+    haystack: &[u8],
+    needles: &[&[u8]],
+    start: usize,
+    finish: usize,
+) -> Vec<(usize, usize)> {
+    all_matches(start, |from| {
+        binary_first_match(haystack, needles, from, finish)
+    })
+}
+
+fn binary_all_matches_single(
+    haystack: &[u8],
+    needle: &[u8],
+    start: usize,
+    finish: usize,
+) -> Vec<(usize, usize)> {
+    all_matches(start, |from| {
+        binary_first_match_single(haystack, needle, from, finish)
+    })
+}
+
+fn all_matches(
+    start: usize,
+    next: impl Fn(usize) -> Option<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    std::iter::successors(next(start), |(at, length)| next(at + length)).collect()
+}

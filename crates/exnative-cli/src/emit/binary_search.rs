@@ -1,13 +1,14 @@
 use super::{Representation, Shape, Type};
-use crate::analysis::BinaryFirstMatchCall;
+use crate::analysis::{BinaryMatchCall, BinaryMatchKind};
 use crate::shapes::Repr;
 use std::fmt::Write as _;
 
-pub(super) fn first_match(
-    call: &BinaryFirstMatchCall,
+pub(super) fn binary_match(
+    call: &BinaryMatchCall,
     result_ty: Type,
     representation: Representation<'_>,
 ) -> String {
+    let all = call.kind != BinaryMatchKind::First;
     let subject = representation.project_operand("_subject_arg", call.args[0].ty, Type::Binary);
     let start = representation.project_operand("_start_arg", call.args[2].ty, Type::Integer);
     let finish = representation.project_operand("_finish_arg", call.args[3].ty, Type::Integer);
@@ -32,19 +33,37 @@ pub(super) fn first_match(
         }"
     };
 
-    let search = match_patterns("_patterns_arg", call.args[1].ty, representation);
+    let search = match_patterns("_patterns_arg", call.args[1].ty, all, representation);
 
     let tuple_expr = if representation.bigint {
         "crate::ExnShared::new((Integer::from_usize(_offset), Integer::from_usize(_length),))"
     } else {
         "crate::ExnShared::new((_offset as i64, _length as i64,))"
     };
-    let found = representation
-        .shapes
-        .convert(tuple_expr, call.match_tuple, result_ty);
-    let nomatch = representation
-        .shapes
-        .convert("\"nomatch\"", Type::ATOM, result_ty);
+    let missing = if all { "Vec::new()" } else { "None" };
+    let shapes = representation.shapes;
+    let result = match call.kind {
+        BinaryMatchKind::First => {
+            let found = shapes.convert(tuple_expr, call.match_tuple, result_ty);
+            let nomatch = shapes.convert("\"nomatch\"", Type::ATOM, result_ty);
+            format!("match _found {{ Some((_offset, _length)) => {found}, None => {nomatch}, }}")
+        }
+        BinaryMatchKind::All => {
+            format!("List::from_values(_found.into_iter().map(|(_offset, _length)| {tuple_expr}))")
+        }
+        BinaryMatchKind::Split => "binary_split_at(&_subject_bin, &_found)".into(),
+        BinaryMatchKind::Replace => {
+            let operand = &call.args[4];
+            let replacement =
+                representation.project_operand("_replacement_arg", operand.ty, Type::Binary);
+            format!(
+                "let Some(_replacement) = ({replacement}) else {{ \
+                    return Err(RuntimeError::BifArgument(\"\")); \
+                }}; \
+                binary_replace_at(&_subject_bin, &_found, _replacement.as_bytes())"
+            )
+        }
+    };
 
     format!(
         "let (Some(_subject_bin), Some(_start_val), Some(_finish_val)) = ({subject}, {start}, {finish}) else {{ \
@@ -54,20 +73,26 @@ pub(super) fn first_match(
             let _subject: &[u8] = {subject_bytes}; \
             {search} \
         }} else {{ \
-            None \
+            {missing} \
         }}; \
-        match _found {{ \
-            Some((_offset, _length)) => {found}, \
-            None => {nomatch}, \
-        }}"
+        {result}"
     )
 }
 
-fn match_patterns(value: &str, ty: Type, representation: Representation<'_>) -> String {
+fn match_patterns(value: &str, ty: Type, all: bool, representation: Representation<'_>) -> String {
+    let (search, search_single, missing) = if all {
+        (
+            "binary_all_matches",
+            "binary_all_matches_single",
+            "Vec::new()",
+        )
+    } else {
+        ("binary_first_match", "binary_first_match_single", "None")
+    };
     if let (Repr::Shape(id), Some(Shape::Union(members))) = representation.shapes.layout(ty) {
         let mut result = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
-            let branch = match_patterns("_pattern_member", member, representation);
+            let branch = match_patterns("_pattern_member", member, all, representation);
             write!(result, "Shape{id}::V{index}(_pattern_member) => {branch}, ").unwrap();
         }
         result.push('}');
@@ -86,16 +111,16 @@ fn match_patterns(value: &str, ty: Type, representation: Representation<'_>) -> 
         } else {
             value.to_owned()
         };
-        return format!("binary_first_match_single(_subject, {single_bytes}, _start, _finish)");
+        return format!("{search_single}(_subject, {single_bytes}, _start, _finish)");
     }
 
     match representation.shapes.list_element(ty) {
-        Some(None) => "None".into(),
+        Some(None) => missing.into(),
         Some(Some(Type::Binary)) => format!(
             "{{ \
                 if {value}.len() == 1 {{ \
                     let _needle = {value}.first().expect(\"checked single pattern\"); \
-                    binary_first_match_single(_subject, {bytes}, _start, _finish) \
+                    {search_single}(_subject, {bytes}, _start, _finish) \
                 }} else {{ \
                     let mut _stack: [&[u8]; 8] = [&[]; 8]; \
                     if {value}.len() <= _stack.len() {{ \
@@ -104,10 +129,10 @@ fn match_patterns(value: &str, ty: Type, representation: Representation<'_>) -> 
                             _stack[_count] = {bytes}; \
                             _count += 1; \
                         }} \
-                        binary_first_match(_subject, &_stack[.._count], _start, _finish) \
+                        {search}(_subject, &_stack[.._count], _start, _finish) \
                     }} else {{ \
                         let _needles: Vec<&[u8]> = {value}.iter().map(|_needle| {bytes}).collect(); \
-                        binary_first_match(_subject, &_needles, _start, _finish) \
+                        {search}(_subject, &_needles, _start, _finish) \
                     }} \
                 }} \
             }}"
@@ -125,11 +150,11 @@ fn match_patterns(value: &str, ty: Type, representation: Representation<'_>) -> 
                     "{{ \
                         let mut _owned: Vec<Binary> = Vec::with_capacity({value}.len()); \
                         for _raw_needle in {value}.iter() {{ \
-                            let Some(_bin) = {item} else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
+                            let Some(_bin) = ({item}) else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
                             _owned.push(_bin); \
                         }} \
                         let _needles: Vec<&[u8]> = _owned.iter().map(|_bin| _bin.as_bytes()).collect(); \
-                        binary_first_match(_subject, &_needles, _start, _finish) \
+                        {search}(_subject, &_needles, _start, _finish) \
                     }}"
                 )
             } else {
@@ -137,10 +162,10 @@ fn match_patterns(value: &str, ty: Type, representation: Representation<'_>) -> 
                     "{{ \
                         let mut _needles: Vec<&[u8]> = Vec::with_capacity({value}.len()); \
                         for _raw_needle in {value}.iter() {{ \
-                            let Some(_bin) = {item} else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
+                            let Some(_bin) = ({item}) else {{ return Err(RuntimeError::BifArgument(\"\")); }}; \
                             _needles.push(_bin); \
                         }} \
-                        binary_first_match(_subject, &_needles, _start, _finish) \
+                        {search}(_subject, &_needles, _start, _finish) \
                     }}"
                 )
             }
@@ -177,6 +202,21 @@ mod tests {
             }
         }
         None
+    }
+
+    fn naive_all_matches(
+        haystack: &[u8],
+        needles: &[&[u8]],
+        start: usize,
+        finish: usize,
+    ) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        let mut from = start;
+        while let Some((at, length)) = naive_first_match(haystack, needles, from, finish) {
+            found.push((at, length));
+            from = at + length;
+        }
+        found
     }
 
     struct Lcg(u64);
@@ -269,6 +309,13 @@ mod tests {
             let got = binary_first_match(&haystack, &needles, start, finish);
             let expected = naive_first_match(&haystack, &needles, start, finish);
             assert_eq!(got, expected, "case {case} failed");
+
+            let all = binary_all_matches(&haystack, &needles, start, finish);
+            let expected = naive_all_matches(&haystack, &needles, start, finish);
+            assert_eq!(all, expected, "all matches of case {case} failed");
+            let single = binary_all_matches_single(&haystack, needles[0], start, finish);
+            let expected = naive_all_matches(&haystack, &needles[..1], start, finish);
+            assert_eq!(single, expected, "all single matches of case {case} failed");
 
             let single_got = binary_first_match_single(&haystack, needles[0], start, finish);
             let single_expected = naive_first_match(&haystack, &[needles[0]], start, finish);

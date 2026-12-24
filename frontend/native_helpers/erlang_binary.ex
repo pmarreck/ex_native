@@ -5,8 +5,12 @@ defmodule ExNative.Native.ErlangBinary do
   import ExNative.Frontend.KernelConditionals, only: [and: 2, if: 2, or: 2]
 
   @moduledoc false
+  @invalid_options "  * 3rd argument: invalid options\n"
   @compile {:no_warn_undefined, {:exnative_bif, :binary_pattern_needles, 2}}
   @compile {:no_warn_undefined, {:exnative_bif, :binary_first_match, 4}}
+  @compile {:no_warn_undefined, {:exnative_bif, :binary_all_matches, 4}}
+  @compile {:no_warn_undefined, {:exnative_bif, :binary_split_all, 4}}
+  @compile {:no_warn_undefined, {:exnative_bif, :binary_replace_all, 5}}
   @compile {:no_warn_undefined, {:exnative_bif, :argument_error, 1}}
 
   def at(binary, index)
@@ -162,47 +166,67 @@ defmodule ExNative.Native.ErlangBinary do
 
   def match(binary, pattern), do: match(binary, pattern, [])
 
-  def match(binary, pattern, options) when is_binary(binary) do
-    alternatives = alternatives(pattern)
+  def match(binary, pattern, options) do
     size = byte_size(binary)
     {start, finish} = bounds(options, size, {0, size})
-    first_match(binary, alternatives, start, finish)
+    first_match(binary, alternatives(pattern), start, finish)
+  catch
+    _, _ -> search_error(binary, pattern, scope_error(options))
   end
-
-  def match(_, _, _), do: :erlang.error(:badarg)
 
   def matches(binary, pattern), do: matches(binary, pattern, [])
 
-  def matches(binary, pattern, options) when is_binary(binary) do
-    alternatives = alternatives(pattern)
+  def matches(binary, pattern, options) do
     size = byte_size(binary)
     {start, finish} = bounds(options, size, {0, size})
-    all_matches(binary, alternatives, start, finish, [])
+    :exnative_bif.binary_all_matches(binary, alternatives(pattern), start, finish)
+  catch
+    _, _ -> search_error(binary, pattern, scope_error(options))
   end
-
-  def matches(_, _, _), do: :erlang.error(:badarg)
 
   def split(binary, pattern), do: split(binary, pattern, [])
 
-  def split(binary, pattern, options) when is_binary(binary) and is_list(options) do
+  def split(binary, pattern, options) do
+    split_parts(binary, pattern, options)
+  catch
+    _, _ -> search_error(binary, pattern, @invalid_options)
+  end
+
+  defp split_parts(binary, pattern, options) when is_binary(binary) and is_list(options) do
     alternatives = alternatives(pattern)
     size = byte_size(binary)
     {{start, finish}, global, trim} = split_options(options, size, {{0, size}, false, :keep})
 
-    positions =
+    parts =
       if global do
-        all_matches(binary, alternatives, start, finish, [])
+        :exnative_bif.binary_split_all(binary, alternatives, start, finish)
       else
         case first_match(binary, alternatives, start, finish) do
-          :nomatch -> []
-          position -> [position]
+          :nomatch -> [binary]
+          {offset, length} -> halves(binary, offset, offset + length)
         end
       end
 
-    segments(binary, positions, 0, trim, [])
+    trimmed(parts, trim)
   end
 
-  def split(_, _, _), do: :erlang.error(:badarg)
+  # OTP names the options only if the other arguments are right.
+  defp search_error(subject, pattern, options) do
+    details = :erlang.iolist_to_binary([subject_error(subject), pattern_error(pattern)])
+    :exnative_bif.argument_error(if details === "", do: options, else: details)
+  end
+
+  defp scope_error([{:scope, {start, length}}]) when is_integer(start) and is_integer(length),
+    do: "  * 3rd argument: specified part is not wholly inside binary\n"
+
+  defp scope_error(_), do: @invalid_options
+
+  defp subject_error(subject) when is_binary(subject), do: ""
+
+  defp subject_error(subject) when is_bitstring(subject),
+    do: "  * 1st argument: is a bitstring (expected a binary)\n"
+
+  defp subject_error(_), do: "  * 1st argument: not a binary\n"
 
   def replace(binary, pattern, replacement),
     do: replace_checked(binary, pattern, replacement, [], false)
@@ -214,24 +238,34 @@ defmodule ExNative.Native.ErlangBinary do
     if not (is_binary(replacement) or is_function(replacement, 1)), do: :erlang.error(:badarg)
     {scope, global, insert} = replacement_options(options, {[], false, []})
 
-    hits =
-      if global do
-        matches(binary, pattern, scope)
-      else
-        case match(binary, pattern, scope) do
-          :nomatch -> []
-          position -> [position]
+    if global and insert === [] and is_binary(replacement) do
+      replace_all(binary, pattern, replacement, scope)
+    else
+      hits =
+        if global do
+          matches(binary, pattern, scope)
+        else
+          case match(binary, pattern, scope) do
+            :nomatch -> []
+            position -> [position]
+          end
         end
-      end
 
-    replace_hits(binary, hits, replacement, insert)
+      replace_hits(binary, hits, replacement, insert)
+    end
   catch
     :throw, :badopt -> replacement_error(binary, pattern, replacement, include_options, true)
     _, _ -> replacement_error(binary, pattern, replacement, include_options, false)
   end
 
+  defp replace_all(binary, pattern, replacement, scope) when is_binary(binary) do
+    size = byte_size(binary)
+    {start, finish} = bounds(scope, size, {0, size})
+    :exnative_bif.binary_replace_all(binary, alternatives(pattern), start, finish, replacement)
+  end
+
   defp replacement_error(subject, pattern, replacement, include_options, bad_option) do
-    first = if is_binary(subject), do: "", else: "  * 1st argument: not a binary\n"
+    first = subject_error(subject)
     second = pattern_error(pattern)
     third =
       if is_binary(replacement) or is_function(replacement, 1),
@@ -385,19 +419,16 @@ defmodule ExNative.Native.ErlangBinary do
   defp split_options([_ | _], _, _), do: :erlang.error(:badarg)
   defp split_options(_tail, _size, state), do: state
 
-  defp segments(binary, [], from, trim, reversed) do
-    last = :erlang.binary_part(binary, from, byte_size(binary) - from)
-    parts = add_segment(last, trim, reversed)
-    if trim == :trailing, do: :lists.reverse(drop_empty(parts)), else: :lists.reverse(parts)
+  defp halves(binary, ending, start) do
+    [
+      :erlang.binary_part(binary, 0, ending),
+      :erlang.binary_part(binary, start, byte_size(binary) - start)
+    ]
   end
 
-  defp segments(binary, [{offset, length} | positions], from, trim, reversed) do
-    part = :erlang.binary_part(binary, from, offset - from)
-    segments(binary, positions, offset + length, trim, add_segment(part, trim, reversed))
-  end
-
-  defp add_segment(<<>>, :all, reversed), do: reversed
-  defp add_segment(part, _trim, reversed), do: [part | reversed]
+  defp trimmed(parts, :keep), do: parts
+  defp trimmed(parts, :all), do: for(part <- parts, part !== <<>>, do: part)
+  defp trimmed(parts, :trailing), do: :lists.reverse(drop_empty(:lists.reverse(parts)))
 
   defp drop_empty([<<>> | rest]), do: drop_empty(rest)
   defp drop_empty(rest), do: rest
@@ -406,12 +437,4 @@ defmodule ExNative.Native.ErlangBinary do
 
   defp first_match(binary, patterns, start, finish),
     do: :exnative_bif.binary_first_match(binary, patterns, start, finish)
-
-  defp all_matches(binary, patterns, start, finish, reversed) do
-    case first_match(binary, patterns, start, finish) do
-      :nomatch -> :lists.reverse(reversed)
-      {offset, length} = part when is_integer(offset) and is_integer(length) ->
-        all_matches(binary, patterns, offset + length, finish, [part | reversed])
-    end
-  end
 end

@@ -1968,8 +1968,8 @@ ffi	instructions	2303861343	2303864218	exnative-0.1.0/bin/exn check callbacks.ex
 ffi	instructions	2751579081	2751578068	exnative-0.1.0/bin/exn check callbacks.ex --actor --entry NativeCCallback.main/0 --diagnostics json
 ffi	backstop	120	-	ten times the longest command, 2 s: exnative-0.1.0/bin/exn check scalars.ex --native --entry NativeCScalars.conflict/0 --diagnostics json
 binary-pieces	instructions	4108576620	4108887027	elixir -r binary-pieces/operations.ex -e NativeBinaryOperations.main() -- 400 1 2 3 4
-binary-pieces	instructions	2154426453	2602306582	exnative-application-0.0.0 400 1 2 3 4
-binary-pieces	instructions	2192348419	2639202770	exnative-application-0.0.0 400 1 2 3 4
+binary-pieces	instructions	1682776568	1765026493	exnative-application-0.0.0 400 1 2 3 4
+binary-pieces	instructions	1718662438	1801570101	exnative-application-0.0.0 400 1 2 3 4
 binary-pieces	instructions	30448498	30471360	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 collect 2000
 binary-pieces	instructions	101612378	101701302	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 collect 8000
 binary-pieces	instructions	31870138	31892979	env EXN_WORKER_THREADS=1 exnative-application-0.0.0 header 2000
