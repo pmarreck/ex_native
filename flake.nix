@@ -8806,7 +8806,7 @@
         nativeBuildInputs = [ independentCompiler ];
         ERL_FLAGS = "+S 2:2";
       } ''
-        exnative emit-rust ${./examples/actor-lifecycle.ex} --entry ExNativeActorLifecycle.main/0 --actor --out-dir "$out"
+        exnative emit-rust ${./tests/m8/release-panic.ex} --entry NativeReleasePanic.main/0 --actor --out-dir "$out"
         substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn source_main() ->'
         printf '\n' >> "$out/src/main.rs"
         cat ${./tests/m8/release-panic.rs} >> "$out/src/main.rs"

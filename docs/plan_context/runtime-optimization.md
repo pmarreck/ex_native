@@ -912,3 +912,14 @@ client stack, so both parts live together in `runtime/server_client.rs`.
 The independent Erlang functions check compares 43 termination reports
 against pinned Elixir at each of one, two and four workers. The separate
 mailbox check exercises the protocol without a generated client.
+
+## Unused runtime code
+
+Runtime files enter a generated program as a whole. A last pass
+(`emit/prune.rs`) then leaves out the items that nothing mentions:
+functions, types, constants, macros and a type's own methods. It starts at
+`main` and follows names without scopes, so it can keep too much. An item
+that it wrongly left out would fail the Rust build. A trait counts as used
+when one of its method names is mentioned, and an impl stays with the types
+and traits in its header. Tests that append Rust code to a generated program
+need an Elixir program that uses the same runtime functions.

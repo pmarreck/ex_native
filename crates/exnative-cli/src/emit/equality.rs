@@ -27,11 +27,6 @@ enum State {
     Never,
 }
 
-struct Function {
-    source: String,
-    uses: Vec<Key>,
-}
-
 /// The comparison functions of a program. Pairs of types that are never
 /// equal get no function: a union compared with a union asks for every
 /// pair of members, and nearly all of those pairs are unequal by type.
@@ -40,10 +35,6 @@ pub(super) struct Equality {
     pub source: String,
     pub mixed_numeric: bool,
     states: BTreeMap<Key, State>,
-    functions: BTreeMap<Key, Function>,
-    /// The functions that the body being written calls, or outside of any
-    /// body the ones that the program calls.
-    uses: Vec<Key>,
 }
 
 impl Equality {
@@ -84,20 +75,7 @@ impl Equality {
                 }
             });
         }
-        equality.write_used();
         equality
-    }
-
-    /// A field that is never equal decides its tuple after the functions
-    /// of earlier fields exist. Write only what the program can call.
-    fn write_used(&mut self) {
-        let mut pending = std::mem::take(&mut self.uses);
-        while let Some(key) = pending.pop() {
-            if let Some(function) = self.functions.remove(&key) {
-                self.source.push_str(&function.source);
-                pending.extend(function.uses);
-            }
-        }
     }
 
     /// The name of a function that exists even if it only returns false,
@@ -112,9 +90,8 @@ impl Equality {
         let shapes = representation.shapes;
         let key = (exact, shapes.repr(left), shapes.repr(right));
         if !self.may_equal(exact, left, right, representation) {
-            self.define(key, "false", Vec::new(), left, right, representation);
+            self.define(key, "false", left, right, representation);
         }
-        self.uses.push(key);
         function_name(exact, key.1, key.2)
     }
 
@@ -146,24 +123,16 @@ impl Equality {
         match self.states.get_mut(&key) {
             Some(State::Open { called }) => {
                 *called = true;
-                self.uses.push(key);
                 return true;
             }
-            Some(State::Function) => {
-                self.uses.push(key);
-                return true;
-            }
-            Some(State::Never) => return false,
+            Some(state) => return *state == State::Function,
             None => self.states.insert(key, State::Open { called: false }),
         };
-        let outer = std::mem::take(&mut self.uses);
         let test = self.test(exact, left, right, representation);
-        let uses = std::mem::replace(&mut self.uses, outer);
         let called = self.states[&key] == State::Open { called: true };
         match test.as_deref().or(called.then_some("false")) {
             Some(test) => {
-                self.define(key, test, uses, left, right, representation);
-                self.uses.push(key);
+                self.define(key, test, left, right, representation);
                 true
             }
             None => {
@@ -177,19 +146,19 @@ impl Equality {
         &mut self,
         key: Key,
         test: &str,
-        uses: Vec<Key>,
         left: Type,
         right: Type,
         representation: Representation<'_>,
     ) {
-        let source = format!(
-            "fn {}(_left: &{}, _right: &{}) -> bool {{ {test} }}\n\n",
+        self.states.insert(key, State::Function);
+        writeln!(
+            self.source,
+            "fn {}(_left: &{}, _right: &{}) -> bool {{ {test} }}\n",
             function_name(key.0, key.1, key.2),
             representation.rust_type(left),
             representation.rust_type(right)
-        );
-        self.states.insert(key, State::Function);
-        self.functions.insert(key, Function { source, uses });
+        )
+        .unwrap();
     }
 
     fn test(

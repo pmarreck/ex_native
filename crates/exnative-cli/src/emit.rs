@@ -51,6 +51,7 @@ mod process_monitor;
 mod process_names;
 mod process_spawn;
 mod process_timer;
+mod prune;
 mod raw_grapheme;
 mod references;
 mod regex_raw;
@@ -1964,6 +1965,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             mapping.generated_line += added_lines;
         }
     }
+    prune::apply(&mut rust, &mut mappings);
 
     let mut reachability = Cow::Borrowed(&program.reachability);
     if small_allocator {

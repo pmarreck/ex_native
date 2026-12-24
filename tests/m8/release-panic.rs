@@ -1,5 +1,7 @@
 fn main() {
-    use actor_runtime::{Actor, ActorId, ActorReference, Deadline, run_actors};
+    use actor_runtime::{
+        Actor, ActorId, ActorReference, Deadline, RootOutcome, run_actor_application,
+    };
     use std::{
         future::Future,
         pin::Pin,
@@ -66,7 +68,7 @@ fn main() {
 
     let cleaned = Arc::new(AtomicBool::new(false));
     let shutdown = Arc::clone(&cleaned);
-    run_actors(|root| async move {
+    let outcome = run_actor_application(|root: Actor<Notification>| async move {
         let parent = root.pid();
         let sibling = root
             .spawn(move |child| async move {
@@ -125,6 +127,7 @@ fn main() {
         ready.await.unwrap();
     })
     .unwrap();
+    assert!(matches!(outcome, RootOutcome::Completed(())));
     assert!(cleaned.load(Ordering::Relaxed));
     println!("actor panic isolated");
 }

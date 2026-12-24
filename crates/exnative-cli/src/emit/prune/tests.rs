@@ -1,0 +1,130 @@
+use super::*;
+use crate::diagnostic::Span;
+
+/// What is left of a program, without line breaks.
+fn kept(source: &str) -> String {
+    let mut rust = source.to_owned();
+    apply(&mut rust, &mut Vec::new());
+    rust.split('\n').collect::<Vec<_>>().join(" ").trim().into()
+}
+
+#[test]
+fn keeps_what_main_reaches() {
+    let source = "fn main() { a(); }\nfn a() { b::<C>(LIMIT) }\nfn b<T>(_: u8) {}\nfn unused() { also_unused() }\nfn also_unused() {}\nstruct C;\nconst LIMIT: u8 = 1;\nstatic OTHER: [u8; 2] = [1; 2];\n";
+    assert_eq!(
+        kept(source),
+        "fn main() { a(); } fn a() { b::<C>(LIMIT) } fn b<T>(_: u8) {} struct C; const LIMIT: u8 = 1;"
+    );
+}
+
+#[test]
+fn a_trait_is_used_through_its_methods() {
+    let source = "trait Named { fn name(&self); }\nimpl Named for u8 { fn name(&self) {} }\ntrait Idle { fn idle(&self); }\nimpl Idle for u8 { fn idle(&self) {} }\nfn main() { 1_u8.name() }";
+    assert_eq!(
+        kept(source),
+        "trait Named { fn name(&self); } impl Named for u8 { fn name(&self) {} } fn main() { 1_u8.name() }"
+    );
+}
+
+#[test]
+fn an_impl_needs_every_own_type_of_its_header() {
+    let source = "struct Used;\nstruct Failure;\nimpl From<Failure> for Used { fn from(_: Failure) -> Self { Used } }\nimpl Drop for Used { fn drop(&mut self) { log() } }\nfn log() {}\nfn main() { let _ = Used; }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Drop for Used { fn drop(&mut self) { log() } } fn log() {} fn main() { let _ = Used; }"
+    );
+}
+
+#[test]
+fn an_own_type_does_not_hide_a_library_trait() {
+    // The path decides that the impl stays. The type with the same name
+    // stays as well, because names have no scopes here.
+    let source = "struct Used;\nstruct Error;\nimpl std::error::Error for Used {}\nfn main() { let _ = Used; }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}
+
+#[test]
+fn own_functions_need_a_mention_and_their_type() {
+    let source = "struct Used(u8);\nimpl Used {\n    const ONE: u8 = 1;\n    fn new() -> Self { Self(Self::ONE) }\n    /// Not called.\n    fn idle(&self) { only_idle() }\n    fn late(&self) {}\n}\nfn only_idle() {}\nstruct Idle;\nimpl Idle { fn new() -> Self { Idle } }\nstruct Late;\nimpl Late { fn go(&self) {} }\nimpl Iterator for Used { type Item = u8; fn next(&mut self) -> Option<u8> { None } }\nfn main() { x.go(); let y = Used::new(); y.late(); let _ = Late; }";
+    assert_eq!(
+        kept(source),
+        "struct Used(u8); impl Used {     const ONE: u8 = 1;     fn new() -> Self { Self(Self::ONE) }     fn late(&self) {} } struct Late; impl Late { fn go(&self) {} } impl Iterator for Used { type Item = u8; fn next(&mut self) -> Option<u8> { None } } fn main() { x.go(); let y = Used::new(); y.late(); let _ = Late; }"
+    );
+}
+
+#[test]
+fn an_impl_for_an_alias_stays() {
+    // Values can have the aliased type without mentioning the alias.
+    let source = "type Pair = (u8, u8);\ntrait Order { fn order(&self); }\nimpl Order for Pair { fn order(&self) {} }\nfn main() { (1, 2).order() }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}
+
+#[test]
+fn modules_are_searched_and_test_modules_dropped() {
+    let source = "mod runtime {\nuse super::*;\npub(crate) async fn go() {}\npub fn idle() {}\n#[cfg(test)]\nmod tests {\n#[test]\nfn idle() {}\n}\n}\nfn main() { runtime::go(); }";
+    assert_eq!(
+        kept(source),
+        "mod runtime { use super::*; pub(crate) async fn go() {} } fn main() { runtime::go(); }"
+    );
+}
+
+#[test]
+fn literals_and_comments_hide_nothing() {
+    let source = r###"fn main() { let _ = ('{', '\'', '"', b'}', "} fn x() {", r#"" } "#, 'a'..='z'); 'exit: loop { break 'exit } } /* } /* { */ */ // }
+fn unused(_: &'static str) -> [u8; 2] { [b'{'; 2] }
+macro_rules! unused_macro { () => { fn hidden() {} } }
+const SHOWN: u8 = 1;
+fn shown() { println!("{SHOWN} {{HIDDEN}} {}", 1) }
+const HIDDEN: u8 = 1;
+tokio::task_local! { static PATH: u8 = shown(); }"###;
+    let left = kept(source);
+    assert!(!left.contains("fn unused") && !left.contains("unused_macro"));
+    assert!(left.contains("const SHOWN") && left.contains("break 'exit } }"));
+}
+
+#[test]
+fn exported_functions_and_inner_attributes_stay() {
+    let source = "#![recursion_limit = \"256\"]\n#[unsafe(no_mangle)]\npub extern \"C\" fn entry() {}\nunsafe extern \"C\" { fn outside(); }\n#[inline(never)]\nunsafe fn idle() {}\nfn main() {}";
+    let left = kept(source);
+    assert!(left.contains("fn entry") && left.contains("recursion_limit"));
+    assert!(left.contains("fn outside") && !left.contains("idle") && !left.contains("inline"));
+}
+
+#[test]
+fn a_comment_goes_with_its_item_and_a_notice_stays() {
+    let source = "// SPDX-License-Identifier: Apache-2.0\n\n/// About the function,\n/// in two lines.\nfn unused() {}\n\nfn main() {} // the start\n// About the constant.\nconst UNUSED: u8 = 1;\n";
+    assert_eq!(
+        kept(source),
+        "// SPDX-License-Identifier: Apache-2.0  fn main() {} // the start"
+    );
+}
+
+#[test]
+fn the_source_map_follows_its_lines() {
+    let source =
+        "fn unused() {\n}\n\nfn main() {\n    used();\n}\nfn idle() {}\nfn used() {\n    1;\n}\n";
+    let span = Span {
+        file: String::new(),
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let mut mappings: Vec<_> = (1..=10)
+        .map(|generated_line| Mapping {
+            generated_line,
+            node: "",
+            source: &span,
+        })
+        .collect();
+    let mut rust = source.to_owned();
+    apply(&mut rust, &mut mappings);
+    let old: Vec<_> = source.lines().collect();
+    let new: Vec<_> = rust.lines().collect();
+    let lines: Vec<_> = mappings
+        .iter()
+        .map(|mapping| new[mapping.generated_line - 1])
+        .collect();
+    assert_eq!(lines, [old[3], old[4], old[5], old[7], old[8], old[9]]);
+    assert_eq!(lines, new);
+}
