@@ -16,8 +16,12 @@ fn badkey<T>(key: &Value) -> Evaluated<T> {
     error(Value::tuple(vec![Value::atom("badkey"), key.clone()]))
 }
 
-/// A map's entries, in the order Erlang goes through them.
-fn ordered(entries: &[(Value, Value)]) -> Evaluated<&[(Value, Value)]> {
+/// A map's entries, in the order Erlang goes through them (or deterministic
+/// term order when enabled for independent compilation).
+fn ordered(entries: &[(Value, Value)], allow_any: bool) -> Evaluated<&[(Value, Value)]> {
+    if allow_any {
+        return Ok(entries);
+    }
     match in_term_order(entries) {
         Ok(()) => Ok(entries),
         Err(why) => unsupported(format!("going through {why}")),
@@ -125,27 +129,33 @@ impl Frame<'_> {
             }
             ("size", [_]) => Value::Int(entries.len() as i64),
             ("to_list", [_]) => Value::list(
-                ordered(entries)?
+                ordered(entries, self.program.deterministic_map_order())?
                     .iter()
                     .map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()]))
                     .collect(),
             ),
-            ("keys", [_]) => {
-                Value::list(ordered(entries)?.iter().map(|(k, _)| k.clone()).collect())
-            }
-            ("values", [_]) => {
-                Value::list(ordered(entries)?.iter().map(|(_, v)| v.clone()).collect())
-            }
+            ("keys", [_]) => Value::list(
+                ordered(entries, self.program.deterministic_map_order())?
+                    .iter()
+                    .map(|(k, _)| k.clone())
+                    .collect(),
+            ),
+            ("values", [_]) => Value::list(
+                ordered(entries, self.program.deterministic_map_order())?
+                    .iter()
+                    .map(|(_, v)| v.clone())
+                    .collect(),
+            ),
             ("fold", [fun, acc, _]) => {
                 let mut acc = acc.clone();
-                for (key, value) in ordered(entries)? {
+                for (key, value) in ordered(entries, self.program.deterministic_map_order())? {
                     acc = self.apply(fun.clone(), vec![key.clone(), value.clone(), acc])?;
                 }
                 acc
             }
             ("map", [fun, _]) => {
                 let mut mapped = Vec::with_capacity(entries.len());
-                for (key, value) in ordered(entries)? {
+                for (key, value) in ordered(entries, self.program.deterministic_map_order())? {
                     mapped.push((
                         key.clone(),
                         self.apply(fun.clone(), vec![key.clone(), value.clone()])?,
@@ -155,7 +165,7 @@ impl Frame<'_> {
             }
             ("filter", [fun, _]) => {
                 let mut kept = Vec::new();
-                for (key, value) in ordered(entries)? {
+                for (key, value) in ordered(entries, self.program.deterministic_map_order())? {
                     match self
                         .apply(fun.clone(), vec![key.clone(), value.clone()])?
                         .as_boolean()

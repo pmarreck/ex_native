@@ -31,6 +31,34 @@ fn binary_to_atom(bytes: &[u8], encoding: &str) -> Evaluated<Value> {
     Ok(Value::atom(&name))
 }
 
+fn binary_to_integer(bytes: &[u8], base: u32) -> Evaluated<Value> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return badarg();
+    };
+    let (negative, digits) = if let Some(rest) = text.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = text.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, text)
+    };
+    if digits.is_empty() {
+        return badarg();
+    }
+    let radix = Big::from_i64(i64::from(base));
+    let mut acc = Big::from_i64(0);
+    for ch in digits.chars() {
+        let Some(d) = ch.to_digit(base) else {
+            return badarg();
+        };
+        acc = acc.mul(&radix).add(&Big::from_i64(i64::from(d)));
+    }
+    if negative {
+        acc = acc.neg();
+    }
+    Ok(Value::integer(acc))
+}
+
 fn badarith<T>() -> Evaluated<T> {
     error(Value::atom("badarith"))
 }
@@ -366,10 +394,27 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
         ("integer_to_binary", [Value::Big(value)]) => {
             Ok(Value::Binary(value.to_decimal().into_bytes()))
         }
+        ("float_to_binary", [Value::Float(value), opts]) if proper(opts).is_some() => {
+            let opts = proper(opts).unwrap_or_default();
+            if opts.len() == 1 && matches!(&opts[0], Value::Atom(a) if a == "short") {
+                Ok(Value::Binary(format!("{value:?}").into_bytes()))
+            } else if opts.is_empty() {
+                Ok(Value::Binary(format!("{value:.20e}").into_bytes()))
+            } else {
+                unsupported(":erlang.float_to_binary/2 with those options")
+            }
+        }
+        ("binary_to_integer", [Value::Binary(bytes)]) => binary_to_integer(bytes, 10),
+        ("binary_to_integer", [Value::Binary(bytes), Value::Int(base)])
+            if (2..=36).contains(base) =>
+        {
+            binary_to_integer(bytes, *base as u32)
+        }
         (
             "hd" | "tl" | "element" | "setelement" | "append_element" | "tuple_to_list"
             | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary"
-            | "binary_to_atom" | "binary_to_list" | "list_to_binary" | "iolist_to_binary",
+            | "binary_to_integer" | "binary_to_atom" | "binary_to_list" | "list_to_binary"
+            | "iolist_to_binary",
             _,
         ) => badarg(),
         _ => unsupported(format!(

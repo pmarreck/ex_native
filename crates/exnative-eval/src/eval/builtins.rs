@@ -1,8 +1,23 @@
 //! Pure operations used while evaluating generated definitions.
 //! Loaded modules always have precedence over these fallbacks.
+mod enum_ops;
+mod extra;
+mod helpers;
+
 use super::{Evaluated, Frame, Value, unsupported};
 use crate::bigint::Big;
-use crate::comprehensions::elements;
+use crate::comprehensions::elements_in;
+use extra::{
+    access_fetch, access_fetch_bang, access_get, array_from_orddict, array_resize,
+    array_to_orddict, date_gregorian_days, enum_count, enum_empty, enum_join, enum_uniq,
+    io_lib_format, module_concat, module_split, naive_gregorian_seconds, time_to_seconds,
+};
+use helpers::{
+    chardata_to_string, enum_concat, enum_concat_pair, enum_fetch_bang, enum_in, enum_intersperse,
+    enum_into, enum_reverse, enum_reverse_onto, enum_split, macro_env_location, map_keys,
+    path_expand, path_join_list, path_join_pair, split_binary, split_binary_opts, split_whitespace,
+    string_replace, string_to_integer, string_trim, zip,
+};
 
 impl Frame<'_> {
     fn with_index(
@@ -13,7 +28,7 @@ impl Frame<'_> {
     ) -> Evaluated<Value> {
         let mut output = Vec::new();
         let one = Big::from_i64(1);
-        for item in elements(input.clone())? {
+        for item in elements_in(input.clone(), self.program.deterministic_map_order())? {
             let next = index.add(&one);
             let pair = vec![item, Value::integer(index)];
             output.push(match callback {
@@ -27,9 +42,9 @@ impl Frame<'_> {
 
     fn flat_map(&self, input: &Value, callback: &Value) -> Evaluated<Value> {
         let mut output = Vec::new();
-        for item in elements(input.clone())? {
+        for item in elements_in(input.clone(), self.program.deterministic_map_order())? {
             let nested = self.apply(callback.clone(), vec![item])?;
-            output.extend(elements(nested)?);
+            output.extend(elements_in(nested, self.program.deterministic_map_order())?);
         }
         Ok(Value::list(output))
     }
@@ -77,19 +92,65 @@ impl Frame<'_> {
                 Value::Int(_) | Value::Big(_) => {
                     Some(crate::erlang::call("integer_to_binary", args.to_vec()))
                 }
+                Value::List { .. } => Some(chardata_to_string(value)),
                 _ => None,
             },
+            ("Elixir.String", "downcase", [Value::Binary(text)]) => {
+                let text = std::str::from_utf8(text).ok()?;
+                Some(Ok(Value::Binary(text.to_lowercase().into_bytes())))
+            }
+            ("Elixir.String", "upcase", [Value::Binary(text)]) => {
+                let text = std::str::from_utf8(text).ok()?;
+                Some(Ok(Value::Binary(text.to_uppercase().into_bytes())))
+            }
+            ("Elixir.String", "to_atom", [Value::Binary(_)]) => Some(crate::erlang::call(
+                "binary_to_atom",
+                vec![args[0].clone(), Value::atom("utf8")],
+            )),
+            ("Elixir.String", "to_existing_atom", [Value::Binary(_)]) => Some(crate::erlang::call(
+                "binary_to_existing_atom",
+                vec![args[0].clone(), Value::atom("utf8")],
+            )),
             ("Elixir.String", "starts_with?", [Value::Binary(text), Value::Binary(prefix)]) => {
                 Some(Ok(Value::boolean(text.starts_with(prefix))))
             }
             ("Elixir.String", "ends_with?", [Value::Binary(text), Value::Binary(suffix)]) => {
                 Some(Ok(Value::boolean(text.ends_with(suffix))))
             }
+            ("Elixir.String", "split", [Value::Binary(text)]) => Some(Ok(split_whitespace(text))),
             ("Elixir.String", "split", [Value::Binary(text), Value::Binary(pattern)])
                 if !pattern.is_empty() =>
             {
                 Some(Ok(split_binary(text, pattern)))
             }
+            (
+                "Elixir.String",
+                "split",
+                [
+                    Value::Binary(text),
+                    Value::Binary(pattern),
+                    opts @ Value::List { .. },
+                ],
+            ) if !pattern.is_empty() => Some(split_binary_opts(text, pattern, opts)),
+            ("Elixir.String", "trim", [Value::Binary(text)]) => Some(string_trim(text)),
+            ("Elixir.Map", "keys", [Value::Map(entries)]) => Some(Ok(map_keys(
+                entries,
+                self.program.deterministic_map_order(),
+            ))),
+            ("Elixir.Map", "new", [input, callback]) => Some(self.map_new(input, callback)),
+            ("Elixir.String", "replace", [Value::Binary(text), pattern, Value::Binary(rep)]) => {
+                Some(string_replace(text, pattern, rep))
+            }
+            ("Elixir.String", "to_integer", [Value::Binary(text)]) => {
+                Some(string_to_integer(text, 10))
+            }
+            ("Elixir.String", "to_integer", [Value::Binary(text), Value::Int(base)])
+                if (2..=36).contains(base) =>
+            {
+                Some(string_to_integer(text, *base as u32))
+            }
+            ("Elixir.Macro.Env", "location", [env]) => Some(macro_env_location(env)),
+            ("re", "import", [compiled]) => Some(Ok(compiled.clone())),
             ("Elixir.Macro", "var", [Value::Atom(var_name), Value::Atom(context)]) => {
                 Some(Ok(Value::tuple(vec![
                     Value::atom(var_name),
@@ -97,6 +158,18 @@ impl Frame<'_> {
                     Value::atom(context),
                 ])))
             }
+            ("Elixir.Macro", "inspect_atom", [Value::Atom(kind), Value::Atom(atom)]) => {
+                let text = match kind.as_str() {
+                    "literal" => crate::kernel::inspect_atom_literal(atom),
+                    "remote_call" => atom.clone(),
+                    _ => return None,
+                };
+                Some(Ok(Value::Binary(text.into_bytes())))
+            }
+            ("Elixir.List", "to_string", [value])
+            | ("unicode", "characters_to_binary", [value]) => Some(chardata_to_string(value)),
+            ("io_lib", "format", [fmt, args]) => Some(io_lib_format(fmt, args)),
+            ("Elixir.Path", "expand", [Value::Binary(path)]) => Some(path_expand(path)),
             ("Elixir.Path", "join", [Value::List { items, tail: None }]) => {
                 Some(path_join_list(items))
             }
@@ -131,7 +204,68 @@ impl Frame<'_> {
                 }
                 Some(Ok(Value::list(points)))
             }
-            ("Elixir.Enum", "zip", [left, right]) => Some(zip(left, right)),
+            ("Elixir.Access", "get", [container, key]) => {
+                Some(access_get(container, key, &Value::nil()))
+            }
+            ("Elixir.Access", "get", [container, key, default]) => {
+                Some(access_get(container, key, default))
+            }
+            ("Elixir.Access", "fetch", [container, key]) => Some(access_fetch(container, key)),
+            ("Elixir.Access", "fetch!", [container, key]) => {
+                Some(access_fetch_bang(container, key))
+            }
+            ("Elixir.Module", "concat" | "safe_concat", [list]) => Some(module_concat(list)),
+            ("Elixir.Module", "concat" | "safe_concat", [left, right]) => {
+                Some(module_concat(&Value::list(vec![
+                    left.clone(),
+                    right.clone(),
+                ])))
+            }
+            ("Elixir.Module", "split", [module]) => Some(module_split(module)),
+            ("Elixir.Enum", "__in__" | "member?", [needle, enumerable]) => Some(enum_in(
+                needle,
+                enumerable,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "all?", [input]) => Some(self.enum_all(input, None)),
+            ("Elixir.Enum", "all?", [input, callback]) => {
+                Some(self.enum_all(input, Some(callback)))
+            }
+            ("Elixir.Enum", "any?", [input]) => Some(self.enum_any(input, None)),
+            ("Elixir.Enum", "any?", [input, callback]) => {
+                Some(self.enum_any(input, Some(callback)))
+            }
+            ("Elixir.Enum", "filter", [input, callback]) => {
+                Some(self.enum_filter(input, callback, true))
+            }
+            ("Elixir.Enum", "reject", [input, callback]) => {
+                Some(self.enum_filter(input, callback, false))
+            }
+            ("Elixir.Enum", "find", [input, callback]) => {
+                Some(self.enum_find(input, &Value::nil(), callback))
+            }
+            ("Elixir.Enum", "find", [input, default, callback]) => {
+                Some(self.enum_find(input, default, callback))
+            }
+            ("Elixir.Enum", "join", [input]) => Some(enum_join(
+                input,
+                b"",
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "join", [input, Value::Binary(sep)]) => Some(enum_join(
+                input,
+                sep,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "count", [input]) => {
+                Some(enum_count(input, self.program.deterministic_map_order()))
+            }
+            ("Elixir.Enum", "empty?", [input]) => {
+                Some(enum_empty(input, self.program.deterministic_map_order()))
+            }
+            ("Elixir.Enum", "zip", [left, right]) => {
+                Some(zip(left, right, self.program.deterministic_map_order()))
+            }
             ("Elixir.Enum", "with_index", [input]) => {
                 Some(self.with_index(input, Big::from_i64(0), None))
             }
@@ -149,7 +283,68 @@ impl Frame<'_> {
                 Some(self.flat_map(input, callback))
             }
             ("Elixir.Enum", "map", [input, callback]) => Some(self.enum_map(input, callback)),
-            ("Elixir.Enum", "into", [input, target]) => Some(enum_into(input, target)),
+            ("Elixir.Enum", "each", [input, callback]) => Some(self.enum_each(input, callback)),
+            ("Elixir.Enum", "reverse", [input]) => {
+                Some(enum_reverse(input, self.program.deterministic_map_order()))
+            }
+            ("Elixir.Enum", "reverse", [input, tail]) => Some(enum_reverse_onto(
+                input,
+                tail,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum" | "Elixir.Stream", "concat", [input]) => {
+                Some(enum_concat(input, self.program.deterministic_map_order()))
+            }
+            ("Elixir.Enum" | "Elixir.Stream", "concat", [left, right]) => Some(enum_concat_pair(
+                left,
+                right,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "intersperse", [input, sep]) => Some(enum_intersperse(
+                input,
+                sep,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "sort", [input]) => Some(self.enum_sort(input, None)),
+            ("Elixir.Enum", "sort", [input, sorter]) => Some(self.enum_sort(input, Some(sorter))),
+            ("Elixir.Enum", "sort_by", [input, mapper]) => {
+                Some(self.enum_sort_by(input, mapper, None))
+            }
+            ("Elixir.Enum", "sort_by", [input, mapper, sorter]) => {
+                Some(self.enum_sort_by(input, mapper, Some(sorter)))
+            }
+            ("Elixir.Enum", "uniq", [input]) => {
+                Some(enum_uniq(input, self.program.deterministic_map_order()))
+            }
+            ("Elixir.Enum", "uniq_by", [input, callback]) => {
+                Some(self.enum_uniq_by(input, callback))
+            }
+            ("Elixir.Enum", "reduce", [input, acc, callback]) => {
+                Some(self.enum_reduce(input, acc, callback))
+            }
+            ("Elixir.Enum", "split", [input, Value::Int(count)]) => Some(enum_split(
+                input,
+                *count,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "split_while", [input, callback]) => {
+                Some(self.enum_split_while(input, callback))
+            }
+            ("Elixir.Enum", "into", [input, target]) => Some(enum_into(
+                input,
+                target,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Enum", "fetch!", [input, Value::Int(index)]) => Some(enum_fetch_bang(
+                input,
+                *index,
+                self.program.deterministic_map_order(),
+            )),
+            ("Elixir.Date", "to_gregorian_days", [date]) => Some(date_gregorian_days(date)),
+            ("Elixir.NaiveDateTime", "to_gregorian_seconds", [ndt]) => {
+                Some(naive_gregorian_seconds(ndt))
+            }
+            ("calendar", "time_to_seconds", [time]) => Some(time_to_seconds(time)),
             ("math", "log", [arg]) => {
                 let value = match arg {
                     Value::Float(value) => *value,
@@ -164,6 +359,11 @@ impl Frame<'_> {
                 };
                 (value > 0.0 && value.is_finite()).then(|| Ok(Value::Float(value.log2())))
             }
+            ("array", "from_orddict", [list, default]) => Some(array_from_orddict(list, default)),
+            ("array", "resize", [Value::Int(size), array]) if *size >= 0 => {
+                Some(array_resize(*size as usize, array))
+            }
+            ("array", "to_orddict", [array]) => Some(array_to_orddict(array)),
             ("crypto", "mod_pow", [base, Value::Int(exp), modulus]) if *exp >= 0 => {
                 Some(power(base.as_big()?, *exp as u64, modulus.as_big()?))
             }
@@ -175,13 +375,6 @@ impl Frame<'_> {
             _ => None,
         }
     }
-
-    fn enum_map(&self, input: &Value, callback: &Value) -> Evaluated<Value> {
-        elements(input.clone())?
-            .map(|item| self.apply(callback.clone(), vec![item]))
-            .collect::<Evaluated<_>>()
-            .map(Value::list)
-    }
 }
 
 fn range(first: &Value, last: &Value, step: Value) -> Value {
@@ -191,92 +384,6 @@ fn range(first: &Value, last: &Value, step: Value) -> Value {
         (Value::atom("last"), last.clone()),
         (Value::atom("step"), step),
     ])
-}
-
-fn zip(left: &Value, right: &Value) -> Evaluated<Value> {
-    Ok(Value::list(
-        elements(left.clone())?
-            .zip(elements(right.clone())?)
-            .map(|(a, b)| Value::tuple(vec![a, b]))
-            .collect(),
-    ))
-}
-
-fn split_binary(text: &[u8], pattern: &[u8]) -> Value {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i + pattern.len() <= text.len() {
-        if &text[i..i + pattern.len()] == pattern {
-            parts.push(Value::Binary(text[start..i].to_vec()));
-            i += pattern.len();
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    parts.push(Value::Binary(text[start..].to_vec()));
-    Value::list(parts)
-}
-
-fn path_join_list(items: &[Value]) -> Evaluated<Value> {
-    let mut acc = Vec::new();
-    for item in items {
-        let Value::Binary(seg) = item else {
-            return unsupported("Path.join/1 with a non-binary segment");
-        };
-        if acc.is_empty() {
-            acc.extend_from_slice(seg);
-        } else {
-            let trimmed = seg.strip_prefix(b"/").unwrap_or(seg);
-            if trimmed.is_empty() {
-                continue;
-            }
-            while acc.len() > 1 && acc.ends_with(b"/") {
-                acc.pop();
-            }
-            if !acc.ends_with(b"/") {
-                acc.push(b'/');
-            }
-            acc.extend_from_slice(trimmed);
-        }
-    }
-    Ok(Value::Binary(acc))
-}
-
-fn path_join_pair(left: &[u8], right: &[u8]) -> Evaluated<Value> {
-    path_join_list(&[Value::Binary(left.to_vec()), Value::Binary(right.to_vec())])
-}
-
-fn enum_into(input: &Value, target: &Value) -> Evaluated<Value> {
-    match target {
-        Value::List { items, tail: None } => {
-            let mut out = items.clone();
-            out.extend(elements(input.clone())?);
-            Ok(Value::list(out))
-        }
-        Value::Map(entries) => {
-            let mut map = entries.clone();
-            for item in elements(input.clone())? {
-                let Value::Tuple(pair) = item else {
-                    return unsupported("Enum.into/2 into a map with a non-pair element");
-                };
-                let [key, val] = pair.as_slice() else {
-                    return unsupported("Enum.into/2 into a map with a non-pair element");
-                };
-                if let Some(existing) = map
-                    .iter_mut()
-                    .find(|(k, _)| crate::order::exactly_equal(k, key))
-                {
-                    existing.1 = val.clone();
-                } else {
-                    map.push((key.clone(), val.clone()));
-                }
-            }
-            Ok(Value::map(map))
-        }
-        _ => unsupported("Enum.into/2 into a non-list, non-map target"),
-    }
 }
 
 // Repeated squaring keeps intermediates within twice the modulus width.

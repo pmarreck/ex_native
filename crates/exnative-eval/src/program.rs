@@ -58,6 +58,7 @@ pub struct Program {
     lazy_decoded: RefCell<BTreeMap<String, Rc<Module>>>,
     depth: Cell<usize>,
     host: Option<Rc<dyn Host>>,
+    deterministic_map_order: bool,
     /// The environment of the call a running macro was called from, which
     /// its body reads as `__CALLER__`.
     caller: RefCell<Option<Caller>>,
@@ -81,6 +82,18 @@ pub trait Host: std::fmt::Debug {
 }
 
 impl Program {
+    /// Allow deterministic term-order map iteration regardless of size or
+    /// key types during independent compilation (never used in BEAM oracle
+    /// comparisons).
+    pub fn with_deterministic_map_order(mut self, allow: bool) -> Self {
+        self.deterministic_map_order = allow;
+        self
+    }
+
+    pub(crate) fn deterministic_map_order(&self) -> bool {
+        self.deterministic_map_order
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

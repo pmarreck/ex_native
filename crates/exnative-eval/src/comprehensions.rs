@@ -88,7 +88,7 @@ impl Frame<'_> {
                 };
                 let enumerable = self.expr(right)?;
                 let outer = self.bindings.clone();
-                for item in elements(enumerable)? {
+                for item in elements_in(enumerable, self.program.deterministic_map_order())? {
                     self.bindings = outer.clone();
                     if self.match_pattern(pattern, &item)? && self.guard(guard)? {
                         self.qualify(rest, body, collected, seen)?;
@@ -215,6 +215,13 @@ impl Frame<'_> {
 
 /// What a generator takes from an enumerable, in order.
 pub(crate) fn elements(enumerable: Value) -> Evaluated<Box<dyn Iterator<Item = Value>>> {
+    elements_in(enumerable, false)
+}
+
+pub(crate) fn elements_in(
+    enumerable: Value,
+    allow_any_map: bool,
+) -> Evaluated<Box<dyn Iterator<Item = Value>>> {
     match enumerable {
         Value::List { items, tail: None } => Ok(Box::new(items.into_iter())),
         Value::List { .. } => {
@@ -227,7 +234,7 @@ pub(crate) fn elements(enumerable: Value) -> Evaluated<Box<dyn Iterator<Item = V
             unsupported("a generator over a struct, which Enumerable's implementations take")
         }
         Value::Map(entries) => {
-            if let Err(why) = in_term_order(&entries) {
+            if !allow_any_map && let Err(why) = in_term_order(&entries) {
                 return unsupported(format!("a generator over {why}"));
             }
             Ok(Box::new(

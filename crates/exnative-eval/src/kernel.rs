@@ -64,25 +64,30 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
     }
 }
 
+pub(crate) fn inspect_atom_literal(name: &str) -> String {
+    match name {
+        "nil" | "true" | "false" => name.to_owned(),
+        other => {
+            if let Some(rest) = other.strip_prefix("Elixir.")
+                && rest.starts_with(|c: char| c.is_ascii_uppercase())
+            {
+                rest.to_owned()
+            } else if other
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '@' || c == '?' || c == '!')
+                && other.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            {
+                format!(":{other}")
+            } else {
+                format!(":\"{other}\"")
+            }
+        }
+    }
+}
+
 fn inspect_value(value: &Value) -> String {
     match value {
-        Value::Atom(name) => match name.as_str() {
-            "nil" | "true" | "false" => name.clone(),
-            other => {
-                if let Some(rest) = other.strip_prefix("Elixir.")
-                    && rest.starts_with(|c: char| c.is_ascii_uppercase())
-                {
-                    rest.to_owned()
-                } else if other.chars().all(|c| {
-                    c.is_ascii_alphanumeric() || c == '_' || c == '@' || c == '?' || c == '!'
-                }) && other.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-                {
-                    format!(":{other}")
-                } else {
-                    format!(":\"{other}\"")
-                }
-            }
-        },
+        Value::Atom(name) => inspect_atom_literal(name),
         Value::Int(n) => n.to_string(),
         Value::Big(n) => n.to_decimal(),
         Value::Float(f) => format!("{f:?}"),
