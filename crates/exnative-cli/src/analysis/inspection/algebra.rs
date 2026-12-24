@@ -253,7 +253,7 @@ impl Analyzer<'_> {
                 proven
             }
             ExprKind::IntegerRadix {
-                operation: crate::analysis::RadixOp::Format,
+                operation: crate::analysis::RadixOp::Format | crate::analysis::RadixOp::FormatChars,
                 value,
                 radix: None,
             } => value.ty.is_integer(),

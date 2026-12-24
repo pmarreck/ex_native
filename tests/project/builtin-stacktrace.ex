@@ -91,7 +91,7 @@ defmodule MixedStack do
   end
 end
 
-# Built-ins whose arguments an actor's exit reason keeps as well.
+# One value that a built-in takes, and one that it refuses.
 defmodule KeptStack do
   def run do
     each([[1], :a], fn value -> {length(value)} end)
@@ -100,6 +100,14 @@ defmodule KeptStack do
     each([:a, "a"], fn value -> {Atom.to_string(value)} end)
     each([1, 9], fn value -> {binary_part("abc", 0, value)} end)
     each([1, 5], fn value -> {elem({1, 2}, value)} end)
+    each(["ok", "exn no such atom"], fn value -> {String.to_existing_atom(value)} end)
+    each(["ok", "exn none"], fn value -> {:erlang.binary_to_existing_atom(value, :utf8)} end)
+    each([2, -1], fn value -> {String.duplicate("ab", value)} end)
+    each([12, :a], fn value -> {Integer.to_string(value)} end)
+    each([12, 99], fn value -> {Integer.to_string(255, value)} end)
+    each([12, :a], fn value -> {length(Integer.to_charlist(value))} end)
+    each([["a", 98], [:a]], fn value -> {IO.iodata_to_binary(value)} end)
+    each([["a", 98], [:a]], fn value -> {IO.iodata_length(value)} end)
   end
 
   defp each([], _call), do: :ok

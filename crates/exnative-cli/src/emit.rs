@@ -6040,7 +6040,8 @@ fn expression<'a>(
             rust.push_str("{ let _source = ");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; ");
-            rust.push_str(&iodata::result(value.ty, *operation, representation));
+            let body = iodata::result(value.ty, *operation, representation);
+            rust.push_str(&located_body(expr, &["_source"], body, representation));
             rust.push_str(" }");
         }
         ExprKind::UniqueInteger(options) => {
@@ -6967,16 +6968,19 @@ fn expression<'a>(
                 rust.push_str("; let _atom_encoding = ");
                 expression(encoding, indices, rust, line, mappings, representation);
             }
-            write!(rust, "; {} }}", binary_atoms::parse(call, representation)).unwrap();
+            let body = binary_atoms::parse(call, representation);
+            let names = ["_atom_input", "_atom_encoding"];
+            let body = located_body(expr, &names, body, representation);
+            write!(rust, "; {body} }}").unwrap();
         }
         ExprKind::IntegerRadix {
             operation,
             value,
             radix,
         } => {
-            if *operation != RadixOp::Format
-                && let Some(error) =
-                    located_builtin(expr, "error", &["_input", "_radix"], representation)
+            let format = matches!(operation, RadixOp::Format | RadixOp::FormatChars);
+            if let Some(error) =
+                located_builtin(expr, "error", &["_input", "_radix"], representation)
             {
                 rust.push_str("{ let _input = ");
                 expression(value, indices, rust, line, mappings, representation);
@@ -6988,7 +6992,17 @@ fn expression<'a>(
                 } else {
                     rust.push_str("10i64");
                 }
-                let parsed = if *operation == RadixOp::ParseChars {
+                let result = if format {
+                    let shapes = representation.shapes;
+                    let number = optional_integer("_number", value.ty, shapes);
+                    let base = match radix {
+                        Some(radix) => optional_integer("_base", radix.ty, shapes),
+                        None => "Some(_base)".into(),
+                    };
+                    format!(
+                        "let _number = _input.clone(); let _base = _radix.clone(); format_integer_arguments({number}, {base})"
+                    )
+                } else if *operation == RadixOp::ParseChars {
                     let bytes = charlist_values("_input", value.ty, false, representation);
                     format!(
                         "let _text: Option<Vec<u8>> = {bytes}; required_radix(_radix.clone()).and_then(|radix| parse_integer_digits(&_text.ok_or(RuntimeError::InvalidIntegerText)?, radix))"
@@ -7015,7 +7029,7 @@ fn expression<'a>(
                         "let _text = {text}; parse_integer_optional_binary(_text, _radix.clone())"
                     )
                 };
-                write!(rust, "; {parsed}.map_err(|error| {error})? }}").unwrap();
+                write!(rust, "; {result}.map_err(|error| {error})? }}").unwrap();
                 return;
             }
             if *operation == RadixOp::ParseChars {
@@ -7038,7 +7052,7 @@ fn expression<'a>(
                 rust.push_str("; parse_integer_digits(&_text.ok_or(RuntimeError::InvalidIntegerText)?, _radix)? }");
                 return;
             }
-            if *operation == RadixOp::Format
+            if format
                 && (!value.ty.is_integer()
                     || radix.as_ref().is_some_and(|radix| !radix.ty.is_integer()))
             {
@@ -7083,7 +7097,7 @@ fn expression<'a>(
             let borrow = *operation == RadixOp::Parse && representation.owned_binary;
             match operation {
                 RadixOp::Parse => rust.push_str("parse_integer("),
-                RadixOp::Format => rust.push_str("format_integer("),
+                RadixOp::Format | RadixOp::FormatChars => rust.push_str("format_integer("),
                 RadixOp::ParseChars => unreachable!("charlists use byte collection"),
             }
             if borrow {
@@ -8601,7 +8615,14 @@ fn expression<'a>(
             } else {
                 "binary_copy_count"
             };
-            write!(rust, "; binary_copy(_binary, {narrow}(_count)?)? }}").unwrap();
+            let names = ["_binary", "_count"];
+            if located_builtin(expr, "error", &names, representation).is_some() {
+                let body = format!("binary_copy(_binary.clone(), {narrow}(_count.clone())?)?");
+                let body = located_body(expr, &names, body, representation);
+                write!(rust, "; {body} }}").unwrap();
+            } else {
+                write!(rust, "; binary_copy(_binary, {narrow}(_count)?)? }}").unwrap();
+            }
         }
         ExprKind::ListAppend(left, right) => {
             let shapes = representation.shapes;
@@ -11242,14 +11263,33 @@ fn located_builtin(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    Some(located_bif_error(
+    Some(located_bif_error_in(
         expression,
-        call.function,
+        (call.module, call.function, call.error_info()),
         error.into(),
         Some(arguments),
         values,
         representation,
     ))
+}
+
+/// The statements of a built-in, with the frame on each error they return.
+/// They must not move the operands, which the frame holds as well.
+fn located_body(
+    expression: &TypedExpr,
+    names: &[&str],
+    body: String,
+    representation: Representation<'_>,
+) -> String {
+    match located_builtin(expression, "error", names, representation) {
+        Some(error) => {
+            let result = representation.rust_type(expression.ty);
+            format!(
+                "(|| -> Result<{result}, RuntimeError> {{ Ok({{ {body} }}) }})().map_err(|error| {error})?"
+            )
+        }
+        None => body,
+    }
 }
 
 fn located_bif_error_in(

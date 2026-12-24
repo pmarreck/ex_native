@@ -829,6 +829,7 @@ pub enum RadixOp {
     Parse,
     ParseChars,
     Format,
+    FormatChars,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -12883,7 +12884,7 @@ impl Analyzer<'_> {
                     span: span.clone(),
                     ty: Type::Binary,
                     kind: ExprKind::IntegerRadix {
-                        operation: RadixOp::Format,
+                        operation: RadixOp::FormatChars,
                         value: Box::new(value),
                         radix,
                     },

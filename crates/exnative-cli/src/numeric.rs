@@ -624,7 +624,7 @@ impl Proof<'_> {
             | ExprKind::TypePredicate(_, _)
             | ExprKind::FloatBinary(_, _, _)
             | ExprKind::IntegerRadix {
-                operation: RadixOp::Format,
+                operation: RadixOp::Format | RadixOp::FormatChars,
                 ..
             }
             | ExprKind::MapGet { .. }

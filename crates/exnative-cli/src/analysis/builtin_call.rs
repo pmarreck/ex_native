@@ -2,6 +2,7 @@
 //!
 //! A failed built-in is the first frame of `__STACKTRACE__`, with its
 //! arguments. Only a program that reads a stacktrace keeps them.
+use super::iodata::IodataOperation;
 use super::{Analyzer, ExprKind, ListAccess, RadixOp, Target, Type, TypedExpr};
 use crate::shapes::{Repr, Shapes};
 use std::collections::BTreeMap;
@@ -10,11 +11,21 @@ use std::collections::BTreeMap;
 pub(crate) type ArgumentLists = BTreeMap<Vec<Repr>, Type>;
 
 pub(crate) struct BuiltinCall<'a> {
+    pub module: &'static str,
     pub function: &'static str,
     pub operands: Vec<&'a TypedExpr>,
 }
 
 impl BuiltinCall<'_> {
+    /// The module that words the error, as the frame names it.
+    pub fn error_info(&self) -> &'static str {
+        if self.module == "erlang" {
+            "erl_erts_errors"
+        } else {
+            "erl_stdlib_errors"
+        }
+    }
+
     pub fn argument_list(&self, lists: &ArgumentLists, shapes: &Shapes) -> Option<Type> {
         lists.get(&self.layouts(shapes)).copied()
     }
@@ -42,10 +53,43 @@ impl ExprKind {
                 value,
                 radix,
             } => ("list_to_integer", value, radix.as_deref()),
+            Self::IntegerRadix {
+                operation: RadixOp::Format,
+                value,
+                radix,
+            } => ("integer_to_binary", value, radix.as_deref()),
+            Self::IntegerRadix {
+                operation: RadixOp::FormatChars,
+                value,
+                radix,
+            } => ("integer_to_list", value, radix.as_deref()),
+            Self::Iodata { value, operation } => match operation {
+                IodataOperation::Flatten => ("iolist_to_binary", value, None),
+                IodataOperation::Length => ("iolist_size", value, None),
+                IodataOperation::ListToBinary => ("list_to_binary", value, None),
+            },
+            Self::BinaryAtom(call) => {
+                let function = if call.operation.existing() {
+                    "binary_to_existing_atom"
+                } else {
+                    "binary_to_atom"
+                };
+                (function, &call.value, call.encoding.as_deref())
+            }
+            Self::BinaryCopy(binary, count) => ("copy", binary, Some(count.as_ref())),
             _ => return None,
         };
+        let module = if matches!(self, Self::BinaryCopy(..)) {
+            "binary"
+        } else {
+            "erlang"
+        };
         let operands = std::iter::once(value.as_ref()).chain(last).collect();
-        Some(BuiltinCall { function, operands })
+        Some(BuiltinCall {
+            module,
+            function,
+            operands,
+        })
     }
 }
 
@@ -61,6 +105,11 @@ impl Analyzer<'_> {
         if self.caught_stack_layout.is_none() {
             return;
         }
+        // integer_to_list formats a binary first, and that part can fail.
+        let kind = match kind {
+            ExprKind::StringToCharlist(text) => &text.kind,
+            kind => kind,
+        };
         let Some(call) = kind.builtin_call() else {
             return;
         };
