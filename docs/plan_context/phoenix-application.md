@@ -525,6 +525,29 @@ the end:
    expansion. `.#phoenix-rust-actor-probe` now runs in `35.85s` and reaches
    `deps/phoenix/lib/phoenix/test/conn_test.ex: unsupported a require of
    Elixir.ExUnit.Assertions, which the expander cannot tell is loaded`.
+   A tenth batch added external function captures (`&Mod.fun/arity`) in
+   attributes, `Macro.escape/1` for loaded and open-module structs,
+   `ExUnit.Assertions` exports, `Application.app_dir/1,2`, `@on_definition`
+   and `@after_verify` hooks, `Module.put_attribute/3` for `:doc` and
+   `:before_compile`, shallow caller updates (`function`, `line`, `context`)
+   and `Macro.expand_literal(s)/2` in `Macro.expand`, `Macro.Env` helpers
+   (`has_var?/2`, `vars/1`, `required?/2`, `lookup_import/2`, `stacktrace/1`,
+   `in_match?/1`), `Code.{can_await_module_compilation?/0, loaded?/1,
+   ensure_compiled!/1, string_to_quoted(!)/1,2}`, scoped `:counters` and
+   open-module host forwarding during macro evaluation, pure-Rust
+   `EEx.tokenize/1,2` (including `<%!-- ... --%>` comments), non-Kernel and
+   overridden `def*` module-body macro flattening (respecting quoted
+   `imports:` metadata), `ExState` preservation across `Step::Conditional`,
+   and additional compile-time stdlib builtins (`Enum`, `String`, `Path`,
+   `Macro`, `Function.identity/1`, `Atom.to_string/1`, `IO`, `Kernel.inspect/2`,
+   `:maps`, `:erlang.{phash2/1,2, term_to_binary/1, md5/1}`, `:crypto.hash(:md5, _)`,
+   and `:exnative_bif`). All of `phoenix` 1.8.17, `ecto`, `ecto_sql`
+   (including `Ecto.Schema`), `phoenix_ecto`, `expo`, `gettext`,
+   `nimble_options`, `finch`, `phoenix_live_reload`, and `phoenix_live_view`
+   (including `Phoenix.Component.Declarative` `attr`/`slot` and HEEx `~H`
+   compilation via `TagEngine`) now expand cleanly; `.#phoenix-rust-actor-probe`
+   runs in `40.06s` and reaches
+   `deps/phoenix_live_dashboard/lib/phoenix/live_dashboard/components/chart_component.ex: unsupported a call to the macro Kernel.def/2`.
    This gives a fast ratchet to retire Phoenix expander, OTP, and type
    blockers in order.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
