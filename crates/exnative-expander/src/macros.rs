@@ -178,11 +178,17 @@ pub(crate) fn expand_local(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    let quoted = local_quoted(call_meta, name, args, &e)?;
+    let quoted = local_quoted(call_meta, name, args, &e, Some(&s))?;
     expand(&quoted, s, e)
 }
 
-pub(crate) fn local_quoted(call_meta: &Term, name: &str, args: &[Term], e: &Env) -> Expanded<Term> {
+pub(crate) fn local_quoted(
+    call_meta: &Term,
+    name: &str,
+    args: &[Term],
+    e: &Env,
+    state: Option<&ExState>,
+) -> Expanded<Term> {
     let Some(module) = e.module.clone() else {
         return unsupported("a local macro outside a module");
     };
@@ -200,7 +206,7 @@ pub(crate) fn local_quoted(call_meta: &Term, name: &str, args: &[Term], e: &Env)
         args,
         true,
         e,
-        None,
+        state,
     )
 }
 
@@ -220,9 +226,15 @@ pub(crate) fn expand_macro(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    let state = (receiver == KERNEL && name == "binding").then_some(&s);
     let quoted = run_quoted(
-        call_meta, receiver, payload, name, args, imported, &e, state,
+        call_meta,
+        receiver,
+        payload,
+        name,
+        args,
+        imported,
+        &e,
+        Some(&s),
     )?;
     expand(&quoted, s, e)
 }
@@ -266,8 +278,11 @@ pub(crate) fn run_quoted(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let caller = caller(call_meta, e, state);
-    let host = crate::macro_expand::host(e, &caller);
+    let binding_state = (receiver == KERNEL && name == "binding")
+        .then_some(state)
+        .flatten();
+    let caller = caller(call_meta, e, binding_state);
+    let host = crate::macro_expand::host(e, &caller, state);
     let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
         Err(stop) => return failures::failure(stop, receiver, name, args.len(), call_meta),

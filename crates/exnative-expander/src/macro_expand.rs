@@ -2,41 +2,78 @@
 //! pinned expansion examples. Expand the outermost expression repeatedly,
 //! leaving the arguments of an ordinary call in their original form.
 
+mod helpers;
+
 use std::rc::Rc;
 
-use exnative_eval::value::get;
-use exnative_eval::{Evaluated, Host, Value, order::exactly_equal};
+use exnative_eval::{Evaluated, Host, Value};
 use exnative_syntax::term::Term;
 
 use crate::at_macro::{self, At};
 use crate::dispatch::{self, Alias, Import};
 use crate::meta::{atom, line, list, triple};
-use crate::state::Env;
+use crate::state::{Env, ExState};
 use crate::{Expanded, lexical, macros, sha256, unsupported};
 use exnative_syntax::nfc;
+
+pub(crate) use helpers::{code_string_to_quoted, is_body_macro, unwrap_kernel_def};
 
 #[derive(Debug)]
 struct Expansion {
     env: Env,
     caller: Value,
+    visible_vars: Vec<(String, String)>,
+    counters: std::cell::RefCell<Vec<Vec<i64>>>,
 }
 
-pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
+pub(crate) fn host(env: &Env, caller: &Value, state: Option<&ExState>) -> Rc<dyn Host> {
     let mut env = env.clone();
     env.macro_expand_depth += 1;
+    let visible_vars = state
+        .map(|s| {
+            s.read
+                .keys()
+                .filter_map(|(name, context)| {
+                    Some((name.clone(), context.strip_prefix(':')?.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Rc::new(Expansion {
         env,
         caller: caller.clone(),
+        visible_vars,
+        counters: std::cell::RefCell::new(Vec::new()),
     })
 }
 
 impl Host for Expansion {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
-        if module == "Elixir.Module"
-            && function == "defines?"
+        if (matches!(
+            module,
+            "Elixir.Module"
+                | "Elixir.Application"
+                | "Elixir.File"
+                | "Elixir.Mix"
+                | "Elixir.Mix.Project"
+                | "Elixir.IO"
+        ) || (module == "Elixir.Code"
+            && matches!(
+                function,
+                "ensure_compiled"
+                    | "ensure_loaded"
+                    | "ensure_loaded?"
+                    | "ensure_compiled?"
+                    | "loaded?"
+                    | "ensure_compiled!"
+            ))
+            || (module == "Elixir.Kernel" && function == "function_exported?")
+            || (module == "erlang" && function == "function_exported"))
             && let Some(name) = self.env.module.as_deref()
+            && let Some(result) =
+                crate::attributes::host(name, &self.env).call(module, function, args)
         {
-            return crate::attributes::host(name, &self.env).call(module, function, args);
+            return Some(result);
         }
         if module == "Elixir.Record"
             && let Some(result) =
@@ -70,23 +107,47 @@ impl Host for Expansion {
                 _ => {}
             }
         }
-        if (module, function) == ("Elixir.Macro.Env", "in_guard?")
-            && let [Value::Map(env)] = args
-            && let Some(context) = get(env, &Value::atom("context"))
+        if module == "counters"
+            && let Some(result) = helpers::counters_call(function, args, &self.counters)
         {
-            return Some(Ok(Value::boolean(
-                matches!(context, Value::Atom(name) if name == "guard"),
-            )));
+            return Some(result);
+        }
+        if module == "Elixir.Macro.Env"
+            && let Some(result) =
+                helpers::macro_env_call(function, args, &self.caller, &self.env, &self.visible_vars)
+        {
+            return Some(result);
         }
         if (module, function) == ("Elixir.Code", "eval_string")
             && let [Value::Binary(source)] = args
         {
             return Some(eval_string(source, &self.env));
         }
+        if (module, function) == ("Elixir.Code", "can_await_module_compilation?") && args.is_empty()
+        {
+            return Some(Ok(Value::boolean(false)));
+        }
+        if module == "Elixir.Code" && matches!(function, "string_to_quoted" | "string_to_quoted!") {
+            let bang = function.ends_with('!');
+            match args {
+                [Value::Binary(src)] => {
+                    return Some(helpers::code_string_to_quoted(src, None, bang));
+                }
+                [Value::Binary(src), opts] => {
+                    return Some(helpers::code_string_to_quoted(src, Some(opts), bang));
+                }
+                _ => {}
+            }
+        }
         if (module, function) == ("Elixir.Macro", "escape")
             && let [value] = args
         {
-            return Some(escape(value));
+            return Some(escape_in_module(
+                value,
+                &self.env.loaded,
+                self.env.module.as_deref(),
+                Some(&self.env.defined),
+            ));
         }
         if (module, function) == ("Elixir.Macro", "to_string")
             && let [ast] = args
@@ -113,7 +174,12 @@ impl Host for Expansion {
                 Value::atom(context),
             ])));
         }
-        if module != "Elixir.Macro" || !matches!(function, "expand" | "expand_once") {
+        if module != "Elixir.Macro"
+            || !matches!(
+                function,
+                "expand" | "expand_once" | "expand_literal" | "expand_literals"
+            )
+        {
             return None;
         }
         let [expr, caller] = args else {
@@ -124,18 +190,18 @@ impl Host for Expansion {
                 "Macro.expand nested more than 64 calls deep",
             ));
         }
-        if !exactly_equal(caller, &self.caller) {
+        let Some(env) = helpers::caller_env(caller, &self.caller, &self.env) else {
             return Some(exnative_eval::unsupported(
                 "Macro.expand with a different environment",
             ));
-        }
+        };
         let Some(ast) = expr.to_term() else {
             return Some(exnative_eval::unsupported("Macro.expand on a function"));
         };
-        let expanded = if function == "expand_once" {
-            once(&ast, &self.env).map(|opt| opt.unwrap_or(ast))
-        } else {
-            root(ast, &self.env)
+        let expanded = match function {
+            "expand_once" => once(&ast, &env).map(|opt| opt.unwrap_or(ast)),
+            "expand_literal" | "expand_literals" => helpers::expand_literals(ast, &env),
+            _ => root(ast, &env),
         };
         Some(match expanded {
             Ok(quoted) => match Value::from_term(&quoted) {
@@ -288,16 +354,26 @@ fn local(name: &str, meta: &Term, args: &[Term], e: &Env) -> Expanded<Option<Ter
         Import::Defined { receiver, payload } => {
             macros::run_quoted(meta, &receiver, &payload, name, args, true, e, None).map(Some)
         }
-        Import::Local if own => macros::local_quoted(meta, name, args, e).map(Some),
+        Import::Local if own => macros::local_quoted(meta, name, args, e, None).map(Some),
         Import::Local | Import::Function { .. } => Ok(None),
     }
 }
 
 /// Escape a value in a macro body or an unquoted definition fragment.
-pub(crate) fn escape(value: &Value) -> Evaluated<Value> {
-    match value
-        .to_term()
-        .and_then(|term| crate::attributes::quote(&term).ok())
+pub(crate) fn escape_in_module(
+    value: &Value,
+    loaded: &Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
+    module: Option<&str>,
+    defined: Option<&crate::functions::SharedDefinitions>,
+) -> Evaluated<Value> {
+    let mut env = Env::new("nofile");
+    env.loaded = Rc::clone(loaded);
+    env.module = module.map(str::to_owned);
+    if let Some(defined) = defined {
+        env.defined = Rc::clone(defined);
+    }
+    match crate::attributes::attr_value::value_to_term(value)
+        .and_then(|term| crate::attributes::quote_in(&term, &env).ok())
         .and_then(|ast| Value::from_term(&ast))
     {
         Some(quoted) => Ok(quoted),
@@ -314,7 +390,7 @@ mod tests {
         let mut env = Env::new("nofile");
         let args = [Value::Int(1), Value::nil()];
         let call = |env: &Env, caller| {
-            host(env, &caller)
+            host(env, &caller, None)
                 .call("Elixir.Macro", "expand", &args)
                 .unwrap()
         };
@@ -327,6 +403,41 @@ mod tests {
         assert!(matches!(
             call(&env, Value::nil()),
             Err(Stop::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn accepts_caller_with_updated_function_or_line() {
+        let env = Env::new("nofile");
+        let base_caller = Value::map(vec![
+            (Value::atom("__struct__"), Value::atom("Elixir.Macro.Env")),
+            (Value::atom("function"), Value::nil()),
+            (Value::atom("line"), Value::Int(1)),
+            (Value::atom("module"), Value::atom("Elixir.Demo")),
+        ]);
+        let updated = Value::map(vec![
+            (Value::atom("__struct__"), Value::atom("Elixir.Macro.Env")),
+            (
+                Value::atom("function"),
+                Value::tuple(vec![Value::atom("channel"), Value::Int(3)]),
+            ),
+            (Value::atom("line"), Value::Int(42)),
+            (Value::atom("module"), Value::atom("Elixir.Demo")),
+        ]);
+        let different_module = Value::map(vec![
+            (Value::atom("__struct__"), Value::atom("Elixir.Macro.Env")),
+            (Value::atom("function"), Value::nil()),
+            (Value::atom("line"), Value::Int(1)),
+            (Value::atom("module"), Value::atom("Elixir.Other")),
+        ]);
+        let h = host(&env, &base_caller, None);
+        assert!(matches!(
+            h.call("Elixir.Macro", "expand", &[Value::Int(1), updated]),
+            Some(Ok(Value::Int(1)))
+        ));
+        assert!(matches!(
+            h.call("Elixir.Macro", "expand", &[Value::Int(1), different_module]),
+            Some(Err(Stop::Unsupported(_)))
         ));
     }
 }

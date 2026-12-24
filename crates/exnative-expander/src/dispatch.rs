@@ -191,7 +191,7 @@ fn is_import(meta: &Term, arity: usize) -> bool {
 
 /// The receiver `is_import/2` finds: the module of the first import of
 /// the call's arity, in a call with `context` metadata.
-fn quoted_receiver(meta: &Term, arity: usize) -> Option<&Term> {
+pub(crate) fn quoted_receiver(meta: &Term, arity: usize) -> Option<&Term> {
     get(meta, "context")?;
     list(get(meta, "imports")?)?
         .iter()

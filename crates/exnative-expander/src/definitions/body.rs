@@ -20,7 +20,7 @@ use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
 use crate::expand::expand;
 use crate::functions::Definitions;
-use crate::meta::{self, atom, list, triple};
+use crate::meta::{self, list, triple};
 use crate::modules_table::MODULES;
 use crate::state::{Env, ExState};
 use crate::warnings::{self, Reason};
@@ -112,7 +112,7 @@ pub(super) fn compile(
     let mut in_callback = false;
     let mut form = body.clone();
     loop {
-        let (steps, next) = collect(module, &form, e, &mut specs)?;
+        let (steps, next) = collect(module, &form, ExState::new(), e, &mut specs)?;
         e = next;
         let mut queue: std::collections::VecDeque<Step> = steps.into();
         while let Some(mut step) = queue.pop_front() {
@@ -240,9 +240,10 @@ pub(super) fn compile(
                         specs.add(&name, &form, &spec_env)?;
                     }
                 }
-                Step::Conditional(conditional) => {
+                Step::Conditional(conditional, saved_s) => {
                     if let Some(branch) = conditional.select(module, &e)? {
-                        let (branch_steps, next_e) = collect(module, &branch, e, &mut specs)?;
+                        let (branch_steps, next_e) =
+                            collect(module, &branch, *saved_s, e, &mut specs)?;
                         e = next_e;
                         for sub in branch_steps.into_iter().rev() {
                             queue.push_front(sub);
@@ -253,6 +254,9 @@ pub(super) fn compile(
         }
 
         e.overrides.take().restore(module, &mut definitions)?;
+        for extra in e.attributes.borrow_mut().take_before_compile() {
+            hooks.push_back(super::callbacks::Callback::from_term(&extra)?);
+        }
         let Some(hook) = hooks.pop_front() else {
             break;
         };
@@ -317,7 +321,7 @@ enum Step {
         fields: Term,
         line: i64,
     },
-    Conditional(fragments::Conditional),
+    Conditional(fragments::Conditional, Box<ExState>),
 }
 
 fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
@@ -330,10 +334,10 @@ fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
 fn collect(
     module: &str,
     body: &Term,
+    mut s: ExState,
     mut e: Env,
     specs: &mut specs::Specs,
 ) -> Expanded<(Vec<Step>, Env)> {
-    let mut s = ExState::new();
     let mut steps = Vec::new();
     // A macro can emit several declarations. Expand them one at a time
     // in the caller's evolving environment. In particular, use emits a
@@ -348,9 +352,8 @@ fn collect(
             continue;
         }
         let form = &item;
-        if let Some((head, _, _)) = triple(form)
-            && (matches!(atom(head), Some("use" | "defdelegate" | "|>"))
-                || triple(head).is_some_and(|(dot, _, _)| atom(dot) == Some(".")))
+        if let Some((head, form_meta, args)) = triple(form)
+            && macro_expand::is_body_macro(head, form_meta, args, &e)
             && let Some(result) = macro_expand::once(form, &e)?
         {
             if depth >= 256 {
@@ -359,6 +362,10 @@ fn collect(
             pending.push((result, depth + 1));
             continue;
         }
+        if let Some(unwrapped) = macro_expand::unwrap_kernel_def(form, &e) {
+            item = unwrapped;
+        }
+        let form = &item;
         if let Some((template, def_env)) = fragments::each(form, &e)? {
             let (value, next_s, next_e) = expand(&template, s, e)?;
             (s, e) = (next_s, next_e);
@@ -445,7 +452,7 @@ fn collect(
                     let (condition, next_s, next_e) = expand(&conditional.condition, s, e)?;
                     (s, e) = (next_s, next_e);
                     conditional.condition = condition;
-                    steps.push(Step::Conditional(conditional));
+                    steps.push(Step::Conditional(conditional, Box::new(s.clone())));
                 } else {
                     let (value, next_s, next_e) = expand(form, s, e)?;
                     (s, e) = (next_s, next_e);
