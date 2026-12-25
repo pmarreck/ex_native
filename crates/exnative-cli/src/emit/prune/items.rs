@@ -9,9 +9,8 @@ use std::ops::Range;
 const LIBRARIES: [&str; 5] = ["std", "core", "alloc", "tokio", "socket2"];
 
 pub(super) enum Role<'a> {
-    /// Kept: `main`, macro calls other than `thread_local`, foreign blocks,
-    /// and imports other than a private one of a single name from a module
-    /// of the program.
+    /// Kept: `main`, macro calls other than `thread_local`, and imports other
+    /// than a private one of a single name from a module of the program.
     Root,
     /// Compiled only for tests of the runtime itself.
     Test,
@@ -240,6 +239,12 @@ impl<'a> Reader<'a, '_> {
                 (Role::Root, next)
             }
             "mod" => (Role::Root, self.end(at, false)),
+            // The functions of a library that is linked, each used or not.
+            "extern" if self.text(at + 2) == "{" && !test => {
+                let next = self.group(at + 2);
+                self.items(at + 3, next - 1);
+                return next;
+            }
             "extern" => (Role::Root, self.end(at, true)),
             "macro_rules" => {
                 let next = self.group(at + 3);

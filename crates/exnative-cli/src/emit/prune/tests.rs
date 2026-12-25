@@ -97,7 +97,7 @@ tokio::task_local! { static PATH: u8 = shown(); }"###;
 
 #[test]
 fn exported_functions_and_inner_attributes_stay() {
-    let source = "#![recursion_limit = \"256\"]\n#[unsafe(no_mangle)]\npub extern \"C\" fn entry() {}\nunsafe extern \"C\" { fn outside(); }\n#[inline(never)]\nunsafe fn idle() {}\nfn main() {}";
+    let source = "#![recursion_limit = \"256\"]\n#[unsafe(no_mangle)]\npub extern \"C\" fn entry() {}\nunsafe extern \"C\" { fn outside(); }\n#[inline(never)]\nunsafe fn idle() {}\nfn main() { unsafe { outside() } }";
     let left = kept(source);
     assert!(left.contains("fn entry") && left.contains("recursion_limit"));
     assert!(left.contains("fn outside") && !left.contains("idle") && !left.contains("inline"));
@@ -297,4 +297,13 @@ fn thread_local_variables_stay_only_while_something_uses_them() {
     // Other macros can do anything with their contents.
     let source = "lazy! { static FIRST: u8 = 1; }\nfn main() {}";
     assert_eq!(kept(source), source.replace('\n', " "));
+}
+
+#[test]
+fn foreign_functions_stay_only_if_something_calls_them() {
+    let source = "#[link(name = \"library\")]\nunsafe extern \"C\" {\n    fn used(value: u8) -> u8;\n    // Not called.\n    fn unused(value: *const u8);\n    static LEVEL: u8;\n}\nfn main() { unsafe { used(LEVEL) } }";
+    let left = kept(source);
+    assert!(left.contains("fn used(value: u8) -> u8;") && left.contains("static LEVEL"));
+    assert!(left.contains("#[link(name = \"library\")] unsafe extern \"C\" {"));
+    assert!(!left.contains("unused") && !left.contains("Not called"));
 }
