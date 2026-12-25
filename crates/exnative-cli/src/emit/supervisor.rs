@@ -110,6 +110,7 @@ pub(super) fn start<'a>(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((\"shutdown\", crate::ExnShared::new((\"failed_to_start_child\", id, {reason}))))))"
         ), plan.failure, result);
     let taken = already_started(plan, result, representation);
+    let owner = super::unread::or_wildcard("owner", &taken);
     let (timeout, rollback) = timeout_paths(plan, result, representation);
     let mut ignored = String::from("unreachable!()");
     let mut rejected = String::from("unreachable!()");
@@ -154,7 +155,7 @@ pub(super) fn start<'a>(
     } else {
         rust.push_str("move |_| Box::pin(async move { Ok(Some((_children, _settings))) })");
     }
-    write!(rust, ", {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Ignore) => {ignored}, Err(supervisor::StartFailure::Init(reason)) => {rejected}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted(owner)) => {taken} }} }}").unwrap();
+    write!(rust, ", {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Ignore) => {ignored}, Err(supervisor::StartFailure::Init(reason)) => {rejected}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted({owner})) => {taken} }} }}").unwrap();
 }
 
 fn already_started(

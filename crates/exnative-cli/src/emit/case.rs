@@ -433,6 +433,11 @@ fn emit_case<'a>(
     }
     rust.push_str("} }");
     label.close(rust);
+    // No message can match, so the block has nothing else.
+    if select && rust[view_at..] == *"{ None } }" {
+        rust.truncate(view_at);
+        rust.push_str("None }");
+    }
     // Bind the views that the clauses read, ahead of the first clause.
     let declarations: String = views
         .finish()
@@ -445,16 +450,21 @@ fn emit_case<'a>(
 }
 
 /// Takes the braces off a case that was written as an argument, if it has no
-/// subject to declare. The block of its clauses is a value by itself, but not
-/// behind an `&`, so only the caller can know that this is fine.
+/// subject to declare, or off a handled try. The block or match inside is a
+/// value by itself, but not behind an `&`, so only the caller can know that
+/// this is fine.
 pub(super) fn without_braces(case: &TypedExpr, rust: &mut String, start: usize) {
-    if !matches!(&case.kind, ExprKind::Case { subjects, .. } if subjects.is_empty()) {
-        return;
-    }
+    let starts: &[&str] = match &case.kind {
+        ExprKind::Case { subjects, .. } if subjects.is_empty() => &["'", "{"],
+        ExprKind::TryHandle { .. } => &["match "],
+        _ => return,
+    };
     let inner = rust[start..]
         .strip_prefix("{ ")
         .and_then(|rest| rest.strip_suffix(" }"));
-    if inner.is_some_and(|inner| inner.starts_with(['\'', '{']) && inner.ends_with('}')) {
+    if inner.is_some_and(|inner| {
+        inner.ends_with('}') && starts.iter().any(|start| inner.starts_with(start))
+    }) {
         rust.truncate(rust.len() - " }".len());
         rust.replace_range(start..start + "{ ".len(), "");
     }
@@ -1095,7 +1105,7 @@ fn uncovered(ty: Type, covered: usize, representation: Representation<'_>) -> &'
 /// Removes the parentheses around a plain read such as `(*_variant0)`, which
 /// needs them only before a field or a method.
 pub(super) fn ungroup(rust: &mut String, start: usize) {
-    let is_plain = |ch: char| ch.is_ascii_alphanumeric() || "_*.[]".contains(ch);
+    let is_plain = |ch: char| ch.is_ascii_alphanumeric() || "_*.[]&".contains(ch);
     let inner = rust[start..]
         .strip_prefix('(')
         .and_then(|rest| rest.strip_suffix(')'));
@@ -1751,6 +1761,7 @@ mod ungroup_tests {
         let cases = [
             ("(*_case_subject0)", "*_case_subject0"),
             ("()", "()"),
+            ("(&value.0)", "&value.0"),
             ("(a + b)", "(a + b)"),
             ("(*a).b", "(*a).b"),
             ("(a).(b)", "(a).(b)"),

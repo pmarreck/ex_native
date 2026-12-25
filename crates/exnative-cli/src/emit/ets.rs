@@ -1,4 +1,4 @@
-use super::{Representation, Shape, Type, map_keys};
+use super::{Representation, Shape, Type, map_keys, unread};
 use crate::analysis::{EtsCall, EtsOperation};
 use crate::emit::owned;
 use crate::shapes::Repr;
@@ -57,10 +57,12 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
         let named = table("name", Type::ATOM);
         let reference = table("reference", call.reference);
         let created = table_result(&format!("_actor.create_table(_ets_arg0, {settings})"));
+        let name = unread::or_wildcard("name", &named);
+        let identity = unread::or_wildcard("reference", &reference);
         return format!(
             "match {created} {{
-                actor_runtime::TableIdentifier::Named(name) => {named},
-                actor_runtime::TableIdentifier::Reference(reference) => {reference},
+                actor_runtime::TableIdentifier::Named({name}) => {named},
+                actor_runtime::TableIdentifier::Reference({identity}) => {reference},
             }}"
         );
     }

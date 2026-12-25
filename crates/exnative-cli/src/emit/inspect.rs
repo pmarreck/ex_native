@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, expression, length_method, scalar_order};
+use super::{Mapping, Representation, expression, length_method, scalar_order, unread};
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Repr, Shape, Shapes};
@@ -103,9 +103,10 @@ pub(super) fn emit<'a>(
             rust.push_str("_ => unreachable!(\"analyzed inspection dispatch\"), }; Ok(()) })().expect(\"verified inspection document\"); }\n");
         } else {
             let body = render(ty, representation, explicit_radix);
+            let value = unread::or_wildcard("value", &body);
             writeln!(
                 rust,
-                "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ {body} }}"
+                "fn {name}(out: &mut ValueInspection, {value}: &{rust_type}) {{ {body} }}"
             )
             .unwrap();
         }
@@ -430,6 +431,8 @@ fn list(element: Type, representation: Representation<'_>) -> String {
 fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option<String> {
     if ty.is_integer() {
         return Some(if representation.bigint {
+            let mut name = name.to_owned();
+            super::case::ungroup(&mut name, 0);
             format!(
                 "match {name} {{ Integer::Small(value) => u32::try_from(*value).ok().and_then(char::from_u32), Integer::Big(_) => None }}"
             )

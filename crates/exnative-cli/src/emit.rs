@@ -77,6 +77,7 @@ mod tuple_set;
 mod udp;
 mod unicode_conversion;
 mod unique_integer;
+mod unread;
 mod vacate;
 mod view;
 mod wildcard;
@@ -4987,10 +4988,9 @@ fn expression<'a>(
             rust.push_str("match _selected { ");
             for (index, clause) in clauses.iter().enumerate() {
                 write!(rust, "Some(ReceiveArm::Case{index}(").unwrap();
-                for (version, _) in &clause.bindings {
-                    write!(rust, "{}v{version}, ", moves::mutability(*version)).unwrap();
-                }
+                let names = rust.len();
                 rust.push_str(")) => ");
+                let start = rust.len();
                 emit_rescue_result(
                     &clause.body,
                     expr.ty,
@@ -5000,6 +5000,16 @@ fn expression<'a>(
                     mappings,
                     representation,
                 );
+                let read = unread::variables(&rust[start..]);
+                let mut pattern = String::new();
+                for (version, _) in &clause.bindings {
+                    if read.contains(version) {
+                        write!(pattern, "{}v{version}, ", moves::mutability(*version)).unwrap();
+                    } else {
+                        pattern.push_str("_, ");
+                    }
+                }
+                rust.insert_str(names, &pattern);
                 rust.push_str(", ");
             }
             rust.push_str("None => ");
@@ -8105,7 +8115,10 @@ fn expression<'a>(
                 .convert("_fallback", fallback, expr.ty);
             write!(rust, "{fallback} }} }}").unwrap();
             // No entry can have the key, so nothing leaves the block early.
-            if !rust[label..].contains("break 'lookup ") {
+            if element.is_none() {
+                rust.truncate(label);
+                write!(rust, "{fallback} }}").unwrap();
+            } else if !rust[label..].contains("break 'lookup ") {
                 rust.replace_range(label..label + "'lookup: ".len(), "");
             }
         }
@@ -10958,12 +10971,16 @@ fn emit_protected<'a>(
     let result = representation.rust_type(body.ty);
     if body.suspends(representation.suspending) {
         write!(rust, "(async {{ Ok::<{result}, RuntimeError>(").unwrap();
+        let start = rust.len();
         expression(body, indices, rust, line, mappings, representation);
+        case::without_braces(body, rust, start);
         rust.push_str(") }).await");
         return;
     }
     write!(rust, "(|| -> Result<{result}, RuntimeError> {{ Ok(").unwrap();
+    let start = rust.len();
     expression(body, indices, rust, line, mappings, representation);
+    case::without_braces(body, rust, start);
     rust.push_str(") })()");
 }
 
