@@ -540,7 +540,8 @@ fn type_test(test: &str, value: &Value) -> Evaluated<Value> {
         "is_tuple" => matches!(value, Value::Tuple(_)),
         "is_map" => matches!(value, Value::Map(_)),
         "is_function" => matches!(value, Value::Fun(_)),
-        "is_pid" | "is_port" | "is_reference" => false,
+        "is_reference" => matches!(value, Value::PatternRef(_)),
+        "is_pid" | "is_port" => false,
         _ => {
             return unsupported(format!(
                 ":erlang.{test}/1, which the evaluator does not run yet"

@@ -15,6 +15,7 @@ mod ast;
 pub mod behaviour;
 pub mod bigint;
 pub mod binaries;
+mod binary_pattern;
 pub mod bits;
 mod comprehensions;
 pub mod erlang;

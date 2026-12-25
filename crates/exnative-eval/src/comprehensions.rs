@@ -233,6 +233,7 @@ pub(crate) fn enumerable_impl(value: &Value) -> Evaluated<Value> {
         | Value::Float(_)
         | Value::Binary(_)
         | Value::Bits(_)
+        | Value::PatternRef(_)
         | Value::Tuple(_) => "nil",
     };
     Ok(Value::atom(name))

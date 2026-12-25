@@ -436,8 +436,15 @@ impl<'p> Frame<'p> {
                 _ => unsupported("apply outside arities 2 and 3"),
             };
         }
-        if module == "binary" && function == "copy" {
-            return erlang::copy(args);
+        if module == "binary" {
+            match (function, args.as_slice()) {
+                ("copy", _) => return erlang::copy(args),
+                ("compile_pattern", [pattern]) => return crate::binary_pattern::compile(pattern),
+                ("matches", [subject, pattern]) => {
+                    return crate::binary_pattern::matches(subject, pattern);
+                }
+                _ => {}
+            }
         }
         if module == "erlang" {
             if let Some(result) = self.program.host_call(module, function, &args) {

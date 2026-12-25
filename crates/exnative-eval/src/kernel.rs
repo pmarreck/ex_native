@@ -57,7 +57,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Evaluated<Value> {
             _ => unsupported("Kernel.**/2 of anything but an integer and an exponent not negative"),
         },
         ("inspect", [value]) | ("inspect", [value, _]) => {
-            Ok(Value::Binary(inspect_value(value).into_bytes()))
+            Ok(Value::Binary(inspect_value(value)?.into_bytes()))
         }
         _ => unsupported(format!(
             "Kernel.{function}/{}, which the evaluator does not run yet",
@@ -87,8 +87,14 @@ pub(crate) fn inspect_atom_literal(name: &str) -> String {
     }
 }
 
-fn inspect_value(value: &Value) -> String {
-    match value {
+fn inspect_value(value: &Value) -> Evaluated<String> {
+    let inspect_items = |items: &[Value]| {
+        items
+            .iter()
+            .map(inspect_value)
+            .collect::<Evaluated<Vec<_>>>()
+    };
+    Ok(match value {
         Value::Atom(name) => inspect_atom_literal(name),
         Value::Int(n) => n.to_string(),
         Value::Big(n) => n.to_decimal(),
@@ -115,28 +121,29 @@ fn inspect_value(value: &Value) -> String {
             }
         }
         Value::Tuple(items) => {
-            let parts: Vec<String> = items.iter().map(inspect_value).collect();
+            let parts = inspect_items(items)?;
             format!("{{{}}}", parts.join(", "))
         }
         Value::List { items, tail: None } => {
-            let parts: Vec<String> = items.iter().map(inspect_value).collect();
+            let parts = inspect_items(items)?;
             format!("[{}]", parts.join(", "))
         }
         Value::List {
             items,
             tail: Some(tail),
         } => {
-            let parts: Vec<String> = items.iter().map(inspect_value).collect();
-            format!("[{} | {}]", parts.join(", "), inspect_value(tail))
+            let parts = inspect_items(items)?;
+            format!("[{} | {}]", parts.join(", "), inspect_value(tail)?)
         }
         Value::Map(entries) => {
-            let parts: Vec<String> = entries
+            let parts = entries
                 .iter()
-                .map(|(k, v)| format!("{} => {}", inspect_value(k), inspect_value(v)))
-                .collect();
+                .map(|(k, v)| Ok(format!("{} => {}", inspect_value(k)?, inspect_value(v)?)))
+                .collect::<Evaluated<Vec<_>>>()?;
             format!("%{{{}}}", parts.join(", "))
         }
         Value::Bits(_) => "<<bits>>".to_owned(),
+        Value::PatternRef(_) => return unsupported("inspecting a compile-time reference"),
         Value::Fun(_) => "#Function<compile_time>".to_owned(),
-    }
+    })
 }

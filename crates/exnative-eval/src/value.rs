@@ -38,6 +38,8 @@ pub enum Value {
     /// A map's entries, sorted by key in term order, no two keys exactly
     /// equal.
     Map(Vec<(Value, Value)>),
+    /// An opaque reference owned by a compiled :binary pattern.
+    PatternRef(Rc<crate::binary_pattern::Pattern>),
     Fun(Rc<Fun>),
 }
 
@@ -155,7 +157,7 @@ impl Value {
         !matches!(self, Value::Atom(name) if name == "nil" || name == "false")
     }
 
-    /// The term this value is, or `None` when it holds a function.
+    /// The term this value is, or `None` when it holds a function or reference.
     pub fn to_term(&self) -> Option<Term> {
         Some(match self {
             Value::Atom(name) => Term::Atom(name.clone()),
@@ -189,7 +191,7 @@ impl Value {
                     .map(|(key, value)| Some((key.to_term()?, value.to_term()?)))
                     .collect::<Option<_>>()?,
             ),
-            Value::Fun(_) => return None,
+            Value::Fun(_) | Value::PatternRef(_) => return None,
         })
     }
 
@@ -246,7 +248,7 @@ pub fn in_term_order(entries: &[(Value, Value)]) -> Result<(), &'static str> {
 
 fn holds_atom_or_float(value: &Value) -> bool {
     match value {
-        Value::Atom(_) | Value::Float(_) | Value::Fun(_) => true,
+        Value::Atom(_) | Value::Float(_) | Value::Fun(_) | Value::PatternRef(_) => true,
         Value::Int(_) | Value::Big(_) | Value::Binary(_) | Value::Bits(_) => false,
         Value::Tuple(items) => items.iter().any(holds_atom_or_float),
         Value::List { items, tail } => {

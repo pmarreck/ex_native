@@ -33,6 +33,7 @@ fn rank(value: &Value) -> u8 {
     match value {
         Value::Int(_) | Value::Big(_) | Value::Float(_) => 0,
         Value::Atom(_) => 1,
+        Value::PatternRef(_) => 2,
         Value::Fun(_) => 3,
         Value::Tuple(_) => 6,
         Value::Map(_) => 7,
@@ -83,6 +84,7 @@ fn order(left: &Value, right: &Value, exact: bool) -> Ordering {
                 tail: b_tail,
             },
         ) => lists(a, a_tail.as_deref(), b, b_tail.as_deref(), exact),
+        (Value::PatternRef(a), Value::PatternRef(b)) => a.identity.cmp(&b.identity),
         (Value::Fun(a), Value::Fun(b)) => a
             .arity()
             .cmp(&b.arity())
