@@ -2,12 +2,14 @@
 //! never refers to. Runtime files come as a whole, and most programs need
 //! only a part of them.
 //!
-//! Names decide, without scopes: an item stays if any kept item mentions
-//! its name anywhere. So the pass can keep too much, but what it leaves
-//! out has no mention, and rustc rejects the program if that was wrong.
+//! Names decide, without scopes: an item stays if a kept item mentions its
+//! name in a way that can refer to it. `Type::name` and `value.name` never
+//! mean a free function, and a plain `name` never a type's own function.
+//! So the pass can keep too much, but what it leaves out has no mention,
+//! and rustc rejects the program if that was wrong.
 
 use super::Mapping;
-use items::{Items, Role};
+use items::{Item, Items, Role, Way};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
@@ -59,24 +61,87 @@ impl Hasher for NameHasher {
 
 type Names<'a, T> = HashMap<&'a str, T, BuildHasherDefault<NameHasher>>;
 
+/// The items that a mention can refer to. Each list is taken by the first
+/// mention that reaches it, so all lookups together are O(mentions + items).
+#[derive(Default)]
+struct Definitions<'a> {
+    /// Everything outside of an impl.
+    free: Names<'a, Vec<usize>>,
+    /// Traits by the names of their members.
+    traits: Names<'a, Vec<usize>>,
+    /// The functions and constants of all types.
+    own: Names<'a, Vec<usize>>,
+    /// The same by type. A taken list stays, empty, to tell that the type
+    /// has such a function.
+    of_type: HashMap<(&'a str, &'a str), Vec<usize>, BuildHasherDefault<NameHasher>>,
+}
+
+impl<'a> Definitions<'a> {
+    fn read(items: &[Item<'a>], layouts: &HashSet<&'a str>) -> Self {
+        let mut found = Self::default();
+        for (index, item) in items.iter().enumerate() {
+            let Role::Definition { names, .. } = &item.role else {
+                continue;
+            };
+            let name = names[0];
+            let Some(parent) = item.parent else {
+                found.free.entry(name).or_default().push(index);
+                for member in &names[1..] {
+                    found.traits.entry(member).or_default().push(index);
+                }
+                continue;
+            };
+            found.own.entry(name).or_default().push(index);
+            if let Role::Impl { header } = &items[parent].role {
+                for (_, layout) in header.iter().filter(|(_, name)| layouts.contains(name)) {
+                    let functions = found.of_type.entry((layout, name)).or_default();
+                    functions.push(index);
+                }
+            }
+        }
+        found
+    }
+
+    /// Takes the items that the mention can refer to. `is_type` tells
+    /// whether a path begins with a type or trait of the program. An alias,
+    /// a module, `Self` or a type parameter can lead anywhere.
+    fn take(&mut self, way: Way<'a>, name: &'a str, is_type: impl Fn(&str) -> bool) -> Vec<usize> {
+        let (free, root) = match way {
+            Way::Plain => return self.free.remove(name).unwrap_or_default(),
+            Way::Member => (false, None),
+            Way::Path(root) if is_type(root) => (false, Some(root)),
+            Way::Path(_) => (true, None),
+        };
+        let mut taken = self.traits.remove(name).unwrap_or_default();
+        if free {
+            taken.extend(self.free.remove(name).unwrap_or_default());
+        }
+        match root.and_then(|root| self.of_type.get_mut(&(root, name))) {
+            Some(functions) => taken.append(functions),
+            None => taken.extend(self.own.remove(name).unwrap_or_default()),
+        }
+        taken
+    }
+}
+
 /// The parts of the source to leave out, in order. Every item is visited
 /// once and every mention looked up once: O(source) with hashing.
 fn unused(source: &str) -> Vec<Range<usize>> {
     let read = tokens::read(source);
     let Items { items, modules } = items::split(source, &read);
     let modules: HashSet<_> = modules.into_iter().collect();
-    let mut definitions = Names::<Vec<usize>>::default();
-    let mut layouts = HashSet::new();
-    for (index, item) in items.iter().enumerate() {
-        if let Role::Definition { names, layout } = &item.role {
-            for name in names {
-                definitions.entry(name).or_default().push(index);
-            }
-            if *layout {
-                layouts.insert(names[0]);
-            }
-        }
-    }
+    let layouts: HashSet<_> = items
+        .iter()
+        .filter_map(|item| match &item.role {
+            Role::Definition {
+                names,
+                layout: true,
+            } => Some(names[0]),
+            _ => None,
+        })
+        .collect();
+    let mut definitions = Definitions::read(&items, &layouts);
+    let is_type = |root: &str| layouts.contains(root) && !modules.contains(root);
 
     // An impl waits for each type and trait of the program in its header.
     let mut waiting = HashMap::<&str, Vec<usize>>::new();
@@ -131,9 +196,9 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         pending.extend((index + 1..).zip(functions).filter_map(|(function, item)| {
             (mentioned[function] || matches!(item.role, Role::Root)).then_some(function)
         }));
-        let mentions = &read.tokens[items[index].mentions.clone()];
-        items::mentions(source, mentions, |name| {
-            for user in definitions.remove(name).unwrap_or_default() {
+        let mentions = items[index].mentions.clone();
+        items::mentions(source, &read.tokens, mentions, |way, name| {
+            for user in definitions.take(way, name, is_type) {
                 mentioned[user] = true;
                 if items[user].parent.is_none_or(|parent| kept[parent]) {
                     pending.push(user);

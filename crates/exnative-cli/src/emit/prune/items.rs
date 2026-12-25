@@ -284,13 +284,56 @@ impl<'a> Reader<'a, '_> {
     }
 }
 
-/// Calls `visit` with each name that the tokens mention.
-pub(super) fn mentions<'a>(source: &'a str, tokens: &[Token], mut visit: impl FnMut(&'a str)) {
-    for token in tokens {
-        let text = &source[token.range.clone()];
-        match token.kind {
-            Kind::Name => visit(text.strip_prefix("r#").unwrap_or(text)),
-            Kind::Text => format_arguments(text).for_each(&mut visit),
+/// How a mention is written, which limits what it can refer to.
+#[derive(Clone, Copy)]
+pub(super) enum Way<'a> {
+    /// `name`: never a type's own function.
+    Plain,
+    /// `value.name`: a field, or a function of a type or trait.
+    Member,
+    /// `root::name`, with an empty root after `>::`.
+    Path(&'a str),
+}
+
+/// Calls `visit` with each name that the tokens mention: O(tokens).
+pub(super) fn mentions<'a>(
+    source: &'a str,
+    tokens: &[Token],
+    range: Range<usize>,
+    mut visit: impl FnMut(Way<'a>, &'a str),
+) {
+    let name = |at: usize| {
+        let text = &source[tokens[at].range.clone()];
+        text.strip_prefix("r#").unwrap_or(text)
+    };
+    // Two marks directly after each other, such as `::` or `..`.
+    let pair = |last: usize, mark: u8| {
+        last > 0
+            && tokens[last - 1..=last]
+                .iter()
+                .all(|token| token.kind == Kind::Mark(mark))
+            && tokens[last - 1].range.end == tokens[last].range.start
+    };
+    for at in range {
+        match tokens[at].kind {
+            Kind::Name => {
+                let way = match at.checked_sub(1).map(|last| (last, tokens[last].kind)) {
+                    Some((last, Kind::Mark(b'.'))) if !pair(last, b'.') => Way::Member,
+                    Some((last, Kind::Mark(b':'))) if pair(last, b':') => {
+                        let root = last.checked_sub(2);
+                        let root = root.filter(|&root| tokens[root].kind == Kind::Name);
+                        Way::Path(root.map_or("", name))
+                    }
+                    // This gives a function its name.
+                    Some((last, Kind::Name)) if name(last) == "fn" => continue,
+                    _ => Way::Plain,
+                };
+                visit(way, name(at));
+            }
+            Kind::Text => {
+                format_arguments(&source[tokens[at].range.clone()])
+                    .for_each(|name| visit(Way::Plain, name));
+            }
             _ => {}
         }
     }

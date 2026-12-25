@@ -128,3 +128,43 @@ fn the_source_map_follows_its_lines() {
     assert_eq!(lines, [old[3], old[4], old[5], old[7], old[8], old[9]]);
     assert_eq!(lines, new);
 }
+
+#[test]
+fn a_type_path_or_a_method_call_reaches_no_free_function() {
+    let source = "struct Number;\nimpl Number { fn normalize() {} fn scale(&self) {} }\nmod text {\n    pub fn normalize() { only_text() }\n    fn only_text() {}\n    pub fn scale() {}\n}\nfn main() { Number::normalize(); Number.scale() }";
+    assert_eq!(
+        kept(source),
+        "struct Number; impl Number { fn normalize() {} fn scale(&self) {} } mod text { } fn main() { Number::normalize(); Number.scale() }"
+    );
+}
+
+#[test]
+fn a_type_path_reaches_only_the_functions_of_that_type() {
+    let source = "struct Used;\nimpl Used { fn new() {} }\nstruct Other;\nimpl Other { fn new() {} }\nfn main() { Used::new(); let _ = Other; }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Used { fn new() {} } struct Other; impl Other {  } fn main() { Used::new(); let _ = Other; }"
+    );
+}
+
+#[test]
+fn a_plain_name_reaches_no_own_function_and_a_range_is_no_method_call() {
+    let source = "struct Used;\nimpl Used { fn limit() {} }\nfn limit() -> u8 { 1 }\nfn end() -> u8 { 2 }\nfn main() { let _ = Used; for _ in limit()..end() {} }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Used {  } fn limit() -> u8 { 1 } fn end() -> u8 { 2 } fn main() { let _ = Used; for _ in limit()..end() {} }"
+    );
+}
+
+#[test]
+fn a_path_that_may_name_several_things_keeps_them_all() {
+    // An alias, `Self`, a type parameter and a module can each lead there.
+    let source = "struct Used;\ntype Alias = Used;\nimpl Used { fn one() { Self::two() } fn two() {} fn three() {} }\nmod inner { pub fn four() {} }\nfn main() { Alias::one(); inner::four(); go::<Used>() }\nfn go<T>() { T::three() }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}
+
+#[test]
+fn a_type_path_reaches_the_functions_of_its_alias_and_its_traits() {
+    let source = "struct Used;\ntype Alias = Used;\nimpl Alias { fn one() {} }\ntrait Named { fn name(); }\nimpl Named for Used { fn name() {} }\nfn main() { Used::one(); Used::name() }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}
