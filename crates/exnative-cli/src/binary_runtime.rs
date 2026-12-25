@@ -72,7 +72,7 @@ fn check_reads(value: &Binary, wanted: &[u8], random: &mut Random) {
     let view = value.bit_view();
     let model = Binary::from_buffer(wanted.to_vec());
     let model = model.bit_view();
-    assert_eq!(view.bit_length(), wanted.len() * 8);
+    assert_eq!(view.bits, wanted.len() * 8);
     for _ in 0..4 {
         let width = 1 + random.below(64.min(wanted.len() * 8));
         let offset = (place(value, random) * 8 + random.below(8)).min(wanted.len() * 8 - width);

@@ -1,5 +1,6 @@
 use super::case_label::Label;
 pub(super) use super::diagnostic_text::value_text;
+use super::view::{Form, Scope};
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression,
     comparison_expression, expression, improper_remainder, little_endian, located_error,
@@ -108,11 +109,11 @@ fn emit_case<'a>(
         borrow_expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
-    let views = subjects
-        .iter()
-        .map(|subject| subject.ty.is_binary() || is_bit_frame(subject))
-        .collect();
-    let views = super::view::Scope::enter(views);
+    let views = Scope::enter(subjects.iter().map(|subject| match subject.ty {
+        _ if is_bit_frame(subject) => Form::View,
+        ty if ty.is_binary() => Form::Binary,
+        _ => Form::Other,
+    }));
     let view_at = rust.len();
     let mut label = Label::open(rust);
     rust.push_str("{ ");
@@ -1451,22 +1452,15 @@ fn emit_match_check<'a>(
             id,
         } => {
             let value = match_bit_subject(value, line, mappings, representation);
+            let bits = super::view::bits(&value);
             let start = bit_position(*start);
             write!(rust, "let Some(_bit_end{id}) = ").unwrap();
             match width {
                 BitWidth::Constant(width) => {
-                    write!(
-                        rust,
-                        "checked_bit_end(({value}).bit_length(), {start}, {width})"
-                    )
-                    .unwrap();
+                    write!(rust, "checked_bit_end({bits}, {start}, {width})").unwrap();
                 }
                 BitWidth::Remaining(unit) => {
-                    write!(
-                        rust,
-                        "bit_remainder_end(({value}).bit_length(), {start}, {unit})"
-                    )
-                    .unwrap();
+                    write!(rust, "bit_remainder_end({bits}, {start}, {unit})").unwrap();
                 }
                 BitWidth::Sized {
                     value: size,
@@ -1478,7 +1472,7 @@ fn emit_match_check<'a>(
                     rust.push_str("let _size = (|| -> Result<_, RuntimeError> { Ok(");
                     expression(size, indices, rust, line, mappings, representation);
                     let size = integer_size(size.ty, representation);
-                    write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| checked_bit_end(({value}).bit_length(), {start}, width)) }}").unwrap();
+                    write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| checked_bit_end({bits}, {start}, width)) }}").unwrap();
                 }
             }
         }

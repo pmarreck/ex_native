@@ -6,9 +6,18 @@
 
 use std::cell::RefCell;
 
+/// What a case compares its clauses with.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Form {
+    /// A binary that a view may be taken of.
+    Binary,
+    /// A piece of the bits that a comprehension reads. It is a view already.
+    View,
+    Other,
+}
+
 struct Subject {
-    // The subject is a binary that a view may be taken of.
-    viewable: bool,
+    form: Form,
     used: bool,
 }
 
@@ -21,14 +30,8 @@ thread_local! {
 pub(super) struct Scope;
 
 impl Scope {
-    pub(super) fn enter(viewable: Vec<bool>) -> Self {
-        let subjects = viewable
-            .into_iter()
-            .map(|viewable| Subject {
-                viewable,
-                used: false,
-            })
-            .collect();
+    pub(super) fn enter(forms: impl Iterator<Item = Form>) -> Self {
+        let subjects = forms.map(|form| Subject { form, used: false }).collect();
         SCOPES.with(|scopes| scopes.borrow_mut().push(subjects));
         Self
     }
@@ -60,8 +63,8 @@ pub(super) fn use_view(subject: usize) -> bool {
             .last_mut()
             .and_then(|subjects| subjects.get_mut(subject))
             .is_some_and(|subject| {
-                subject.used |= subject.viewable;
-                subject.viewable
+                subject.used |= subject.form != Form::Other;
+                subject.used
             })
     })
 }
@@ -81,15 +84,27 @@ pub(super) fn open(value: &str) -> String {
     }
 }
 
-/// Like `use_view`, but only for a view that other reads already require.
+/// The code for the number of bits of a value, which can be a view.
+pub(super) fn bits(value: &str) -> String {
+    if is_open(value) {
+        format!("{value}.bits")
+    } else {
+        format!("({value}).bit_length()")
+    }
+}
+
+/// Like `use_view`, but for a binary only if other reads already require it.
 /// Some programs measure binaries without including the bit runtime, which
 /// has no views.
 pub(super) fn view_in_use(subject: usize) -> bool {
     SCOPES.with(|scopes| {
         scopes
-            .borrow()
-            .last()
-            .and_then(|subjects| subjects.get(subject))
-            .is_some_and(|subject| subject.used)
+            .borrow_mut()
+            .last_mut()
+            .and_then(|subjects| subjects.get_mut(subject))
+            .is_some_and(|subject| {
+                subject.used |= subject.form == Form::View;
+                subject.used
+            })
     })
 }

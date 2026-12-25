@@ -204,10 +204,6 @@ fn bit_remainder_end(bits: usize, offset: usize, unit: usize) -> Option<usize> {
 }
 
 impl BitView<'_> {
-    fn bit_length(&self) -> usize {
-        self.bits
-    }
-
     // Whether `bytes` has all bits of a field. It does not if the value is in pieces
     // and the field goes beyond the first one.
     #[inline(always)]

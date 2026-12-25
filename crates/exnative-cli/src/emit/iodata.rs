@@ -99,7 +99,7 @@ impl Walker<'_> {
                         "let _binary = _view.binary_slice(0, _bits);"
                     };
                     format!(
-                        "{{ let _view = ({part}).bit_view(); let _bits = _view.bit_length();
+                        "{{ let _view = ({part}).bit_view(); let _bits = _view.bits;
                        if !_bits.is_multiple_of(8) {{ return Err({invalid}); }}
                        {packed} {consume} }}"
                     )

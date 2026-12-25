@@ -180,7 +180,7 @@ fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
             )
         }
         Repr::Bitstring => format!(
-            "{{ let bits = ({value}).bit_view(); let length = bits.bit_length(); encoding.bits(length, (0..length).step_by(8).map(|offset| {{ let width = (length - offset).min(8); (bits.chunk(offset, width) as u8) << (8 - width) }})); }}"
+            "{{ let bits = ({value}).bit_view(); let length = bits.bits; encoding.bits(length, (0..length).step_by(8).map(|offset| {{ let width = (length - offset).min(8); (bits.chunk(offset, width) as u8) << (8 - width) }})); }}"
         ),
         Repr::BinaryList => {
             let item = append("item", Type::Binary, representation);

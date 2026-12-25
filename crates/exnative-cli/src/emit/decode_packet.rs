@@ -106,7 +106,7 @@ fn data(value: &str, ty: Type, representation: Representation<'_>) -> String {
         |value, ty| match ty {
             Type::Binary => format!("Some(({value}).clone())"),
             Type::Bitstring => format!(
-                "{{ let _view = ({value}).bit_view(); let _bits = _view.bit_length(); \
+                "{{ let _view = ({value}).bit_view(); let _bits = _view.bits; \
                  _bits.is_multiple_of(8).then(|| _view.binary_slice(0, _bits)) }}"
             ),
             _ => "None".into(),

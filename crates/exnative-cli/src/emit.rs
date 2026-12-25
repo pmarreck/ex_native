@@ -8895,11 +8895,13 @@ fn expression<'a>(
             }
         }
         ExprKind::BitLengthCheck { value, width } => {
-            rust.push_str("if (");
+            rust.push_str("if ");
+            let start = rust.len();
             borrow_bit_subject(value, false, indices, rust, line, mappings, representation);
+            let bits = view::bits(&rust.split_off(start));
             write!(
                 rust,
-                ").bit_length() == {} {{ \"true\" }} else {{ \"false\" }}",
+                "{bits} == {} {{ \"true\" }} else {{ \"false\" }}",
                 bit_position(*width)
             )
             .unwrap();

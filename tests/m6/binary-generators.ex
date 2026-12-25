@@ -13,5 +13,9 @@ defmodule NativeBinaryGenerators do
 
     unpaired = for <<left, right <- "abc">>, do: {left, right}
     IO.puts(unpaired === [{97, 98}])
+
+    # These only compare the length of a piece, and read nothing from it.
+    unread = {for(<<_::8 <- "abc">>, do: 1), for(<<_::10 <- "abc">>, do: 1)}
+    IO.puts(unread === {[1, 1, 1], [1, 1]})
   end
 end

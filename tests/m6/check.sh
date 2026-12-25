@@ -108,9 +108,9 @@ check comprehensions comprehensions NativeComprehensions.main "$prefix"$'0\nempt
 check comprehensions comprehensions NativeComprehensions.main "$prefix"$'1\nyes\n'"$suffix" skip yes
 check comprehensions comprehensions NativeComprehensions.main "$prefix"$'2\nother\n'"$suffix" same same other last
 check wide-ranges comprehensions NativeComprehensions.wide_ranges $'true\ntrue\ntrue\ntrue\ntrue\n'
-check binary-generators binary-generators NativeBinaryGenerators.main $'true\ntrue\ntrue\ntrue\n'
-check binary-generators binary-generators NativeBinaryGenerators.main $'false\ntrue\ntrue\ntrue\n' B0z
-check binary-generators binary-generators NativeBinaryGenerators.main $'false\ntrue\ntrue\ntrue\n' ''
+check binary-generators binary-generators NativeBinaryGenerators.main $'true\ntrue\ntrue\ntrue\ntrue\n'
+check binary-generators binary-generators NativeBinaryGenerators.main $'false\ntrue\ntrue\ntrue\ntrue\n' B0z
+check binary-generators binary-generators NativeBinaryGenerators.main $'false\ntrue\ntrue\ntrue\ntrue\n' ''
 check map-generators comprehensions NativeComprehensions.maps $'map input\ntrue\n30\ntrue\ntrue\ntrue\n'
 reference 1 comprehensions NativeComprehensions.tagged_map
 expect_bytes "$stdout" ''
