@@ -23,10 +23,12 @@ impl BinaryList {
         &self.items[self.start..]
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn len(&self) -> usize {
         self.as_slice().len()
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn drop_prefix(&self, count: usize) -> Option<Self> {
         (count <= self.len()).then(|| Self {
             items: self.items.clone(),
@@ -38,10 +40,12 @@ impl BinaryList {
         self.as_slice().first()
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn iter(&self) -> std::slice::Iter<'_, Binary> {
         self.as_slice().iter()
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn match_prefix<const N: usize>(&self, exact: bool) -> Option<([&Binary; N], Self)> {
         let items = self.as_slice();
         if items.len() < N || (exact && items.len() != N) {

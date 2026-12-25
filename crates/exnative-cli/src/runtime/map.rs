@@ -211,10 +211,12 @@ impl<K, V> Map<K, V> {
         }
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn len(&self) -> usize {
         self.live
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn is_empty(&self) -> bool {
         self.live == 0
     }
@@ -230,6 +232,7 @@ impl<K, V> Map<K, V> {
         }
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)>
     where
         K: TermOrder,
@@ -279,6 +282,7 @@ impl<K, V> Map<K, V> {
             .position(|entry| matches!(entry, Some((candidate, _)) if candidate.borrow() == key))
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn get<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,

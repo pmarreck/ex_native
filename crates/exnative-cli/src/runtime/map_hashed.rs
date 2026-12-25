@@ -64,10 +64,12 @@ impl<K, V> Map<K, V> {
         Self::new()
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -76,6 +78,7 @@ impl<K, V> Map<K, V> {
         self.iter()
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.values().map(|(key, value)| (key, value))
     }
@@ -96,6 +99,7 @@ impl<K, V> Map<K, V> {
         Err((hash, counter))
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     pub fn get<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,

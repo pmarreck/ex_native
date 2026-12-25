@@ -37,10 +37,12 @@ impl<T> List<T> {
         }
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn len(&self) -> usize {
         self.len
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn drop_prefix(&self, count: usize) -> Option<Self> {
         let len = self.len.checked_sub(count)?;
         let mut next = self.head.as_ref();
@@ -53,6 +55,7 @@ impl<T> List<T> {
         })
     }
 
+    #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn match_prefix<const N: usize>(&self, exact: bool) -> Option<([&T; N], Self)> {
         if self.len < N || (exact && self.len != N) {
             return None;
