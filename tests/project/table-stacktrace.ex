@@ -55,8 +55,12 @@ defmodule TableStack do
     try do
       call.()
     rescue
-      e in RuntimeError -> {:runtime, Exception.message(e)}
-      e in ArgumentError -> {:argument, Exception.message(e), hd(__STACKTRACE__)}
+      e in RuntimeError ->
+        {:runtime, Exception.message(e)}
+
+      e in ArgumentError ->
+        [frame | _] = __STACKTRACE__
+        {:argument, Exception.message(e), frame}
     end
   end
 
@@ -70,7 +74,9 @@ defmodule TableStack do
     try do
       {:ok, call.(table)}
     rescue
-      e in ArgumentError -> {:error, Exception.message(e), hd(__STACKTRACE__)}
+      e in ArgumentError ->
+        [frame | _] = __STACKTRACE__
+        {:error, Exception.message(e), frame}
     end
   end
 end
