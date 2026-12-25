@@ -35,7 +35,17 @@ defp unescape(<<?\\, char::utf8, rest::binary>>, acc) do
   unescape(rest, <<acc::binary, escaped(char)::utf8>>)
 end
 
-defp unescape(<<byte, rest::binary>>, acc), do: unescape(rest, <<acc::binary, byte>>)
+# Consume a whole literal run at once. A long documentation string must
+# not take one evaluator call per byte. Consume the first byte even for
+# a final backslash, which starts no escape sequence.
+defp unescape(<<byte, rest::binary>> = text, acc) do
+  case :binary.match(rest, <<?\\>>) do
+    :nomatch -> <<acc::binary, text::binary>>
+    {size, 1} ->
+      <<literal::binary-size(^size), tail::binary>> = rest
+      unescape(tail, <<acc::binary, byte, literal::binary>>)
+  end
+end
 
 # The digits of `\u{...}` up to its brace, one to six of them.
 defp braced_hex(<<?}, rest::binary>>, value, count) when :erlang.>(count, 0) do

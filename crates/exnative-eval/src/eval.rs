@@ -440,6 +440,12 @@ impl<'p> Frame<'p> {
             match (function, args.as_slice()) {
                 ("copy", _) => return erlang::copy(args),
                 ("compile_pattern", [pattern]) => return crate::binary_pattern::compile(pattern),
+                ("match", [Value::Binary(bytes), Value::Binary(needle)]) if needle.len() == 1 => {
+                    return Ok(match bytes.iter().position(|byte| *byte == needle[0]) {
+                        Some(at) => Value::tuple(vec![Value::Int(at as i64), Value::Int(1)]),
+                        None => Value::atom("nomatch"),
+                    });
+                }
                 ("matches", [subject, pattern]) => {
                     return crate::binary_pattern::matches(subject, pattern);
                 }

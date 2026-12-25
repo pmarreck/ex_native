@@ -185,6 +185,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_strings_read_escapes_between_literal_runs() {
+        use exnative_syntax::parse::{Options, string_to_quoted};
+        let text = "abé".repeat(1024);
+        let source =
+            format!("defmodule LongSigil do\n def text, do: ~s({text}\\n{text}\\x21)\nend");
+        let options = Options {
+            columns: true,
+            token_metadata: true,
+        };
+        let form = string_to_quoted(&source, "long.ex", options).unwrap();
+        let crate::Expansion::Modules { modules, .. } =
+            crate::definitions::expand_file(&form, "long.ex").unwrap()
+        else {
+            panic!("long sigil was rejected")
+        };
+        let mut program = exnative_eval::Program::new();
+        for module in modules {
+            program
+                .load(&module.name, &module.payload.unwrap())
+                .unwrap();
+        }
+        let result = program
+            .call("Elixir.LongSigil", "text", vec![], false)
+            .unwrap();
+        assert!(matches!(result, exnative_eval::Value::Binary(bytes)
+            if bytes == format!("{text}\n{text}!").as_bytes()));
+    }
+
+    #[test]
     fn the_kernel_source_expands_whole_with_its_macros() {
         let kernel = build().unwrap_or_else(|why| panic!("{why}"));
         for (name, arity) in [
