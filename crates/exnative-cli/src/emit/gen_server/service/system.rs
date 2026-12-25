@@ -1,4 +1,5 @@
 use super::{GenServerStartPlan, Representation, Type, reply_message, variant_pattern};
+use crate::emit::owned;
 use std::fmt::Write;
 
 // Suspended servers continue to accept system commands and parent
@@ -116,11 +117,12 @@ pub(super) fn stops(plan: &GenServerStartPlan, rust: &mut String, repr: Represen
         let guard = stop_guard(stop.system);
         let pattern = variant_pattern(stop.message, "signal", repr);
         let value = if stop.system {
-            "signal.2.1.clone()"
+            "signal.2.1"
         } else {
-            "signal.2.clone()"
+            "signal.2"
         };
-        let reason = repr.shapes.convert(value, stop.reason, repr.actor_exit);
+        let value = owned(value, stop.reason, repr);
+        let reason = repr.shapes.convert(&value, stop.reason, repr.actor_exit);
         write!(rust, "{pattern} if {guard} => {{ ").unwrap();
         if stop.system {
             let reply = reply_message(r#""ok""#, Type::ATOM, repr);
@@ -152,11 +154,12 @@ pub(in crate::emit) fn supervisor_stop(
         let guard = stop_guard(stop.system);
         let pattern = variant_pattern(stop.message, "signal", repr);
         let value = if stop.system {
-            "signal.2.1.clone()"
+            "signal.2.1"
         } else {
-            "signal.2.clone()"
+            "signal.2"
         };
-        let reason = repr.shapes.convert(value, stop.reason, repr.actor_exit);
+        let value = owned(value, stop.reason, repr);
+        let reason = repr.shapes.convert(&value, stop.reason, repr.actor_exit);
         let reply = if stop.system {
             let response = reply_message(r#""ok""#, Type::ATOM, repr);
             format!("Some((signal.1.0, signal.1.1, ActorMessage({response})))")

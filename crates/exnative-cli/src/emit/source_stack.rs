@@ -1,5 +1,5 @@
 //! Render caught source frames independently of process supervision.
-use super::{ActorFailures, Representation, Type};
+use super::{ActorFailures, Representation, Type, owned};
 use std::fmt::Write as _;
 pub(super) fn emit(
     rust: &mut String,
@@ -54,7 +54,11 @@ pub(super) fn emit(
             let member = representation
                 .exception_member(ty)
                 .expect("actor BIF arguments retained");
-            let arguments = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
+            let arguments = shapes.convert(
+                &owned("*arguments", *ty, representation),
+                *ty,
+                failures.frame_argument,
+            );
             write!(
                 cases,
                 "MatchExceptionTerm::V{member}(arguments) => {arguments}, "
@@ -79,7 +83,7 @@ pub(super) fn emit(
             for ty in layout.arguments.values() {
                 let member = representation.exception_member(ty)
                     .expect("actor function arguments retained");
-                let argument = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
+                let argument = shapes.convert(&owned("*arguments", *ty, representation), *ty, failures.frame_argument);
                 write!(cases, "MatchExceptionTerm::V{member}(arguments) => {argument}, ").unwrap();
             }
             format!(
@@ -95,7 +99,11 @@ pub(super) fn emit(
             let member = representation
                 .exception_member(ty)
                 .expect("source error arguments retained");
-            let arguments = shapes.convert("(*arguments).clone()", *ty, failures.frame_argument);
+            let arguments = shapes.convert(
+                &owned("*arguments", *ty, representation),
+                *ty,
+                failures.frame_argument,
+            );
             write!(
                 cases,
                 "Some(MatchExceptionTerm::V{member}(arguments)) => {arguments}, "

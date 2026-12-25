@@ -4274,11 +4274,14 @@ fn expression<'a>(
         ExprKind::GenServerReply(plan) => {
             gen_server::reply(plan, indices, rust, line, mappings, representation)
         }
-        ExprKind::GenServerStopValue { actual } => rust.push_str(if *actual {
-            "_actual_reason.0.clone()"
-        } else {
-            "_payload.clone()"
-        }),
+        ExprKind::GenServerStopValue { actual } => {
+            let place = if *actual {
+                "_actual_reason.0"
+            } else {
+                "_payload"
+            };
+            rust.push_str(&owned(place, expr.ty, representation));
+        }
         ExprKind::GenServerRequest(plan) => {
             gen_server::request(plan, expr, indices, rust, line, mappings, representation)
         }
@@ -9461,7 +9464,9 @@ fn expression<'a>(
         }
         ExprKind::InspectScalar(value) => {
             rust.push_str("{ let _inspected = ");
+            let start = rust.len();
             expression(value, indices, rust, line, mappings, representation);
+            case::ungroup(rust, start);
             let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
             write!(rust, "; {printed} }}").unwrap();
         }
@@ -9500,7 +9505,9 @@ fn expression<'a>(
             sorted_maps,
         } => {
             rust.push_str("{ let _inspected = ");
+            let start = rust.len();
             expression(value, indices, rust, line, mappings, representation);
+            case::ungroup(rust, start);
             let name = inspect::function(representation.shapes.repr(value.ty));
             let styles = format!(
                 "InspectModes {{ radix: InspectRadix::{:?}, binaries: InspectBinaries::{:?}, charlists: InspectCharlists::{:?} }}",
@@ -11193,7 +11200,11 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
         let mut code = String::from("match reason { ");
         for (index, member) in members.iter().enumerate() {
             let value = if shapes.contains_repr(destination_members, *member) {
-                shapes.convert("(*_member).clone()", *member, destination)
+                shapes.convert(
+                    &owned("*_member", *member, representation),
+                    *member,
+                    destination,
+                )
             } else {
                 fallback.clone()
             };
@@ -11202,7 +11213,11 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
         code.push('}');
         code
     } else if shapes.contains_repr(destination_members, source) {
-        shapes.convert("(*reason).clone()", source, destination)
+        shapes.convert(
+            &owned("*reason", source, representation),
+            source,
+            destination,
+        )
     } else {
         fallback.clone()
     };
