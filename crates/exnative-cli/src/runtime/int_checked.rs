@@ -18,6 +18,7 @@ impl Unary {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(dead_code, reason = "each program uses only some operators")]
 pub(super) enum BinaryOp {
     Add,
     Subtract,

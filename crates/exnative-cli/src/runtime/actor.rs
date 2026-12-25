@@ -76,6 +76,7 @@ impl ExitReason for &'static str {
 }
 
 #[derive(Clone, Copy)]
+#[allow(dead_code, reason = "each program starts its applications in only some modes")]
 pub enum ApplicationMode {
     Temporary,
     Transient,
@@ -406,8 +407,10 @@ fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
 
 struct ActorSystem<M, R: ExitReason> {
     identity: u64,
+    #[allow(dead_code, reason = "only programs that ask for the scheduler count read it")]
     schedulers: (usize, usize),
     next_process: AtomicU64,
+    #[allow(dead_code, reason = "only programs that make references advance it")]
     next_reference: AtomicU64,
     #[cfg(feature = "actor-aliases")]
     aliases: Arc<Mutex<AliasRegistry<M>>>,
@@ -448,6 +451,7 @@ struct ProcessRecord<M, R: ExitReason> {
     /// The process's dictionary, shared so that another process can read it
     /// (`process_info(Pid, {dictionary, Key})`); its type is the program's
     /// `ActorDictionary`.
+    #[allow(dead_code, reason = "only programs that inspect a process read it from here")]
     dictionary: Arc<dyn std::any::Any + Send + Sync>,
     #[cfg(feature = "tcp")]
     tcp: super::socket_runtime::Sockets<super::tcp_runtime::TcpSocket>,
@@ -481,9 +485,11 @@ struct Monitor<M, R> {
     observer: ActorId,
     subject: ActorId,
     notification: MonitorNotification<M, R>,
+    #[allow(dead_code, reason = "only programs that inspect a process read it")]
     kind: MonitorKind,
 }
 
+#[allow(dead_code, reason = "each program monitors in only some ways")]
 enum MonitorNotification<M, R> {
     Standard(DownMessage<M, R>),
     #[cfg(feature = "actor-aliases")]
@@ -505,6 +511,7 @@ impl<M, R> Monitor<M, R> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code, reason = "each program monitors in only some ways")]
 enum MonitorKind {
     Process,
     Registered(&'static str),
@@ -1443,6 +1450,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
     }
 }
 
+#[allow(dead_code, reason = "each program spawns in only some ways")]
 enum SpawnMode<M, R> {
     Unlinked,
     Linked(ExitMessage<M, R>),
@@ -1475,6 +1483,7 @@ impl std::fmt::Display for ActorId {
     }
 }
 
+#[allow(dead_code, reason = "only some programs can register a reserved name")]
 pub enum RegisterError {
     AlreadyNamed,
     Reserved,

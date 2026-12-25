@@ -62,6 +62,7 @@ pub fn report<M, R: ExitReason, D>(
 use crate::SourceFrame;
 
 #[derive(Clone, Copy)]
+#[allow(dead_code, reason = "each program calls servers through only some functions")]
 pub enum CallApi {
     Elixir,
     Erlang2,

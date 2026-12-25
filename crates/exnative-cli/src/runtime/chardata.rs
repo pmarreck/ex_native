@@ -120,6 +120,7 @@ fn encoding_error(reason: &str, bytes: &[u8]) -> String {
     format!("{reason} encoding starting at {}", inspect_binary(bytes))
 }
 
+#[allow(dead_code, reason = "each program converts to only some kinds of text")]
 enum ChardataMode {
     Io,
     Binary,

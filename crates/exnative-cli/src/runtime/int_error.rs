@@ -1,10 +1,12 @@
 #[derive(Debug)]
+#[allow(dead_code, reason = "each conversion reports only one kind of prefix")]
 enum UnicodePrefix {
     Binary(Vec<u8>),
     Charlist(Vec<u8>),
 }
 
 #[derive(Debug)]
+#[allow(dead_code, reason = "each program can fail in only some of these ways")]
 enum RuntimeError {
     Io(std::io::Error),
     Arithmetic,
@@ -134,6 +136,7 @@ struct BadArityFailure {
     arity: usize,
     count: usize,
     arguments: String,
+    #[allow(dead_code, reason = "only programs that catch the failure read it")]
     term: Option<Box<MatchExceptionTerm>>,
 }
 
@@ -141,12 +144,15 @@ struct BadArityFailure {
 struct SourceFailure {
     cause: RuntimeError,
     origin: SourceFrame,
+    #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
     origin_arguments: Option<Box<MatchExceptionTerm>>,
+    #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
     builtin: Option<BuiltinFrame>,
     callers: Vec<SourceFrame>,
 }
 
 #[derive(Debug)]
+#[allow(dead_code, reason = "only programs that read a stacktrace use the frame")]
 struct BuiltinFrame {
     module: &'static str,
     function: &'static str,

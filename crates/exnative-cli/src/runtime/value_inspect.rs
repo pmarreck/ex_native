@@ -12,11 +12,14 @@ struct ValueInspection {
     sort_maps: bool,
     text: Vec<u8>,
     remaining: usize,
+    #[allow(dead_code, reason = "only programs that print binaries or charlists read it")]
     printable_limit: usize,
     layout: Option<InspectionLayout>,
+    #[allow(dead_code, reason = "only programs that print numbers, binaries or charlists read it")]
     modes: InspectModes,
     colors: &'static [(InspectColor, &'static str)],
     reset_color: &'static str,
+    #[allow(dead_code, reason = "only programs with their own Inspect implementation read it")]
     custom_site: Option<usize>,
     colored: Vec<ColoredSection>,
 }

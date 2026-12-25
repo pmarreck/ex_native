@@ -7,6 +7,7 @@ pub enum MonitorAliasMode {
     ReplyDemonitor,
 }
 
+#[allow(dead_code, reason = "each program monitors in only some ways")]
 pub enum MonitorDestination {
     Process(ActorId),
     Registered(&'static str),

@@ -7,6 +7,7 @@ use std::io;
 use std::pin::Pin;
 use tokio::sync::oneshot;
 
+#[allow(dead_code, reason = "each server starts with only some results")]
 pub enum Init<S, R, Owner> {
     Occupied(Owner),
     Ready(S),
@@ -23,6 +24,7 @@ pub enum Start<R, Owner = ()> {
     UndefinedName,
 }
 
+#[allow(dead_code, reason = "each program starts its servers in only some ways")]
 pub enum Relation<M, R> {
     Unlinked,
     Linked(ExitMessage<M, R>),
@@ -216,6 +218,7 @@ pub fn reply<M, R: ExitReason, D: Default>(
     sender.post_call_reply(caller, reference, response);
 }
 
+#[allow(dead_code, reason = "only some servers continue after a callback")]
 pub enum Next<C> {
     Receive(Option<u64>),
     Continue(C),
@@ -227,6 +230,7 @@ pub enum Event<M, C> {
     Continue(C),
 }
 
+#[allow(dead_code, reason = "each server is called in only some ways")]
 pub enum ReplyTarget {
     Reference(ActorId, ActorReference),
     Tagged(ActorId),
@@ -250,6 +254,7 @@ pub struct FinalReply<M> {
     pub response: M,
 }
 
+#[allow(dead_code, reason = "only some servers answer system messages")]
 pub enum Step<S, C, R, M> {
     Next(S, Next<C>),
     /// Leave the active receive timeout intact. A query preserves the

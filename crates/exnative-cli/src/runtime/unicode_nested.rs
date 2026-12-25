@@ -1,14 +1,17 @@
+#[allow(dead_code, reason = "only a conversion from Latin-1 asks whether an integer is negative")]
 enum UnicodeFragment<'a> {
     Binary(&'a Binary),
     Integer { point: Option<u32>, negative: bool },
     Invalid,
 }
 
+#[allow(dead_code, reason = "only programs with improper chardata build that form")]
 enum UnicodeInput<'a, T, E = Binary> {
     Fragment(UnicodeFragment<'a>),
     Improper(&'a List<RecursiveItem<T>>, &'a E),
 }
 
+#[allow(dead_code, reason = "each conversion returns only some kinds of remainder")]
 enum UnicodeRemainder<T, E = Binary> {
     Binary(Binary),
     List(List<RecursiveItem<T>>),

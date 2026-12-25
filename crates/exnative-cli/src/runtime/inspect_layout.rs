@@ -1,4 +1,5 @@
 #[derive(Clone, Copy)]
+#[allow(dead_code, reason = "each program prints only some kinds of terms")]
 enum SectionStyle {
     Flexible,
     Strict,
@@ -55,6 +56,7 @@ struct InspectionSection {
     children: Vec<usize>,
 }
 
+#[allow(dead_code, reason = "only programs that build Inspect documents have groups")]
 enum InspectionSectionKind {
     Container(SectionStyle, Vec<usize>),
     Group(Vec<InspectionBreak>),

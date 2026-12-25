@@ -16,10 +16,13 @@ struct KeyStructError {
     term: String,
     /// The term's keys in Map.keys/1 or Keyword.keys/1 order, when it is a
     /// map whose keys are all atoms or a keyword list.
+    #[allow(dead_code, reason = "only programs that report the error suggest similar keys")]
     keys: Option<Box<[&'static str]>>,
     /// Whether the raise carried `error_info: %{module: Exception}`.
+    #[allow(dead_code, reason = "only programs that catch, rescue or report this error read it")]
     error_info: bool,
     /// The raised struct, which a rescue binding takes back by its layout.
+    #[allow(dead_code, reason = "only programs that rescue the struct take it back")]
     value: Box<dyn std::any::Any /*exn:send*/>,
 }
 
@@ -63,8 +66,10 @@ struct RaisedException {
     /// when message/1 raises.
     inspected: Box<dyn Fn() -> String /*exn:send*/>,
     /// Whether the raise carried `error_info: %{module: Exception}`.
+    #[allow(dead_code, reason = "only programs that catch, rescue or report this error read it")]
     error_info: bool,
     /// The raised struct, which a rescue binding takes back by its layout.
+    #[allow(dead_code, reason = "only programs that rescue the struct take it back")]
     value: Box<dyn std::any::Any /*exn:send*/>,
 }
 

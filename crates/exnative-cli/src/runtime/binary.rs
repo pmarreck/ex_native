@@ -1,4 +1,5 @@
 #[derive(Clone)]
+#[allow(dead_code, reason = "each program builds only some kinds of binaries")]
 enum Binary {
     Literal(&'static [u8]),
     Owned(crate::ExnShared<[u8]>),
