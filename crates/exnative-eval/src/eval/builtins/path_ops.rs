@@ -41,8 +41,29 @@ pub(super) fn path_join_list(items: &[Value]) -> Evaluated<Value> {
     join_under(&segment(root)?, rest)
 }
 
+/// Resolve paths supplied by a macro without consulting the compiler host's
+/// home directory or working directory.
+fn expand_from(path: &Value, base: &Value) -> Evaluated<Value> {
+    let path = segment(path)?;
+    if path.starts_with(b"/") {
+        return super::helpers::path_expand(&path);
+    }
+    if path.as_ref() == b"~" || path.starts_with(b"~/") {
+        return unsupported("Path.expand/2 requiring a home directory");
+    }
+    let base = segment(base)?;
+    if !base.starts_with(b"/") {
+        return unsupported("Path.expand/2 requiring a working directory");
+    }
+    let mut joined = base.into_owned();
+    joined.push(b'/');
+    joined.extend_from_slice(&path);
+    super::helpers::path_expand(&joined)
+}
+
 pub(super) fn path_builtin(function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
     match (function, args) {
+        ("expand", [path, base]) => Some(expand_from(path, base)),
         ("basename", [Value::Binary(path)]) => Some(Ok(Value::Binary(basename(path)))),
         ("basename", [Value::Binary(path), Value::Binary(ext)]) => {
             let mut base = basename(path);

@@ -93,7 +93,7 @@ pub(super) fn enum_reverse_onto(
 
 pub(super) fn path_expand(path: &[u8]) -> Evaluated<Value> {
     let Ok(text) = std::str::from_utf8(path) else {
-        return unsupported("Path.expand/1 with non-UTF-8 path");
+        return unsupported("Path.expand with non-UTF-8 path");
     };
     let abs = text.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();

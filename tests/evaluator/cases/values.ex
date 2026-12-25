@@ -28,7 +28,14 @@ defmodule EvalCase.PathSegments do
       Path.join(["a/", "", "./b", "..", "c"]),
       Path.join(["only/"]),
       Path.join("dir/", "/file/"),
-      Path.join("/", "file")
+      Path.join("/", "file"),
+      Path.expand("../view", "/app/lib"),
+      Path.expand("/app/./a/../lib/", "/ignored"),
+      Path.expand(~c"../a/é", ~c"/app/lib"),
+      Path.expand("../../..", "/root"),
+      Path.expand(".", "/app//lib/"),
+      Path.expand("", "/app/lib"),
+      Path.expand("~user", "/app")
     ]
   end
 end
