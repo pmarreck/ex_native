@@ -62,7 +62,7 @@ impl ChardataBytes {
         self.complete = self.bytes.len();
     }
 
-    fn into_binary(self) -> Result<Binary, RuntimeError> {
+    fn into_text(self) -> Result<Binary, RuntimeError> {
         if self.complete != self.bytes.len() {
             let message = encoding_error("incomplete", &self.bytes[self.complete..]);
             return Err(self.into_unicode_error(message));
@@ -130,7 +130,7 @@ enum ChardataMode {
 fn chardata_to_binary(value: &impl AppendUtf8, mode: ChardataMode) -> Result<Binary, RuntimeError> {
     let mut bytes = ChardataBytes::default();
     let result = match value.append_utf8(&mut bytes) {
-        Ok(()) => bytes.into_binary(),
+        Ok(()) => bytes.into_text(),
         Err(message) => Err(bytes.into_unicode_error(message)),
     };
     result.map_err(|error| match (mode, error) {

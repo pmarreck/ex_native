@@ -186,7 +186,7 @@ impl<'s> EtsMatchExpr<'s> {
             Self::Variable(name) => return Some(EtsValueBytes::Borrowed(bindings[name])),
             Self::Bindings => {
                 for value in bindings.values() {
-                    encoding.cons();
+                    encoding.encode_cons();
                     encoding.0.extend_from_slice(value);
                 }
                 encoding.nil();
@@ -198,7 +198,7 @@ impl<'s> EtsMatchExpr<'s> {
                 }
             }
             Self::Cons(pair) => {
-                encoding.cons();
+                encoding.encode_cons();
                 encoding.0.extend_from_slice(&eval(&pair.0)?);
                 encoding.0.extend_from_slice(&eval(&pair.1)?);
             }

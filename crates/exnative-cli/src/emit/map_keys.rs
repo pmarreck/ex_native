@@ -165,9 +165,9 @@ fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match representation.shapes.repr(ty) {
         Repr::Atom => format!("encoding.atom({value});"),
         Repr::Integer if representation.bigint => format!(
-            "match {value} {{ Integer::Small(number) => encoding.integer(*number), Integer::Big(number) => {{ let number = number.as_ref(); if let Ok(small) = i64::try_from(number) {{ encoding.integer(small); }} else {{ let negative = number < &IBig::from(0); encoding.big_integer(negative, &number.unsigned_abs().to_le_bytes()); }} }} }}"
+            "match {value} {{ Integer::Small(number) => encoding.encode_integer(*number), Integer::Big(number) => {{ let number = number.as_ref(); if let Ok(small) = i64::try_from(number) {{ encoding.encode_integer(small); }} else {{ let negative = number < &IBig::from(0); encoding.encode_big_integer(negative, &number.unsigned_abs().to_le_bytes()); }} }} }}"
         ),
-        Repr::Integer => format!("encoding.integer(*({value}));"),
+        Repr::Integer => format!("encoding.encode_integer(*({value}));"),
         Repr::Float => format!("encoding.float(({value}).0);"),
         Repr::Binary => {
             let bytes = if representation.owned_binary {
@@ -184,7 +184,9 @@ fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
         ),
         Repr::BinaryList => {
             let item = append("item", Type::Binary, representation);
-            format!("for item in ({value}).iter() {{ encoding.cons(); {item} }} encoding.nil();")
+            format!(
+                "for item in ({value}).iter() {{ encoding.encode_cons(); {item} }} encoding.nil();"
+            )
         }
         Repr::Shape(id) => format!("encode_map_key_{id}({value}, encoding);"),
     }
@@ -216,23 +218,23 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
         Shape::List(None) => "let _ = value; encoding.nil();".into(),
         Shape::List(Some(element)) | Shape::ListPrefix { element, .. } => {
             let item = append("item", *element, representation);
-            format!("for item in value.iter() {{ encoding.cons(); {item} }} encoding.nil();")
+            format!("for item in value.iter() {{ encoding.encode_cons(); {item} }} encoding.nil();")
         }
         Shape::RecursiveList(element) => {
             let leaf = append("leaf", *element, representation);
             format!(
-                "let mut pending = vec![value.iter()]; while let Some(items) = pending.last_mut() {{ match items.next() {{ Some(RecursiveItem::Leaf(leaf)) => {{ encoding.cons(); {leaf} }} Some(RecursiveItem::Branch(branch)) => {{ encoding.cons(); pending.push(branch.iter()); }} None => {{ encoding.nil(); pending.pop(); }} }} }}"
+                "let mut pending = vec![value.iter()]; while let Some(items) = pending.last_mut() {{ match items.next() {{ Some(RecursiveItem::Leaf(leaf)) => {{ encoding.encode_cons(); {leaf} }} Some(RecursiveItem::Branch(branch)) => {{ encoding.encode_cons(); pending.push(branch.iter()); }} None => {{ encoding.nil(); pending.pop(); }} }} }}"
             )
         }
         Shape::ImproperCons { head, tail } => {
             let head = append("&value.0", *head, representation);
             let tail = append("&value.1", *tail, representation);
-            format!("encoding.cons(); {head} {tail}")
+            format!("encoding.encode_cons(); {head} {tail}")
         }
         Shape::ImproperList { item, terminal } => {
             let item = append("item", *item, representation);
             let terminal = append("&value.1", *terminal, representation);
-            format!("for item in value.0.iter() {{ encoding.cons(); {item} }} {terminal}")
+            format!("for item in value.0.iter() {{ encoding.encode_cons(); {item} }} {terminal}")
         }
         Shape::Map(None, _) => "let _ = value; encoding.encode_map(Vec::new());".into(),
         Shape::Map(Some((key, item)), _) => {

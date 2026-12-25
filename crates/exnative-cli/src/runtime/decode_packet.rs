@@ -34,12 +34,12 @@ pub struct PacketRules {
 
 pub struct Options {
     rules: PacketRules,
-    list: List,
+    list: OptionsFault,
 }
 
 /// What is wrong with the list of options. OTP says so in this order.
 #[derive(PartialEq, PartialOrd)]
-enum List {
+enum OptionsFault {
     Good,
     InvalidOption,
     Improper,
@@ -50,11 +50,11 @@ impl Options {
     pub fn new(framing: Framing) -> Self {
         Self {
             rules: PacketRules::new(framing),
-            list: List::Good,
+            list: OptionsFault::Good,
         }
     }
 
-    fn fail(&mut self, reason: List) {
+    fn fail(&mut self, reason: OptionsFault) {
         if self.list < reason {
             self.list = reason;
         }
@@ -68,33 +68,33 @@ impl Options {
             (Some("line_delimiter"), Some(byte)) if self.rules.framing == Framing::Line => {
                 match u8::try_from(byte) {
                     Ok(byte) => self.rules.delimiter = byte,
-                    Err(_) => self.fail(List::InvalidOption),
+                    Err(_) => self.fail(OptionsFault::InvalidOption),
                 }
             }
-            _ => self.fail(List::InvalidOption),
+            _ => self.fail(OptionsFault::InvalidOption),
         }
     }
 
     /// Finds a term in the list that is no pair.
     pub fn refuse(&mut self) {
-        self.fail(List::InvalidOption);
+        self.fail(OptionsFault::InvalidOption);
     }
 
     /// Finds a list that does not end in one.
     pub fn end_improperly(&mut self) {
-        self.fail(List::Improper);
+        self.fail(OptionsFault::Improper);
     }
 
     /// Finds a term that is no list.
     pub fn refuse_list(&mut self) {
-        self.fail(List::Other);
+        self.fail(OptionsFault::Other);
     }
 
     /// Finds the packet at the start of the data. Anything but a binary is no
     /// data. The error is what OTP says of the arguments.
     pub fn find(&self, data: Option<&[u8]>) -> Result<Found, Vec<u8>> {
         match data {
-            Some(data) if self.list == List::Good && self.rules.framing != Framing::Unknown => {
+            Some(data) if self.list == OptionsFault::Good && self.rules.framing != Framing::Unknown => {
                 Ok(self.rules.measure(data))
             }
             _ => Err(self.describe(data.is_some())),
@@ -111,12 +111,12 @@ impl Options {
             text.push_str("  * 2nd argument: not a binary\n");
         }
         text.push_str(match self.list {
-            List::Other => "  * 3rd argument: not a list\n",
-            List::Improper => "  * 3rd argument: not a proper list\n",
-            List::Good | List::InvalidOption if has_data => {
+            OptionsFault::Other => "  * 3rd argument: not a list\n",
+            OptionsFault::Improper => "  * 3rd argument: not a proper list\n",
+            OptionsFault::Good | OptionsFault::InvalidOption if has_data => {
                 "  * 3rd argument: invalid option in list\n"
             }
-            List::Good | List::InvalidOption => "",
+            OptionsFault::Good | OptionsFault::InvalidOption => "",
         });
         text.into_bytes()
     }

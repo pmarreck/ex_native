@@ -72,7 +72,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
         let mut tasks = self.system.tasks.lock().unwrap();
         let record = tasks.endpoints.get_mut(&self.pid().process).map(sockets);
-        if record.is_some_and(|sockets| sockets.contains(socket)) {
+        if record.is_some_and(|sockets| sockets.has_socket(socket)) {
             Ok(())
         } else {
             Err("not_owner")
@@ -111,11 +111,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         let receiver = tasks.endpoints.get_mut(&target.process);
         let receiver = receiver.filter(|_| is_local).map(sockets);
         let is_alive = receiver.is_some();
-        if receiver.is_some_and(|sockets| sockets.contains(socket)) {
+        if receiver.is_some_and(|sockets| sockets.has_socket(socket)) {
             return Ok(());
         }
         let giver = tasks.endpoints.get_mut(&self.pid().process).map(sockets);
-        if !giver.is_some_and(|sockets| sockets.contains(socket)) {
+        if !giver.is_some_and(|sockets| sockets.has_socket(socket)) {
             return Err("not_owner");
         }
         let receiver = tasks.endpoints.get(&target.process);
@@ -125,7 +125,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         };
         let receiver = receiver.cloned().ok_or("badarg")?;
         if let Some(giver) = tasks.endpoints.get_mut(&self.pid().process) {
-            sockets(giver).remove(socket);
+            sockets(giver).remove_socket(socket);
         }
         if let Some(target) = tasks.endpoints.get_mut(&target.process) {
             sockets(target).insert(socket.clone());

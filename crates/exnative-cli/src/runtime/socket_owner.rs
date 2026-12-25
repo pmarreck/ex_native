@@ -42,11 +42,11 @@ impl<S: OwnedSocket> Sockets<S> {
         self.0.insert(socket.id(), socket);
     }
 
-    pub fn remove(&mut self, socket: &S) {
+    pub fn remove_socket(&mut self, socket: &S) {
         self.0.remove(&socket.id());
     }
 
-    pub fn contains(&self, socket: &S) -> bool {
+    pub fn has_socket(&self, socket: &S) -> bool {
         self.0.contains_key(&socket.id())
     }
 }

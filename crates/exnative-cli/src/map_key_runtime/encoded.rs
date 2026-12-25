@@ -42,8 +42,8 @@ impl Random {
 // Few different values, so that many terms are equal in a long part of them.
 fn append(random: &mut Random, depth: u64, term: &mut KeyEncoding) {
     match random.below(if depth == 0 { 10 } else { 14 }) {
-        0 | 1 => term.integer(random.below(5) as i64 - 2),
-        2 => term.big_integer(
+        0 | 1 => term.encode_integer(random.below(5) as i64 - 2),
+        2 => term.encode_big_integer(
             random.below(2) == 0,
             &[1, 0, 0, 0, 0, 0, 0, 0, random.below(3) as u8 + 1],
         ),
@@ -71,7 +71,7 @@ fn append(random: &mut Random, depth: u64, term: &mut KeyEncoding) {
         }
         11 | 12 => {
             for _ in 0..random.below(3) {
-                term.cons();
+                term.encode_cons();
                 append(random, depth - 1, term);
             }
             term.nil();
@@ -119,11 +119,11 @@ fn encoded(make: impl FnOnce(&mut KeyEncoding)) -> EncodedKey {
 
 #[test]
 fn classes_have_the_order_of_erlang() {
-    let one = || encoded(|term| term.integer(1)).0;
+    let one = || encoded(|term| term.encode_integer(1)).0;
     let ascending = [
-        encoded(|term| term.big_integer(true, &[0, 0, 0, 0, 0, 0, 0, 0, 1])),
-        encoded(|term| term.integer(1)),
-        encoded(|term| term.big_integer(false, &[0, 0, 0, 0, 0, 0, 0, 0, 1])),
+        encoded(|term| term.encode_big_integer(true, &[0, 0, 0, 0, 0, 0, 0, 0, 1])),
+        encoded(|term| term.encode_integer(1)),
+        encoded(|term| term.encode_big_integer(false, &[0, 0, 0, 0, 0, 0, 0, 0, 1])),
         encoded(|term| term.float((-1.0_f64).to_bits())),
         encoded(|term| term.float(1.0_f64.to_bits())),
         encoded(|term| term.atom("a")),
@@ -135,8 +135,8 @@ fn classes_have_the_order_of_erlang() {
         encoded(|term| term.encode_map(vec![(one(), one())])),
         encoded(|term| term.nil()),
         encoded(|term| {
-            term.cons();
-            term.integer(1);
+            term.encode_cons();
+            term.encode_integer(1);
             term.nil();
         }),
         encoded(|term| term.bits(0, [])),

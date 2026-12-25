@@ -31,7 +31,7 @@ fn append_aligned_integer(
 
 impl BitWriter {
     #[inline(always)]
-    fn integer(&mut self, value: Integer, width: usize, little: bool) -> Result<(), RuntimeError> {
+    fn any_integer(&mut self, value: Integer, width: usize, little: bool) -> Result<(), RuntimeError> {
         match value {
             Integer::Small(value) => self.small_integer(value, width, little),
             Integer::Big(value) => self.big_integer(value, width, little),

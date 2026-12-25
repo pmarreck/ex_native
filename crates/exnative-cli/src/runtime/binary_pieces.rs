@@ -96,7 +96,7 @@ impl BinaryPieces {
                 break;
             }
         }
-        Self::new(pieces).into_binary()
+        Self::new(pieces).into_shared_binary()
     }
 
     fn new(pieces: Vec<BinaryPiece>) -> Self {
@@ -107,7 +107,7 @@ impl BinaryPieces {
         }
     }
 
-    fn into_binary(self) -> Binary {
+    fn into_shared_binary(self) -> Binary {
         Binary::Slice(crate::ExnShared::new(BinarySlice {
             source: Binary::Literal(&[]),
             start: 0,
@@ -126,7 +126,7 @@ impl BinaryPieces {
         self.skipped += count;
     }
 
-    fn append(&mut self, mut more: Vec<u8>) {
+    fn add_buffer(&mut self, mut more: Vec<u8>) {
         if let Some(flat) = self.flat.take() {
             let end = flat.byte_length();
             self.pieces = vec![BinaryPiece { bytes: flat, end }];
@@ -197,7 +197,7 @@ impl Binary {
             && let Some(slice) = crate::ExnShared::get_mut(slice)
             && let Some(pieces) = &mut slice.pieces
         {
-            pieces.append(more);
+            pieces.add_buffer(more);
             slice.len = pieces.byte_length();
             return self;
         }
@@ -215,11 +215,11 @@ impl Binary {
                 BinaryPieces::new(vec![BinaryPiece { bytes, end }])
             }
         };
-        pieces.append(more);
+        pieces.add_buffer(more);
         if pieces.pieces.len() == 1 {
             return pieces.pieces.remove(0).bytes;
         }
-        pieces.into_binary()
+        pieces.into_shared_binary()
     }
 
     fn advance_front(&mut self, count: usize) {

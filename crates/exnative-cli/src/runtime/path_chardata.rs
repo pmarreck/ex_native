@@ -105,7 +105,7 @@ fn path_encode_list(list: PathList<'_>) -> Result<Binary, PathListError> {
             return Err(PathListError::Conversion(bytes.into_unicode_error(message)));
         }
     }
-    bytes.into_binary().map_err(PathListError::Conversion)
+    bytes.into_text().map_err(PathListError::Conversion)
 }
 
 fn path_has_invalid_terms(mut levels: Vec<PathList<'_>>) -> bool {

@@ -270,7 +270,7 @@ impl TcpSocket {
         }
     }
 
-    pub fn shutdown(&self, mode: Shutdown) -> Result<(), TcpError> {
+    pub fn shutdown_socket(&self, mode: Shutdown) -> Result<(), TcpError> {
         let connection = self.connection(Operation::Shutdown)?;
         let mut outgoing = lock(&connection.outgoing);
         if mode != Shutdown::Read && !outgoing.bytes.is_empty() {

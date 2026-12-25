@@ -41,12 +41,12 @@ impl KeyEncoding {
         self.length(arity);
     }
 
-    fn integer(&mut self, value: i64) {
+    fn encode_integer(&mut self, value: i64) {
         self.0.push(KEY_INTEGER);
         self.0.extend_from_slice(&value.to_le_bytes());
     }
 
-    fn big_integer(&mut self, negative: bool, magnitude: &[u8]) {
+    fn encode_big_integer(&mut self, negative: bool, magnitude: &[u8]) {
         self.0
             .extend_from_slice(&[KEY_BIG_INTEGER, u8::from(negative)]);
         self.length(magnitude.len());
@@ -69,7 +69,7 @@ impl KeyEncoding {
         self.length(arity);
     }
 
-    fn cons(&mut self) {
+    fn encode_cons(&mut self) {
         self.0.push(KEY_CONS);
     }
 

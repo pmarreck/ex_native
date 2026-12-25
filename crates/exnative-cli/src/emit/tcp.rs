@@ -63,7 +63,7 @@ pub(super) fn emit<'a>(
                 "read_write" => std::net::Shutdown::Both,
                 _ => unreachable!("validated TCP shutdown direction"),
             };
-            _tcp_arg0.shutdown(how)
+            _tcp_arg0.shutdown_socket(how)
         }"#
         .replace('\n', " "),
         Port => "_tcp_arg0.port()".into(),

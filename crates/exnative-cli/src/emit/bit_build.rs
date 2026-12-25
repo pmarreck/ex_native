@@ -149,7 +149,7 @@ pub(super) fn build_prefix<'a>(
                     rust.push_str("}; ");
                 }
                 let method = if representation.bigint {
-                    "integer"
+                    "any_integer"
                 } else {
                     "small_integer"
                 };
