@@ -147,12 +147,17 @@ impl<'a> Definitions<'a> {
 /// The parts of the source to leave out, in order. Every item is visited
 /// once and every mention looked up once: O(source) with hashing.
 fn unused(source: &str) -> Vec<Range<usize>> {
-    let read = tokens::read(source);
+    let mut read = tokens::read(source);
     let Items {
         items,
         modules,
         renamed,
+        variants,
     } = items::split(source, &read);
+    // Code names a variant after its enum, or imports it from there.
+    for variant in variants {
+        read.tokens[variant].kind = tokens::Kind::Other;
+    }
     let modules: HashSet<_> = modules.into_iter().collect();
     let layouts: HashSet<_> = items
         .iter()

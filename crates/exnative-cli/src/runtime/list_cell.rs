@@ -273,7 +273,9 @@ mod pooled {
 
 }
 #[cfg(not(feature = "safe-list-cell"))]
-use pooled::{ListCell, ListRef};
+use pooled::ListCell;
+#[cfg(not(feature = "safe-list-cell"))]
+use pooled::ListRef;
 
 #[cfg(feature = "safe-list-cell")]
 mod shared {
@@ -326,4 +328,6 @@ mod shared {
 
 }
 #[cfg(feature = "safe-list-cell")]
-use shared::{ListCell, ListRef};
+use shared::ListCell;
+#[cfg(feature = "safe-list-cell")]
+use shared::ListRef;

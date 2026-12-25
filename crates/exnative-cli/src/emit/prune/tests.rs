@@ -218,3 +218,18 @@ fn self_means_the_type_of_the_impl() {
         "struct Used; impl Used { fn make() { Self::new() } fn new() {} } struct Other; impl Other {  } trait Made { fn made(); } impl Made for Other { fn made() { Self::own() } } impl Other { fn own() {} } fn main() { Used::make(); Other::made() }"
     );
 }
+
+#[test]
+fn a_variant_a_field_and_a_parameter_are_no_mentions() {
+    let source = "enum Kind { #[default] List, Pair(Item), Named { size: u8 }, Last = 3 }\nstruct Item { key: u8 }\nstruct List;\nstruct Pair;\nstruct Named;\nstruct Last;\nfn size() {}\nfn key() {}\nfn text() {}\nfn main() { show(Kind::List) }\nfn show(text: Kind) {}";
+    assert_eq!(
+        kept(source),
+        "enum Kind { #[default] List, Pair(Item), Named { size: u8 }, Last = 3 } struct Item { key: u8 } fn main() { show(Kind::List) } fn show(text: Kind) {}"
+    );
+}
+
+#[test]
+fn the_values_next_to_such_names_are_mentions() {
+    let source = "enum Kind<T: Bound> { One(Item<T>), Two = LIMIT }\ntrait Bound {}\nstruct Item<T> { key: Box<Other>, more: [u8; SIZE], rest: T }\nstruct Other;\nconst LIMIT: isize = 1;\nconst SIZE: usize = 2;\nfn key() {}\nfn more() {}\nfn main() { let _: Kind<u8>; let more = 1; take(Item { key: key(), more }) }\nfn take<T>(_: T) {}";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}

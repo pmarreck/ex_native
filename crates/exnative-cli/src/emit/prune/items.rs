@@ -34,6 +34,8 @@ pub(super) struct Items<'a> {
     pub modules: Vec<&'a str>,
     /// The names that imports give to what they rename.
     pub renamed: Vec<&'a str>,
+    /// The tokens that name the variants of enums.
+    pub variants: Vec<usize>,
 }
 
 /// Splits the source: O(tokens), as modules are the only nesting.
@@ -46,6 +48,7 @@ pub(super) fn split<'a>(source: &'a str, read: &Tokens) -> Items<'a> {
             items: Vec::new(),
             modules: Vec::new(),
             renamed: Vec::new(),
+            variants: Vec::new(),
         },
         parent: None,
         imports: Vec::new(),
@@ -170,6 +173,9 @@ impl<'a> Reader<'a, '_> {
                 let mut names = vec![self.text(named)];
                 if keyword == "trait" {
                     self.members(named, next, &mut names);
+                }
+                if keyword == "enum" {
+                    self.variants(named, next - 1);
                 }
                 let role = if names[0] == "main" || names[0] == "_" {
                     Role::Root
@@ -298,6 +304,26 @@ impl<'a> Reader<'a, '_> {
         }
     }
 
+    /// Notes the names of the variants in the body that ends at `end`.
+    fn variants(&mut self, start: usize, end: usize) {
+        let mut at = start;
+        while self.text(at) != "{" {
+            at += 1;
+        }
+        at += 1;
+        while at < end {
+            while self.text(at) == "#" {
+                at = self.group(at + 1);
+            }
+            self.found.variants.push(at);
+            while at < end && self.text(at) != "," {
+                let open = matches!(self.text(at), "(" | "[" | "{");
+                at = if open { self.group(at) } else { at + 1 };
+            }
+            at += 1;
+        }
+    }
+
     /// The names between `impl` and its body, and where the body opens.
     fn header(&self, start: usize) -> (Vec<(&'a str, &'a str)>, usize) {
         let mut names = Vec::new();
@@ -388,6 +414,11 @@ pub(super) fn mentions<'a>(
                 .all(|token| token.kind == Kind::Mark(mark))
             && tokens[last - 1].range.end == tokens[last].range.start
     };
+    let single_colon = |at: usize| {
+        let colon =
+            |at: usize| matches!(tokens.get(at), Some(token) if token.kind == Kind::Mark(b':'));
+        colon(at) && !(colon(at + 1) && pair(at + 1, b':'))
+    };
     for at in range {
         match tokens[at].kind {
             Kind::Name => {
@@ -403,6 +434,9 @@ pub(super) fn mentions<'a>(
                     }
                     // This gives a function its name.
                     Some((last, Kind::Name)) if name(last) == "fn" => continue,
+                    // This gives a field, a parameter or a binding its type
+                    // or value.
+                    _ if single_colon(at + 1) => continue,
                     _ => Way::Plain,
                 };
                 visit(way, name(at));
