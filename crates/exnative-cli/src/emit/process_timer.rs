@@ -1,6 +1,7 @@
 use super::references;
 use super::{Representation, Shape, Type};
 use crate::analysis::{TimerCall, TimerOperation};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use std::fmt::Write;
 
@@ -196,9 +197,16 @@ fn parse_options(
                     let [key, flag] = fields.as_slice() else {
                         return invalid;
                     };
-                    let key = rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
-                    let flag =
-                        rep.project_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM);
+                    let key = rep.project_operand(
+                        &owned(&format!("{value}.0"), *key, rep),
+                        *key,
+                        Type::ATOM,
+                    );
+                    let flag = rep.project_operand(
+                        &owned(&format!("{value}.1"), *flag, rep),
+                        *flag,
+                        Type::ATOM,
+                    );
                     let choices = match operation {
                         TimerOperation::Create { .. } => r#"Some("abs") => settings.0 = enabled,"#,
                         TimerOperation::Query { cancel: false, .. } => {

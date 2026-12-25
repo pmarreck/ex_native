@@ -2,6 +2,7 @@ use super::{
     Representation, Shape, Type, down_message_value, exit_message, process_monitor, references,
 };
 use crate::analysis::ActorSpawnSettings;
+use crate::emit::owned;
 
 pub(super) fn options(settings: &ActorSpawnSettings, rep: Representation<'_>) -> String {
     let Some(Shape::Tuple(fields)) = rep.shapes.get(settings.down) else {
@@ -59,15 +60,20 @@ fn option(value: &str, ty: Type, tag: Type, position: usize, rep: Representation
         if let Some(Shape::Tuple(fields)) = rep.shapes.get(ty)
             && let [key, argument] = fields.as_slice()
         {
-            let key = rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
+            let key =
+                rep.project_operand(&owned(&format!("{value}.0"), *key, rep), *key, Type::ATOM);
             let monitor = process_monitor::options_in(
-                &format!("{value}.1.clone()"),
+                &owned(&format!("{value}.1"), *argument, rep),
                 *argument,
                 tag,
                 process_monitor::OptionContext::Spawn(position),
                 rep,
             );
-            let atom = rep.project_operand(&format!("{value}.1.clone()"), *argument, Type::ATOM);
+            let atom = rep.project_operand(
+                &owned(&format!("{value}.1"), *argument, rep),
+                *argument,
+                Type::ATOM,
+            );
             return format!("match {key} {{
                 Some(\"monitor\") => settings.1 = Some({monitor}),
                 Some(\"priority\") => match {atom} {{

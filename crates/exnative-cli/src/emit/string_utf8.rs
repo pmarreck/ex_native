@@ -1,5 +1,6 @@
 use super::{Representation, Type, binary_bytes_operand, builtin_function_clause};
 use crate::analysis::{StringUtf8Operation, TypedExpr};
+use crate::emit::owned;
 
 pub(super) fn result(
     operation: StringUtf8Operation,
@@ -75,7 +76,7 @@ pub(super) fn result(
                 || "usize::MAX".to_owned(),
                 |ty| {
                     let integer = representation.project_operand("&_utf8_option", ty, Type::Integer);
-                    let atom = representation.project_operand("_utf8_option.clone()", ty, Type::ATOM);
+                    let atom = representation.project_operand(&owned("_utf8_option", ty, representation), ty, Type::ATOM);
                     let coordinate = bounded_coordinate("_number.clone()", representation.bigint);
                     format!(
                         "if let Some(_number) = {integer} {{

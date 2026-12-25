@@ -63,7 +63,11 @@ pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<
                 if call.fixed_position.is_some() {
                     write!(tuple, "{old}, ").unwrap();
                 } else {
-                    let updated = rep.shapes.convert("_value.clone()", call.value.ty, field);
+                    let updated = rep.shapes.convert(
+                        &owned("_value", call.value.ty, rep),
+                        call.value.ty,
+                        field,
+                    );
                     write!(
                         tuple,
                         "if _selected == {position} {{ {updated} }} else {{ {old} }}, "

@@ -1,4 +1,5 @@
 use super::{Representation, Shape, Type};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use std::fmt::Write as _;
 
@@ -34,7 +35,11 @@ pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>)
                 .iter()
                 .any(|ty| ty.is_binary()) =>
         {
-            let item = representation.project_operand("_needle.clone()", element, Type::Binary);
+            let item = representation.project_operand(
+                &owned("*_needle", element, representation),
+                element,
+                Type::Binary,
+            );
             format!(
                 "{{ let mut _needles = Vec::with_capacity({value}.len());
                     for _needle in {value}.iter() {{

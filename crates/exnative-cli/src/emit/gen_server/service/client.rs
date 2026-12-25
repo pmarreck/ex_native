@@ -294,7 +294,11 @@ fn find_recipient(value: &str, ty: Type, representation: Representation<'_>) -> 
     // after evaluating the caller's arguments and before publishing a monitor.
     if let Some(Shape::Tuple(fields)) = representation.shapes.get(ty) {
         let key = crate::emit::map_keys::identity("&address.1", fields[1], representation);
-        let host = representation.project_operand("address.1.clone()", fields[1], Type::ATOM);
+        let host = representation.project_operand(
+            &owned("address.1", fields[1], representation),
+            fields[1],
+            Type::ATOM,
+        );
         let local = crate::analysis::LOCAL_NODE;
         return format!(
             r#"{{ let address = {value};

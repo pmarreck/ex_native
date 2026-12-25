@@ -252,7 +252,11 @@ pub(super) fn emit_child<'a>(
             if dynamic_shutdown {
                 let index = usize::from(dynamic_restart);
                 let value = shutdown_value(
-                    &format!("_arguments.{index}.clone()"),
+                    &owned(
+                        &format!("_arguments.{index}"),
+                        fields[index],
+                        representation,
+                    ),
                     fields[index],
                     representation,
                 );
@@ -282,7 +286,7 @@ pub(super) fn emit_child<'a>(
                 .expect("nonempty literal argument list");
             write!(rust,"let (_items, _) = _arguments.match_prefix::<{}>(true).expect(\"child_spec arity\"); ",positions.len()).unwrap();
             for (position, &ty) in positions.iter().enumerate() {
-                let value = format!("_items[{position}].clone()");
+                let value = owned(&format!("*_items[{position}]"), element, representation);
                 let value = if shapes.same_repr(element, ty) {
                     value
                 } else {

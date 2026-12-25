@@ -362,7 +362,7 @@ fn records(value: &str, ty: Type, rep: Representation<'_>) -> String {
         match rep.shapes.list_element(ty) {
             Some(None) => "Vec::new()".into(),
             Some(Some(row)) => {
-                let encoding = encode_record("(*_row).clone()", row, rep);
+                let encoding = encode_record(&owned("*_row", row, rep), row, rep);
                 format!("{value}.iter().map(|_row| {encoding}).collect::<Vec<_>>()")
             }
             None => format!("vec![{}]", encode_record(value, ty, rep)),
@@ -411,16 +411,22 @@ fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
                     } else if let Some(Shape::Tuple(fields)) = rep.shapes.get(ty)
                         && let [key, flag] = fields.as_slice()
                     {
-                        let key =
-                            rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
+                        let key = rep.project_operand(
+                            &owned(&format!("{value}.0"), *key, rep),
+                            *key,
+                            Type::ATOM,
+                        );
                         let position = rep.project_operand(
-                            &format!("{value}.1.clone()"),
+                            &owned(&format!("{value}.1"), *flag, rep),
                             *flag,
                             Type::Integer,
                         );
                         let number = if rep.bigint { "Integer::Small(n)" } else { "n" };
-                        let flag =
-                            rep.project_operand(&format!("{value}.1.clone()"), *flag, Type::ATOM);
+                        let flag = rep.project_operand(
+                            &owned(&format!("{value}.1"), *flag, rep),
+                            *flag,
+                            Type::ATOM,
+                        );
                         format!(
                         "match ({key}, {flag}, {position}) {{
                             (Some(\"keypos\"), _, Some({number})) if (1..=i32::MAX as i64).contains(&n) => settings.keypos = n as usize,

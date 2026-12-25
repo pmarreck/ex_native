@@ -1,5 +1,6 @@
 use super::{Representation, Shape, Type};
 use crate::analysis::{BinaryMatchCall, BinaryMatchKind};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use std::fmt::Write as _;
 
@@ -145,7 +146,11 @@ fn match_patterns(value: &str, ty: Type, all: bool, representation: Representati
                 .iter()
                 .any(|member| member.is_binary()) =>
         {
-            let item = representation.project_operand("_raw_needle.clone()", element, Type::Binary);
+            let item = representation.project_operand(
+                &owned("*_raw_needle", element, representation),
+                element,
+                Type::Binary,
+            );
             let item = super::layout::before_else(item);
             if representation.owned_binary {
                 format!(

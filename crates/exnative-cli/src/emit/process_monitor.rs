@@ -1,4 +1,5 @@
 use super::{Representation, Shape, Type, down_message_value, references};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use std::fmt::Write;
 
@@ -151,8 +152,9 @@ fn option(
                     .iter()
                     .any(|member| member.is_atom()) =>
         {
-            let key = rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
-            let argument_value = format!("{value}.1.clone()");
+            let key =
+                rep.project_operand(&owned(&format!("{value}.0"), *key, rep), *key, Type::ATOM);
+            let argument_value = owned(&format!("{value}.1"), *argument, rep);
             let alias = rep.project_operand(&argument_value, *argument, Type::ATOM);
             let tag_value = rep.shapes.convert(&argument_value, *argument, tag);
             format!(

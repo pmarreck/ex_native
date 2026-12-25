@@ -11116,7 +11116,11 @@ fn actor_options(
     match shapes.list_element(ty) {
         Some(None) => default.into(),
         Some(Some(member)) => {
-            let option = representation.project_operand("(*_option).clone()", member, Type::ATOM);
+            let option = representation.project_operand(
+                &owned("*_option", member, representation),
+                member,
+                Type::ATOM,
+            );
             let invalid = failure("invalid option in list");
             format!(
                 "{{ let mut settings = {default};
@@ -11569,7 +11573,10 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     .exception_member(&term)
                     .expect("caught boolean term retained");
                 let payload = coerce_reason(
-                    r#"crate::ExnShared::new(("badbool", *operator, (*value).clone()))"#,
+                    &format!(
+                        r#"crate::ExnShared::new(("badbool", *operator, {}))"#,
+                        owned("*value", term, representation)
+                    ),
                     source,
                 );
                 write!(
@@ -11835,7 +11842,8 @@ fn emit_actor_failures(
                 .expect("actor boolean error payload retained");
             let payload = representation.rust_type(layout.payload);
             let reason = shapes.convert("reason", layout.reason, target);
-            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, (*term).clone())); let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }},").unwrap();
+            let term = owned("*term", *ty, representation);
+            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, {term})); let reason = crate::ExnShared::new((payload, source_stack(failure, false, None))); {reason} }},").unwrap();
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
     }
@@ -12037,7 +12045,7 @@ fn match_exception_value(ty: Type, representation: Representation<'_>) -> String
             .iter()
             .all(|ty| shapes.contains_repr(allowed, *ty))
         {
-            let term = shapes.convert("_term.clone()", source, ty);
+            let term = shapes.convert(&owned("*_term", source, representation), source, ty);
             write!(value, "MatchExceptionTerm::V{member}(_term) => {term}, ").unwrap();
         }
     }

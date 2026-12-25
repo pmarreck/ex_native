@@ -1,6 +1,7 @@
 use super::{DecodePacketCall, FunctionId, HttpLineTypes, HttpTypes, Mapping, PacketType};
 use super::{Representation, Shape, Type, TypedExpr, UriTypes};
 use super::{expression, inet, list_element, located_bif_error, references};
+use crate::emit::owned;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -43,7 +44,7 @@ pub(super) fn emit<'a>(
         |arguments| {
             let element = list_element(arguments, shapes).expect("BIF arguments have an element");
             let values = call.args.iter().enumerate().map(|(index, argument)| {
-                let value = format!("_packet_arg{index}.clone()");
+                let value = owned(&format!("_packet_arg{index}"), argument.ty, representation);
                 shapes.convert(&value, argument.ty, element)
             });
             values.collect::<Vec<_>>().join(", ")

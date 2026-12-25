@@ -211,7 +211,7 @@ fn replace_struct_fields(
                 *output_type,
             )
         };
-        let value = || shapes.convert("_value.clone()", value, *output_type);
+        let value = || shapes.convert(&owned("_value", value, representation), value, *output_type);
         let field = match fields.literal_index {
             Some(selected) if selected == index => value(),
             Some(_) => old(),

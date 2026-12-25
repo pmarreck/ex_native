@@ -1,5 +1,6 @@
 use super::{INVALID_CHARDATA, improper_input, improper_parts, integer_fragment, nested_runtime};
 use crate::analysis::{DeepUnicodeLayout, UnicodeConversionCall};
+use crate::emit::owned;
 use crate::emit::{Representation, Shape, Type, references};
 use std::fmt::Write;
 
@@ -159,7 +160,7 @@ fn source_leaf(
         if matches!(ty, Type::Binary | Type::Integer) || rep.shapes.contains_repr(scalars, ty) {
             let value = rep
                 .shapes
-                .convert(&format!("(*({leaf})).clone()"), ty, scalar);
+                .convert(&owned(&format!("*({leaf})"), ty, rep), ty, scalar);
             return format!("DeepUnicodeItem::Scalar({value})");
         }
         if let Some((head, end)) = improper_source(leaf, ty, layout, rep) {
@@ -208,11 +209,16 @@ fn improper_source(
         rep.shapes,
         |end_value, end_type| {
             if end_type.is_binary() {
-                format!("Some(ChardataTerm::Binary((*({end_value})).clone()))")
+                format!(
+                    "Some(ChardataTerm::Binary({}))",
+                    owned(&format!("*({end_value})"), end_type, rep)
+                )
             } else if rep.shapes.contains_repr(scalars, end_type) {
-                let term =
-                    rep.shapes
-                        .convert(&format!("(*({end_value})).clone()"), end_type, scalar);
+                let term = rep.shapes.convert(
+                    &owned(&format!("*({end_value})"), end_type, rep),
+                    end_type,
+                    scalar,
+                );
                 format!("Some(ChardataTerm::Invalid({term}))")
             } else {
                 format!("None::<ChardataTerm<{end}>>")
@@ -234,12 +240,12 @@ pub(in crate::emit) fn chardata_input(
         if typed && !ty.is_binary() && rep.shapes.contains_repr(terminals, ty) {
             // The input is itself an invalid term, such as the tail of an
             // improper remainder; the walker raises function_clause for it.
-            let term = rep
-                .shapes
-                .convert(&format!("(*({value})).clone()"), ty, layout.scalar);
+            let term =
+                rep.shapes
+                    .convert(&owned(&format!("*({value})"), ty, rep), ty, layout.scalar);
             format!("ChardataTail::End(ChardataTerm::Invalid({term}))")
         } else if ty.is_binary() {
-            let bytes = format!("(*({value})).clone()");
+            let bytes = owned(&format!("*({value})"), ty, rep);
             if typed {
                 format!("ChardataTail::End(ChardataTerm::Binary({bytes}))")
             } else {
@@ -384,7 +390,7 @@ fn terminal_projection(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> S
     let term = references::variants("&value", layout.scalar, "_term", rep.shapes, |value, ty| {
         if !ty.is_binary() && rep.shapes.contains_repr(ends, ty) {
             rep.shapes
-                .convert(&format!("(*({value})).clone()"), ty, terminal)
+                .convert(&owned(&format!("*({value})"), ty, rep), ty, terminal)
         } else {
             "unreachable!(\"a chardata terminal term comes from an invalid input terminal\")".into()
         }

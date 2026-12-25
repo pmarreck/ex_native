@@ -440,7 +440,11 @@ pub(super) fn maps<'a>(
                 ListDomain::Union(element) => *element,
             };
             let inserted_key = shapes.convert("_key", element, *key);
-            let inserted_value = shapes.convert("_value.clone()", operands[1].ty, *value);
+            let inserted_value = shapes.convert(
+                &owned("_value", operands[1].ty, representation),
+                operands[1].ty,
+                *value,
+            );
             let create = map_keys::constructor(Some(*key), None, representation);
             write!(rust, "let mut _entries = {create}; for _key in ").unwrap();
             list_iteration(rust, operands[0].ty, domain, shapes);
@@ -471,7 +475,8 @@ pub(super) fn fetch(
                 && shapes.map_key_layouts_overlap(domain, key)
             {
                 let search = map_key_call("_layout", "get", "&_key", key, domain, representation);
-                let value = shapes.convert("(*_value).clone()", value, fields[1]);
+                let value =
+                    shapes.convert(&owned("*_value", value, representation), value, fields[1]);
                 let found = shapes.convert(
                     &format!("crate::ExnShared::new((\"ok\", {value}))"),
                     hit,

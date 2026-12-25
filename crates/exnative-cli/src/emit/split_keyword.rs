@@ -1,4 +1,5 @@
 use super::{Representation, Shape, Type, builtin_function_clause, references};
+use crate::emit::owned;
 
 pub(super) fn split(
     ty: Type,
@@ -60,9 +61,12 @@ pub(super) fn options(ty: Type, rep: Representation<'_>) -> String {
                         let [key, argument] = fields.as_slice() else {
                             return "()".into();
                         };
-                        let key =
-                            rep.project_operand(&format!("{value}.0.clone()"), *key, Type::ATOM);
-                        let argument_value = format!("{value}.1.clone()");
+                        let key = rep.project_operand(
+                            &owned(&format!("{value}.0"), *key, rep),
+                            *key,
+                            Type::ATOM,
+                        );
+                        let argument_value = owned(&format!("{value}.1"), *argument, rep);
                         let parts = parts(&argument_value, *argument, rep);
                         let trim = trim(&argument_value, *argument, rep);
                         format!(
