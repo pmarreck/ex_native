@@ -26,6 +26,7 @@ mod collection_extrema;
 mod collection_zip;
 mod decode_packet;
 pub mod dictionary;
+mod discarded;
 mod enumerable;
 mod etf;
 pub use ets::{EtsCall, EtsOperation};
@@ -3754,6 +3755,7 @@ impl TypedExpr {
             | ExprKind::Shuffle(value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
+            | ExprKind::Discard(value)
             | ExprKind::FunctionArity(value, _)
             | ExprKind::BadArity {
                 arguments: value, ..
@@ -5373,6 +5375,8 @@ pub enum ExprKind {
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
     StrictBoolean(StrictBoolean, Box<TypedExpr>, Box<TypedExpr>),
     BooleanNot(Box<TypedExpr>),
+    /// Runs an expression and leaves an atom in the place of its value.
+    Discard(Box<TypedExpr>),
     BadBoolean {
         operation: Box<TypedExpr>,
         value: Box<TypedExpr>,

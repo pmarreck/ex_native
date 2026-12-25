@@ -7312,6 +7312,21 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::Discard(value) => {
+            let block = rust.len();
+            // An empty list does not tell the type of its items.
+            let ty = representation.rust_type(value.ty);
+            write!(rust, "{{ let _: {ty} = ").unwrap();
+            let start = rust.len();
+            expression(value, indices, rust, line, mappings, representation);
+            if case::ungroup(rust, start) {
+                // Reading a place has no effect.
+                rust.truncate(block);
+                rust.push_str("\"nil\"");
+            } else {
+                rust.push_str("; \"nil\" }");
+            }
+        }
         ExprKind::BooleanNot(value) => {
             rust.push_str("{ let _operand = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -9384,6 +9399,9 @@ fn expression<'a>(
             rust.push_str("{ ");
             if let Some((last, prefix)) = items.split_last() {
                 for item in prefix {
+                    if matches!(item.kind, ExprKind::Atom(_)) {
+                        continue;
+                    }
                     let statement = rust.len();
                     rust.push_str("let _ = ");
                     let start = rust.len();

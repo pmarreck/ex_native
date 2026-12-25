@@ -550,6 +550,7 @@ impl Proof<'_> {
             | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::StrictBoolean(_, _, _)
             | ExprKind::BooleanNot(_)
+            | ExprKind::Discard(_)
             | ExprKind::BadBoolean { .. }
             | ExprKind::BadMap { .. }
             | ExprKind::ForCollect { .. }

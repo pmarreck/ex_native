@@ -237,6 +237,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::ShortBoolean { .. }
         | ExprKind::StrictBoolean { .. }
         | ExprKind::BooleanNot { .. }
+        | ExprKind::Discard { .. }
         | ExprKind::EmptyEnumeration
         | ExprKind::KeyExceptionMessage { .. }
         | ExprKind::ForCollect { .. }

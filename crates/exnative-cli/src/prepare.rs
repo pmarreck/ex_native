@@ -119,5 +119,6 @@ pub(crate) fn analyze(
             }
         }
     }
+    program.leave_out_unused_values();
     Ok(program)
 }
