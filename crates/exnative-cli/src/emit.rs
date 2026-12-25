@@ -2607,11 +2607,10 @@ impl std::ops::Deref for Shape{id} {{
                 rust.push_str("} } }\n\n");
             }
             if representation.shapes.is_flattenable_list(ty) {
-                // Only length/1 of a union calls this. A name of its own for each lets
-                // the pass that leaves out unused code see when nothing does.
+                let method = length_method(ty, representation.shapes);
                 writeln!(
                     rust,
-                    "impl Shape{id} {{ fn union_len{id}(&self) -> usize {{ match self {{"
+                    "impl Shape{id} {{ fn {method}(&self) -> usize {{ match self {{"
                 )
                 .unwrap();
                 for index in 0..types.len() {
@@ -8384,11 +8383,7 @@ fn expression<'a>(
                 rust.push('(');
             }
             expression(value, indices, rust, line, mappings, representation);
-            let shapes = representation.shapes;
-            let method = match shapes.layout(value.ty) {
-                (Repr::Shape(id), Some(Shape::Union(_))) => format!("union_len{id}"),
-                _ => "len".into(),
-            };
+            let method = length_method(value.ty, representation.shapes);
             write!(rust, ").{method}() as i64").unwrap();
             if representation.bigint {
                 rust.push(')');
@@ -10323,6 +10318,16 @@ fn list_length(value: &str, ty: Type, error: &str, representation: Representatio
         format!("Integer::Small({length})")
     } else {
         length
+    }
+}
+
+/// The method that gives the length of a list. Each union of lists has one
+/// with a name of its own, which lets the pass that leaves out unused code see
+/// when nothing calls it.
+fn length_method(ty: Type, shapes: &Shapes) -> String {
+    match shapes.layout(ty) {
+        (Repr::Shape(id), Some(Shape::Union(_))) => format!("union_len{id}"),
+        _ => "len".into(),
     }
 }
 

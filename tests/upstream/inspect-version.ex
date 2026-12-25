@@ -22,6 +22,10 @@ defmodule NativeInspectVersion do
 
     IO.puts(inspect(%Version{major: 1, minor: 2, patch: 3}))
     IO.puts(inspect(%Version{major: 1, minor: 2, patch: 3, pre: ["alpha", 4]}))
+    # Arguments and a list from the source have different layouts, so the
+    # field holds a union of lists.
+    pre = if arguments == [], do: ["beta", 5], else: arguments
+    IO.puts(inspect(%Version{major: 1, minor: 2, patch: 3, pre: pre}))
     IO.puts(inspect(%Version{major: 1, minor: 2, patch: 3, build: <<0, 255>>}))
   end
 

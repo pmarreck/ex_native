@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, expression, scalar_order};
+use super::{Mapping, Representation, expression, length_method, scalar_order};
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Repr, Shape, Shapes};

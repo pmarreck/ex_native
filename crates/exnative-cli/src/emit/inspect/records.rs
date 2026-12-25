@@ -33,7 +33,8 @@ pub(super) fn version(
     let pre_present = if representation.shapes.is_empty_list(fields[pre].1) {
         "false".to_owned()
     } else {
-        format!("value.{pre}.len() != 0")
+        let length = length_method(fields[pre].1, representation.shapes);
+        format!("value.{pre}.{length}() != 0")
     };
     let build_type = fields[build].1;
     let build_present = if representation
