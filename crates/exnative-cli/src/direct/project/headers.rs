@@ -237,6 +237,19 @@ pub(super) fn erlang_module(
 }
 
 #[test]
+fn xml_text_exposes_the_fields_in_record_order() {
+    let (id, source) = otp_header("xmerl", "include/xmerl.hrl").unwrap().unwrap();
+    let fields =
+        exnative_syntax::erlang::extract_record(&source, Some(&id), "xmlText", |_, _, _| {
+            panic!("XML record definitions should be self-contained")
+        })
+        .unwrap()
+        .unwrap();
+    let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["parents", "pos", "language", "value", "type"]);
+}
+
+#[test]
 fn embedded_otp_headers_resolve_and_reject_unknown_or_escaping_paths() {
     let (id, logger) = otp_header("kernel", "include/logger.hrl").unwrap().unwrap();
     assert_eq!(id, "otp:kernel/include/logger.hrl");

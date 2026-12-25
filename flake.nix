@@ -70,7 +70,7 @@
         bash ${./nix/core-applications.sh} ${beam.erlang.src} ${beam.elixir_1_20.src}
       '';
       coreOtpHeaders = pkgs.runCommand "exnative-core-otp-headers" {} ''
-        bash ${./nix/core-otp-headers.sh} ${beam.erlang.src}
+        bash ${./nix/core-otp-headers.sh} ${beam.erlang.src} ${./nix/xmerl-records.hrl}
       '';
       withMixLockBackport = package: package.overrideAttrs (previous: {
         patches = (previous.patches or [ ]) ++ [ ./nix/elixir-mix-lock-port-reuse.patch ];
