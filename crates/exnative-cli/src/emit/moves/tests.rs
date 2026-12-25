@@ -150,6 +150,13 @@ fn finds_bindings_that_nothing_reads() {
     };
     let body = case(read(0), vec![clause(&[2, 3, 4], vec![read(3)], read(2))]);
     assert_eq!(unread(&body), [(2, false), (3, false), (4, true)]);
+    // The clauses of a receive take part.
+    let received = expr(ExprKind::ActorReceive {
+        matcher: Box::new(body),
+        after: None,
+        timeout_failure: None,
+    });
+    assert_eq!(unread(&received), [(2, false), (3, false), (4, true)]);
     // Another variable with the same number has its own reads.
     let nested = clause(&[2], Vec::new(), read(2));
     let body = case(

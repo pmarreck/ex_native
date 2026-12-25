@@ -159,8 +159,7 @@ fn emit_case<'a>(
         let binding_moves = super::moves::BindingScope::enter(movable.then_some(clause));
         emit_bindings(
             clause.bindings.iter().filter(|binding @ (version, _)| {
-                // A selected arm passes all of its bindings on.
-                (select || !super::moves::is_unread(clause, binding))
+                !super::moves::is_unread(clause, binding)
                     && cursor
                         .as_ref()
                         .is_none_or(|cursor| *version != cursor.binding)
@@ -202,7 +201,7 @@ fn emit_case<'a>(
         if select {
             label.leave(rust);
             write!(rust, "Some(ReceiveArm::Case{index}(").unwrap();
-            for (version, _) in &clause.bindings {
+            for (version, _) in super::moves::read_bindings(clause) {
                 write!(rust, "v{version}, ").unwrap();
             }
             rust.push_str(")); ");

@@ -154,6 +154,12 @@ pub(super) fn is_unread(clause: &CaseClause, (binding, value): &(u32, TypedExpr)
         })
 }
 
+/// The bindings that a clause needs. An arm of a receive passes these on.
+pub(super) fn read_bindings(clause: &CaseClause) -> impl Iterator<Item = &(u32, TypedExpr)> {
+    let bindings = clause.bindings.iter();
+    bindings.filter(|binding| !is_unread(clause, binding))
+}
+
 /// What a declaration of a variable needs for that.
 pub(super) fn mutability(binding: u32) -> &'static str {
     if is_changed(binding) { "mut " } else { "" }

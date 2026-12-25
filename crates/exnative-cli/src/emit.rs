@@ -4965,7 +4965,7 @@ fn expression<'a>(
             rust.push_str("{ enum ReceiveArm { ");
             for (index, clause) in clauses.iter().enumerate() {
                 write!(rust, "Case{index}(").unwrap();
-                for (_, binding) in &clause.bindings {
+                for (_, binding) in moves::read_bindings(clause) {
                     write!(rust, "{}, ", representation.rust_type(binding.ty)).unwrap();
                 }
                 rust.push_str("), ");
@@ -5002,7 +5002,7 @@ fn expression<'a>(
                 );
                 let read = unread::variables(&rust[start..]);
                 let mut pattern = String::new();
-                for (version, _) in &clause.bindings {
+                for (version, _) in moves::read_bindings(clause) {
                     if read.contains(version) {
                         write!(pattern, "{}v{version}, ", moves::mutability(*version)).unwrap();
                     } else {

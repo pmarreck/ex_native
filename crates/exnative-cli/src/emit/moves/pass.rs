@@ -159,6 +159,11 @@ impl Pass<'_> {
                     let mut taken = end.clone();
                     self.body(clause, &mut taken);
                     self.head(clause, &mut taken);
+                    let moves = ClauseMoves {
+                        unread: std::mem::take(&mut self.unread),
+                        ..ClauseMoves::default()
+                    };
+                    self.moves.clauses.insert(address(clause), moves);
                     live.append(&taken);
                 }
                 if let Some((duration, _)) = after {
