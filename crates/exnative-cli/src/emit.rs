@@ -153,6 +153,10 @@ const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-fea
 const SOCKET2_DEPENDENCY: &str =
     "socket2 = { version = \"=0.6.5\", default-features = false, features = [\"all\"] }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
+/// Marks a value that a union holds. A program can store a value and never
+/// ask for it. The mark is not on the type, as a variant that is never made
+/// should still give a warning.
+const STORED: &str = r#"#[allow(dead_code, reason = "a program can store what it never reads")]"#;
 pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "tcp",
     "udp",
@@ -2588,7 +2592,8 @@ impl std::ops::Deref for Shape{id} {{
             };
             writeln!(rust, "#[derive({traits})]\nenum Shape{id} {{").unwrap();
             for (index, ty) in types.iter().enumerate() {
-                writeln!(rust, "    V{index}({}),", representation.rust_type(*ty)).unwrap();
+                let ty = representation.rust_type(*ty);
+                writeln!(rust, "    V{index}({STORED} {ty}),").unwrap();
             }
             rust.push_str("}\n\n");
             if types.iter().all(|ty| ty.is_bit_sequence()) {
