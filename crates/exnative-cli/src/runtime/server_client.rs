@@ -81,7 +81,7 @@ tokio::task_local! {
     pub(crate) static CALL_PATH: (ActorId, Path);
 }
 
-fn path(pid: ActorId, source: Option<&'static SourceFrame>) -> Path {
+fn client_call_path(pid: ActorId, source: Option<&'static SourceFrame>) -> Path {
     let mut sources = CALL_PATH.try_with(|(owner, parents)| {
         if pid == *owner { *parents } else { [None; CLIENT_DEPTH] }
     }).unwrap_or([None; CLIENT_DEPTH]);
@@ -95,18 +95,18 @@ fn path(pid: ActorId, source: Option<&'static SourceFrame>) -> Path {
 // A recursive call already uses a boxed future. Publish its path through
 // the concrete Tokio scope directly so checking Send does not depend on
 // the very same recursive future being proven Send first.
-pub(crate) fn parent<M, R: ExitReason, D: Default>(
+pub(crate) fn nested_call_path<M, R: ExitReason, D: Default>(
     actor: &Actor<M, R, D>, source: &'static SourceFrame,
 ) -> (ActorId, Path) {
     let pid = actor.pid();
-    (pid, path(pid, Some(source)))
+    (pid, client_call_path(pid, Some(source)))
 }
 
 // Function arguments finish evaluating before this scope is installed.
 pub(crate) fn nested<M, R: ExitReason, D: Default, F: Future + Send>(
     actor: &Actor<M, R, D>, source: &'static SourceFrame, call: F,
 ) -> impl Future<Output = F::Output> + Send {
-    CALL_PATH.scope(parent(actor, source), call)
+    CALL_PATH.scope(nested_call_path(actor, source), call)
 }
 
 #[derive(Clone, Copy)]
@@ -142,7 +142,7 @@ pub(crate) fn waiting<'a, M, R: ExitReason, D: Default>(
     actor: &'a Actor<M, R, D>, source: Option<&'static SourceFrame>, api: CallApi, infinite: bool,
 ) -> ActiveFrame<'a> {
     let slot = &actor.signals.client_frames;
-    let sources = path(actor.pid(), source);
+    let sources = client_call_path(actor.pid(), source);
     let previous = slot.lock().unwrap().replace(ClientFrame { sources, api, infinite });
     ActiveFrame(slot, previous)
 }

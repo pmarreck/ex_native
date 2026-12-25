@@ -9429,7 +9429,7 @@ fn expression<'a>(
             if let Some(origin) = client {
                 let frame = source_frame(origin, &expr.span, representation);
                 if boxed {
-                    write!(rust,"actor_runtime::gen_server::CALL_PATH.scope(actor_runtime::gen_server::parent(_actor, &{frame}), ").unwrap();
+                    write!(rust,"actor_runtime::gen_server::CALL_PATH.scope(actor_runtime::gen_server::nested_call_path(_actor, &{frame}), ").unwrap();
                 } else {
                     write!(rust, "actor_runtime::gen_server::nested(_actor, &{frame}, ").unwrap();
                 }
