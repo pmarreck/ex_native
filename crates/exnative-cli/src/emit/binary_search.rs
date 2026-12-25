@@ -121,7 +121,7 @@ fn match_patterns(value: &str, ty: Type, all: bool, representation: Representati
         Some(Some(Type::Binary)) => format!(
             "{{ \
                 if {value}.len() == 1 {{ \
-                    let _needle = {value}.first_item().expect(\"checked single pattern\"); \
+                    let _needle = {value}.iter().next().expect(\"checked single pattern\"); \
                     {search_single}(_subject, {bytes}, _start, _finish) \
                 }} else {{ \
                     let mut _stack: [&[u8]; 8] = [&[]; 8]; \

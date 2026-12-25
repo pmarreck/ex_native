@@ -422,7 +422,7 @@ fn latin1_integer_remainder(
         .convert("List::from_array([_bad_point.clone()])", integers, element);
     let item = rep.shapes.convert("point.clone()", Type::Integer, element);
     format!(
-        "let _bad_point = _rest.first_item().expect(\"invalid codepoint remainder\");
+        "let _bad_point = _rest.iter().next().expect(\"invalid codepoint remainder\");
          if {negative} {{
              return Err(RuntimeError::BifArgument(\"  * 1st argument: not valid character data (an iodata term)\\n\"));
          }}

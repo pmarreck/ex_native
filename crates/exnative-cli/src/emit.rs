@@ -3141,7 +3141,7 @@ fn list_access(
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(source) {
         return match operation {
             ListAccess::Head => shapes.convert(
-                &format!("{value}.0.first_item().expect(\"nonempty improper list\").clone()"),
+                &format!("{value}.0.iter().next().expect(\"nonempty improper list\").clone()"),
                 *item,
                 result,
             ),
@@ -3159,7 +3159,7 @@ fn list_access(
                 let first_leaf = shapes.convert("_leaf.clone()", *leaf, result);
                 let first_branch = shapes.convert("_branch.clone()", source, result);
                 format!(
-                    "match {value}.first_item().{nonempty} {{
+                    "match {value}.iter().next().{nonempty} {{
                         RecursiveItem::Leaf(_leaf) => {first_leaf},
                         RecursiveItem::Branch(_branch) => {first_branch},
                     }}"
@@ -3176,7 +3176,10 @@ fn list_access(
         return format!("return Err({empty})");
     };
     let (read, ty) = match operation {
-        ListAccess::Head => (format!("{value}.first_item().cloned().{nonempty}"), element),
+        ListAccess::Head => (
+            format!("{value}.iter().next().cloned().{nonempty}"),
+            element,
+        ),
         ListAccess::Tail => (
             format!("{value}.match_prefix::<1>(false).{nonempty}.1"),
             source,
@@ -3225,7 +3228,7 @@ fn list_endpoint(
     {
         if end == ListEnd::First {
             let head_value = if matches!(shapes.get(source), Some(Shape::ImproperList { .. })) {
-                format!("{value}.0.first_item().expect(\"nonempty improper list\").clone()")
+                format!("{value}.0.iter().next().expect(\"nonempty improper list\").clone()")
             } else {
                 format!("{value}.0.clone()")
             };
@@ -3251,7 +3254,7 @@ fn list_endpoint(
         Some(None) => fallback.into(),
         Some(Some(element)) => {
             let read = match end {
-                ListEnd::First => "first_item()",
+                ListEnd::First => "iter().next()",
                 ListEnd::Last => "iter().last()",
             };
             let item = shapes.convert("(*item).clone()", element, result);

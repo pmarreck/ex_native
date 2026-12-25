@@ -8,7 +8,7 @@ pub(super) fn outcome(call: &FlatCodepointCall, result: Type, rep: Representatio
     let Some(binary) = &call.binary else {
         let valid = integer_valid("first", rep);
         return format!(
-            "if let Some(first) = _input.first_item() && !({valid}) {{
+            "if let Some(first) = _input.iter().next() && !({valid}) {{
                 return Err(if _input.len() == 1 {{ {clause} }} else {{ {nested_clause} }});
             }} _input"
         );

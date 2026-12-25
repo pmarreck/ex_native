@@ -35,7 +35,7 @@ impl<T: Clone, E: UnicodeEnd> UnicodeCursor<'_, T, E> {
             original.prepend(std::iter::once(RecursiveItem::Leaf(binary_leaf(pending))))
         } else {
             let point = original
-                .first_item()
+                .iter().next()
                 .expect("cursor is on an integer")
                 .clone();
             let wrapped = RecursiveItem::Branch(List::from_array([point]));

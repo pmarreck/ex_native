@@ -90,7 +90,7 @@ impl<T: Clone, E: ChardataEnd<T>> ChardataTail<T, E> {
                     };
                 }
             };
-            let Some(item) = items.first_item() else {
+            let Some(item) = items.iter().next() else {
                 let Some(next) = pending.take() else {
                     return ChardataFocus::Empty;
                 };

@@ -26,10 +26,6 @@ impl<T> List<T> {
         self
     }
 
-    fn first_item(&self) -> Option<&T> {
-        self.head.as_ref().map(|node| &node.cell().value)
-    }
-
     fn iter(&self) -> ListIter<'_, T> {
         ListIter {
             node: self.head.as_ref().map(ListRef::cell),
@@ -136,16 +132,16 @@ mod tests {
             let suffix = prefix.head.as_ref().unwrap().cell().next.as_ref().unwrap();
             assert!(suffix.ptr_eq(tail.head.as_ref().unwrap()));
             let small = List::from_array([1, 2]);
-            assert_eq!(small.first_item(), Some(&1));
+            assert_eq!(small.iter().next(), Some(&1));
             assert!(small.iter().eq([&1, &2]));
             assert!(small.match_prefix::<1>(true).is_none());
             let (head, shared) = small.match_prefix::<1>(false).unwrap();
             assert_eq!(head, [&1]);
             drop(small);
-            assert_eq!(shared.first_item(), Some(&2));
-            assert_eq!(prefix.clone().first_item(), Some(&-1));
+            assert_eq!(shared.iter().next(), Some(&2));
+            assert_eq!(prefix.clone().iter().next(), Some(&-1));
             drop(prefix);
-            assert_eq!(tail.first_item(), Some(&0));
+            assert_eq!(tail.iter().next(), Some(&0));
             drop(tail);
         };
         #[cfg(target_os = "wasi")]

@@ -36,10 +36,6 @@ impl BinaryList {
         })
     }
 
-    fn first_item(&self) -> Option<&Binary> {
-        self.as_slice().first()
-    }
-
     #[allow(dead_code, reason = "kept by calls of a library method with its name")]
     fn iter(&self) -> std::slice::Iter<'_, Binary> {
         self.as_slice().iter()
