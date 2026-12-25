@@ -282,14 +282,14 @@ impl Overrides {
         Ok(())
     }
 
-    pub(super) fn restore(self, module: &str, definitions: &mut Definitions) -> Expanded<()> {
+    pub(super) fn restore(&mut self, module: &str, definitions: &mut Definitions) -> Expanded<()> {
         let mut stored = definitions.stored.borrow_mut();
-        for (key, previous) in self.entries {
-            if let Some(current) = stored.get(&key) {
-                check_kind(module, &key, &previous.kind, current)?;
-            } else if let Some(mut previous) = previous.original {
-                previous.meta = meta::prepend(&previous.meta, "from_super", Term::atom("false"));
-                stored.insert(key, previous);
+        for (key, previous) in &mut self.entries {
+            if let Some(current) = stored.get(key) {
+                check_kind(module, key, &previous.kind, current)?;
+            } else if let Some(mut original) = previous.original.take() {
+                original.meta = meta::prepend(&original.meta, "from_super", Term::atom("false"));
+                stored.insert(key.clone(), original);
             }
         }
         Ok(())

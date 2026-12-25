@@ -254,7 +254,9 @@ pub(super) fn compile(
             }
         }
 
-        e.overrides.take().restore(module, &mut definitions)?;
+        // Each hook sees the defaults, and can itself override a function
+        // that a previous hook or the module body has already wrapped.
+        e.overrides.borrow_mut().restore(module, &mut definitions)?;
         for extra in e.attributes.borrow_mut().take_before_compile() {
             hooks.push_back(super::callbacks::Callback::from_term(&extra)?);
         }

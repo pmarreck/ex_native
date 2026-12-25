@@ -35,3 +35,31 @@ defmodule Ordered do
   @before_compile FirstHook
   @before_compile {SecondHook, :after_first}
 end
+
+defmodule WrapCall do
+  defmacro __before_compile__(_) do
+    quote do
+      defoverridable call: 2
+      def call(conn, opts), do: {:hook, super(conn, opts)}
+    end
+  end
+end
+
+# A plug supplies its own wrapper before the error handler wraps it again.
+defmodule WrappedPlug do
+  def call(conn, opts), do: {conn, opts}
+  defoverridable call: 2
+  @before_compile WrapCall
+  def call(conn, opts), do: {:local, super(conn, opts)}
+  def main, do: call(:conn, :opts)
+end
+
+# Restoring the unused default also consumes a version. Every successive
+# hook must get a fresh name, including two registrations of the same hook.
+defmodule WrappedDefault do
+  def call(conn, opts), do: {conn, opts}
+  defoverridable call: 2
+  @before_compile WrapCall
+  @before_compile WrapCall
+  def main, do: call(:conn, :opts)
+end

@@ -11,6 +11,9 @@ expander/cases/before-compile.ex Elixir.Finalize
 expander/cases/before-compile.ex Elixir.FirstHook
 expander/cases/before-compile.ex Elixir.Ordered
 expander/cases/before-compile.ex Elixir.SecondHook
+expander/cases/before-compile.ex Elixir.WrapCall
+expander/cases/before-compile.ex Elixir.WrappedDefault
+expander/cases/before-compile.ex Elixir.WrappedPlug
 expander/cases/behaviours.ex Elixir.ExpanderCase.App
 expander/cases/behaviours.ex Elixir.ExpanderCase.Text
 expander/cases/bitstrings.ex Elixir.ExpanderCase.Bitstrings
