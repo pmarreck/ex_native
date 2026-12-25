@@ -46,13 +46,29 @@ impl Settings {
         self
     }
 
-    pub fn package_for(&self, file: &str) -> Option<(&str, &str)> {
+    fn package(&self, file: &str) -> Option<&(String, String, String)> {
         self.packages
             .iter()
-            .filter(|(root, _, _)| file == root || file.starts_with(&format!("{root}/")))
+            .filter(|(root, _, _)| std::path::Path::new(file).starts_with(root))
             .max_by_key(|(root, _, _)| root.len())
+    }
+
+    pub fn package_for(&self, file: &str) -> Option<(&str, &str)> {
+        self.package(file)
             .map(|(_, app, ver)| (app.as_str(), ver.as_str()))
     }
+
+    /// Mix compiles each dependency in its own directory. A relative
+    /// resource belongs to the package containing the source being compiled.
+    pub(crate) fn resource<'a>(&self, file: &str, path: &'a str) -> std::borrow::Cow<'a, str> {
+        if !path.starts_with('/')
+            && let Some((root, _, _)) = self.package(file)
+        {
+            return format!("{root}/{path}").into();
+        }
+        path.into()
+    }
+
     /// The two config forms from Config's public interface. Require
     /// explicit import before interpreting local calls as Config macros.
     pub fn read(source: &str, environment: &str, library: &Library) -> Expanded<Self> {

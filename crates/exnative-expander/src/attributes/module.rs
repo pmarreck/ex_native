@@ -219,9 +219,11 @@ impl Module {
         if let Value::Binary(bytes) = path
             && let Ok(path) = std::str::from_utf8(bytes)
             && let Some(loader) = &self.loader
-            && let Some(text) = (loader.0)(path)
         {
-            return Ok(Value::Binary(text.into_bytes()));
+            let resource = self.settings.as_ref().map(|s| s.resource(&self.file, path));
+            if let Some(text) = (loader.0)(resource.as_deref().unwrap_or(path)) {
+                return Ok(Value::Binary(text.into_bytes()));
+            }
         }
         unsupported("File.read! needs a text resource provided by the source loader")
     }
