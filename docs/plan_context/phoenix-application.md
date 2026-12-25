@@ -576,14 +576,44 @@ the end:
    `phoenix_live_dashboard/lib/phoenix/live_dashboard.ex`, where the module
    reads its documentation from a relative `README.md` path. Reading the
    parent project's file leaves `Enum.fetch!/2` without the expected section.
-   Resolve the path from the dependency's package root and check the
-   application's exit status in the probe output.
+   The source loader now resolves the path from the package that owns
+   the source file. The project test reads the dependency's own README.
+
+   On 2026-12-25 the isolated frontend probe resolved the dependency's
+   README and progressed through Swoosh's mailbox preview and adapters.
+   The frontend now handles compiled binary route patterns, overridable
+   functions wrapped again by compile hooks, long literal spans in string
+   sigils, public XML record layouts and first-only string replacement.
+   The focused checks matched Elixir on 70 evaluator and 1,009 expander
+   modules. The combined tree passed the full local suite in both
+   configurations. The Phoenix application still fails the separate probe.
+
+   The production probe exits 1 in `Swoosh.TestAssertions`, which
+   imports `ExUnit.Assertions` unconditionally. The expander recognizes the
+   export but cannot expand `assert_received/1`. Check zero-time selective
+   receive, exported pattern bindings, pins, preservation of unrelated
+   messages and the assertion error on a miss against pinned Elixir. Keep
+   the dependency intact throughout the acceptance test.
+
+   The actor runtime already handles the underlying selective receive.
+   The macro must return the whole matching message and export the new
+   bindings. A miss requires `ExUnit.AssertionError` and a non-consuming
+   snapshot from `Process.info(self(), :messages)`. With 13 messages in
+   arrival order, pinned Elixir reports the last ten and leaves all 13 in
+   place. A custom error message replaces the generated one. A failed
+   `refute_received` consumes the match. Check the exception fields and
+   formatted output separately. Keep unsupported formatting explicit.
+   Swoosh also uses `assert_receive/1` with a configured timeout and
+   ordinary `assert/1`, which need separate coverage.
 
    The native and actor tests in `tests/project/builtin-stacktrace.ex`
    compare the failing built-in, its arguments, and the caller's source line
    with Elixir. The actor test in `tests/project/table-stacktrace.ex` covers
    missing and private ETS tables. It calls `:ets.info/2` to check existence.
-   Phoenix's own `Config.cache/3` still needs `:ets.info/1`.
+   The actor test in `tests/project/table-existence.ex` covers the
+   `case :ets.info(table)` check in `Phoenix.Config.cache/3`. It distinguishes
+   a missing table from a private one and evaluates the argument once.
+   Uses that need the metadata list itself remain unsupported.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
    Land default-handler `Logger` startup and `:logger` application spec,
    application controller metadata (`:ets.lookup_element/4`, `:ets.match/2`),
