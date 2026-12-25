@@ -1,5 +1,18 @@
 # Literals, containers and Kernel's arithmetic and comparisons, which
 # expand to calls to :erlang, as the values run/0 returns.
+defmodule EvalCase.AtomNames do
+  def run do
+    [Atom.to_charlist(Plug.Builder), :erlang.atom_to_list(:""), Atom.to_charlist(:"é🐈"),
+     attempt("not an atom")]
+  end
+
+  defp attempt(value) do
+    :erlang.atom_to_list(value)
+  catch
+    kind, reason -> {kind, reason}
+  end
+end
+
 defmodule EvalCase.Copy do
   def run do
     [:binary.copy(<<0, 255>>, 3), :binary.copy("one", 0), :binary.copy("", 5),

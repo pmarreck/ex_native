@@ -359,6 +359,7 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
             }
             _ => badarg(),
         },
+        ("atom_to_list", [Value::Atom(name)]) => Ok(Value::charlist(name)),
         ("atom_to_binary", [Value::Atom(name)]) => Ok(Value::Binary(name.as_bytes().to_vec())),
         ("atom_to_binary", [Value::Atom(name), Value::Atom(encoding)]) if encoding == "utf8" => {
             Ok(Value::Binary(name.as_bytes().to_vec()))
@@ -414,7 +415,7 @@ fn bif(function: &str, args: &[Value]) -> Evaluated<Value> {
             "hd" | "tl" | "element" | "setelement" | "append_element" | "tuple_to_list"
             | "tuple_size" | "byte_size" | "bit_size" | "atom_to_binary" | "integer_to_binary"
             | "binary_to_integer" | "binary_to_atom" | "binary_to_list" | "list_to_binary"
-            | "iolist_to_binary",
+            | "iolist_to_binary" | "atom_to_list",
             _,
         ) => badarg(),
         _ => unsupported(format!(

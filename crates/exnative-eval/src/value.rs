@@ -87,6 +87,11 @@ impl Value {
         Value::List { items, tail: None }
     }
 
+    /// Erlang charlists contain Unicode code points, including for atom names.
+    pub(crate) fn charlist(text: &str) -> Self {
+        Self::list(text.chars().map(|ch| Self::Int(ch as i64)).collect())
+    }
+
     pub fn tuple(items: Vec<Value>) -> Self {
         Value::Tuple(items)
     }
