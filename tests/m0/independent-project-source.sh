@@ -389,6 +389,41 @@ EX
             | (map(select(length == 2) | map(.receiver_argument)) == [[true, false], [true, false]])
               and (map(.[] | select(.receiver_argument) | .atom) == ["Elixir.ArgumentError", "Elixir.RuntimeError"])' >/dev/null
       fi
+      if [[ $name == table-existence ]]; then
+        # Whoever reads the list, or can fail with it, is still refused.
+        for entrypoint in printed matched guarded; do
+          if exn check "$file" "--$target" --entry "TableMetadata.$entrypoint/0" >metadata.log 2>&1; then
+            echo "accepted ets.info/1 where its list is observed: $entrypoint" >&2
+            exit 1
+          fi
+          grep -F 'error[EXN-CALL]: no native definition or adapter for ets.info/1' metadata.log
+        done
+        # A name for the list reads it, and without a clause for the list
+        # the CaseClauseError would hold it.
+        cat >table-list.ex <<'EX'
+defmodule TableList do
+  def bound do
+    case :ets.info(:exn_open) do
+      :undefined -> 0
+      list -> length(list)
+    end
+  end
+
+  def unmatched do
+    case :ets.info(:exn_open) do
+      :undefined -> 0
+    end
+  end
+end
+EX
+        for entrypoint in bound unmatched; do
+          if EXN_ALLOW_MISSING_ELSE=1 exn check table-list.ex "--$target" --entry "TableList.$entrypoint/0" >metadata.log 2>&1; then
+            echo "accepted ets.info/1 where its list is observed: $entrypoint" >&2
+            exit 1
+          fi
+          grep -F 'error[EXN-CALL]: no native definition or adapter for ets.info/1' metadata.log
+        done
+      fi
       if [[ $name == recursive-catch-* ]]; then
         # A catch-all in inner/1 consumes its throw. A guarded clause in
         # guarded/1 can still pass an unmatched throw to partial/1.

@@ -180,6 +180,10 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             )
         }
         EtsOperation::Info => info(call, result, rep),
+        // Nobody reads the second atom. The analysis has checked that.
+        EtsOperation::Exists => {
+            r#"if _actor.table_info(table).is_some() { "defined" } else { "undefined" }"#.into()
+        }
         EtsOperation::Insert | EtsOperation::InsertNew => {
             let rows = records("_ets_arg1", call.args[1].ty, rep);
             let insert = table_result(&format!(

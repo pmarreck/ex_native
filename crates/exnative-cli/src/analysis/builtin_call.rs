@@ -89,6 +89,7 @@ impl ExprKind {
                     EtsOperation::Take => "take",
                     EtsOperation::Delete | EtsOperation::DeleteTable => "delete",
                     EtsOperation::DeleteObject => "delete_object",
+                    EtsOperation::Exists => "info",
                     _ => return None,
                 };
                 return Some(BuiltinCall {

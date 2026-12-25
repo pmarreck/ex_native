@@ -1,7 +1,6 @@
 # Failed calls of ets, and the shape of Phoenix.Config.cache/3.
 #
-# This is the info/2 variant: Phoenix itself calls :ets.info/1, which has no
-# native adapter yet. Do not read this program as proof for Phoenix's call.
+# This is the info/2 variant. Phoenix calls info/1: see table-existence.ex.
 defmodule TableStack do
   def run do
     owner = self()

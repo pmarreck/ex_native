@@ -24,6 +24,7 @@ pub use checks::{
 use coverage::{GuardFact, case_guard_result};
 mod comprehension;
 mod export_capture;
+mod table_query;
 mod with;
 
 #[cfg(all(test, feature = "independent"))]

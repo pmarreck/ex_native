@@ -92,7 +92,7 @@ impl Effects {
             | ExprKind::DynamicTupleElement { .. }
             | ExprKind::DecodePacket(_)
             | ExprKind::Ets(EtsCall {
-                operation: EtsOperation::Lookup | EtsOperation::Member,
+                operation: EtsOperation::Lookup | EtsOperation::Member | EtsOperation::Exists,
                 ..
             }) => {
                 self.raw_classes.insert("ArgumentError");
@@ -437,7 +437,7 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
         ExprKind::Raise(RaiseKind::Argument, ..)
         | ExprKind::DecodePacket(_)
         | ExprKind::Ets(EtsCall {
-            operation: EtsOperation::Lookup | EtsOperation::Member,
+            operation: EtsOperation::Lookup | EtsOperation::Member | EtsOperation::Exists,
             ..
         }) => Some(Ok("ArgumentError".to_owned())),
         ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {

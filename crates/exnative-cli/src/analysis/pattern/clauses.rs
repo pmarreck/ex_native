@@ -19,7 +19,10 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         #[cfg(all(test, feature = "independent"))]
         CASE_VISITS.set(CASE_VISITS.get() + 1);
-        let mut lowered = self.expression(subject, caller, outer)?;
+        let mut lowered = match self.table_existence(subject, clauses, caller, outer)? {
+            Some(query) => query,
+            None => self.expression(subject, caller, outer)?,
+        };
         if let Some(result) = self.capture_export(subject, &mut lowered, clauses, caller, outer)? {
             return Ok(result);
         }

@@ -7,7 +7,9 @@ pub enum EtsOperation {
     Insert,
     InsertNew,
     Lookup,
-    LookupElement { with_default: bool },
+    LookupElement {
+        with_default: bool,
+    },
     Member,
     Take,
     DeleteTable,
@@ -21,6 +23,8 @@ pub enum EtsOperation {
     SelectCount,
     SelectDelete,
     Info,
+    /// `case :ets.info(table)`, where only `:undefined` matters.
+    Exists,
 }
 
 impl EtsOperation {
@@ -71,6 +75,7 @@ impl EtsOperation {
             Self::SelectCount => "ets.select_count/2",
             Self::SelectDelete => "ets.select_delete/2",
             Self::Info => "ets.info/2",
+            Self::Exists => "ets.info/1",
         }
     }
 }
@@ -188,6 +193,7 @@ impl Analyzer<'_> {
                     }
                 }
             }
+            EtsOperation::Exists => Type::ATOM,
             EtsOperation::Info => match &args[1].kind {
                 ExprKind::Atom(name) if matches!(name.as_str(), "size" | "keypos") => {
                     self.shapes.union([Type::ATOM, Type::Integer])
