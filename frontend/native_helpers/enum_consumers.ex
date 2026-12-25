@@ -88,6 +88,9 @@ defmodule ExNative.Native.EnumConsumers do
     end
   end
 
+  # The operator evaluates the value first.
+  def __in__(sought, enumerable), do: member?(enumerable, sought)
+
   def member?(enumerable, sought) do
     case Enumerable.member?(enumerable, sought) do
       {:ok, answer} -> answer

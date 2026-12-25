@@ -1533,6 +1533,8 @@ impl Adapter {
             ("Enum", "find_value", 2) => Some(Self::EnumFromSource("Enum.find_value/2")),
             ("Enum", "find_value", 3) => Some(Self::EnumFromSource("Enum.find_value/3")),
             ("Enum", "member?", 2) => Some(Self::EnumFromSource("Enum.member?/2")),
+            // `value in list`, if the list is not a literal.
+            ("Enum", "__in__", 2) => Some(Self::EnumFromSource("Enum.__in__/2")),
             ("Enum", "product", 1) => Some(Self::EnumFromSource("Enum.product/1")),
             ("Enum", "product_by", 2) => Some(Self::EnumFromSource("Enum.product_by/2")),
             ("Enum", "reduce_while", 3) => Some(Self::EnumFromSource("Enum.reduce_while/3")),

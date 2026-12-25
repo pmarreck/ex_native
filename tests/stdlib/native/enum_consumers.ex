@@ -35,6 +35,25 @@ defmodule EnumConsumerContract do
       3, acc -> {:halt, acc}
       item, acc -> {:cont, acc + item}
     end))
+    membership(length(System.argv()))
+  end
+
+  # `in` with a right side that is known only at run time.
+  defp membership(offset) do
+    numbers = Enum.map([1, 2, 3], &(&1 + offset))
+    IO.inspect({2 in numbers, 9 in numbers, 9 not in numbers, 2.0 in numbers})
+    IO.inspect({[2] in numbers, numbers in [numbers], [1] in Enum.map(numbers, &[&1])})
+    IO.inspect(named("value", 2) in named("list", numbers))
+    IO.inspect({"match" in System.argv(), 2 in 1..(3 + offset), 4 in 1..(3 + offset)})
+    IO.inspect({{:a, 1} in Map.new(a: 1 + offset), :a in Map.new(a: 1 + offset), 2 in MapSet.new(numbers)})
+    # The source stops at the item, and not before it.
+    IO.inspect(3 in source([2, 3, 4]))
+    IO.inspect(Enum.filter([1, 5, 3], fn item -> item in numbers end))
+  end
+
+  defp named(name, value) do
+    IO.puts(name)
+    value
   end
 
   defp source(items) do
