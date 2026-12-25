@@ -415,12 +415,12 @@ mod tests {
                 runtime: 1,
                 process: 1,
             });
-            pid.send(1);
+            pid.post(1);
             assert_eq!(
                 inbox
                     .receive(Deadline::Immediate, |value| {
                         if *value == 1 {
-                            pid.send(2);
+                            pid.post(2);
                             None
                         } else {
                             Some(*value)
@@ -457,14 +457,14 @@ mod tests {
                 })
                 .await;
                 advance(Duration::from_millis(4)).await;
-                pid.send(1);
+                pid.post(1);
                 poll_fn(|cx| {
                     assert!(waiting.as_mut().poll(cx).is_pending());
                     Poll::Ready(())
                 })
                 .await;
                 advance(Duration::from_millis(7)).await;
-                pid.send(9);
+                pid.post(9);
                 assert_eq!(waiting.await, None);
             }
             for expected in [1, 9] {
@@ -493,7 +493,7 @@ mod tests {
             })
             .await;
             advance(Duration::from_millis(3)).await;
-            pid.send(123);
+            pid.post(123);
             advance(Duration::from_millis(10)).await;
             assert_eq!(waiting.await, Some(123));
         });
@@ -507,8 +507,8 @@ mod tests {
                 process: 1,
             });
             let mut visited = Vec::new();
-            pid.send(1);
-            pid.send(2);
+            pid.post(1);
+            pid.post(2);
             {
                 let mut waiting = pin!(inbox.receive(Deadline::Infinite, |value| {
                     visited.push(*value);
@@ -519,7 +519,7 @@ mod tests {
                     Poll::Ready(())
                 })
                 .await;
-                pid.send(3);
+                pid.post(3);
                 assert_eq!(waiting.await, Some(3));
             }
             assert_eq!(visited, [1, 2, 3]);
@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_pid_preserves_result_and_does_not_keep_queued_values_alive() {
+    fn stale_pid_does_not_keep_queued_values_alive() {
         let (inbox, old) = Inbox::for_test(ActorId {
             runtime: 1,
             process: 1,
@@ -547,13 +547,13 @@ mod tests {
         assert!(old != other);
         let message = Arc::new(String::from("payload"));
         let weak = Arc::downgrade(&message);
-        assert!(Arc::ptr_eq(&message, &old.send(message.clone())));
+        old.post(message.clone());
         drop(message);
         assert!(weak.upgrade().is_some());
         drop(inbox);
         assert!(weak.upgrade().is_none());
         let message = Arc::new(String::from("after exit"));
-        assert!(Arc::ptr_eq(&message, &old.send(message.clone())));
+        old.post(message.clone());
         assert_eq!(Arc::strong_count(&message), 1);
     }
 }
