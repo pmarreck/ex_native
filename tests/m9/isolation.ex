@@ -61,6 +61,8 @@ defmodule NativeActorIsolation do
     after
       3_000 -> raise "missing sibling completion"
     end
+
+    IO.puts(send(independent, {:snapshot, state}) === {:snapshot, state})
   end
 
   defp observe_failure(pid, reference) do

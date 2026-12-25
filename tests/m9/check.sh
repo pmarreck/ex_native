@@ -738,7 +738,7 @@ for selection in first second; do
 done
 exact races races 'NativeActorRaces.main()' $'registration, monitor, and unlink races passed\n' ''
 exact isolation isolation "${logger}NativeActorIsolation.main()" \
-    $'worker failed\nworker failed\ntrue\noriginal\nfirst,second\ntrue\nsibling finished\n' \
+    $'worker failed\nworker failed\ntrue\noriginal\nfirst,second\ntrue\nsibling finished\ntrue\n' \
     $'** (RuntimeError) worker failed\n'
 
 printf 'Local actor references, name registration, monitors, and typed exit signals passed\n'
