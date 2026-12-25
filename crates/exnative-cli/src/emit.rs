@@ -265,7 +265,8 @@ pub fn package(
         .capabilities
         .contains_key("tail-become")
     {
-        rust.push_str("#![feature(explicit_tail_calls)]\n\n");
+        rust.push_str("#![feature(explicit_tail_calls)]\n");
+        rust.push_str("#![allow(incomplete_features, reason = \"functions that tail call each other are faster with it than with a dispatcher, and tests cover it\")]\n\n");
     }
     let records: BTreeMap<_, _> = program
         .foreign
