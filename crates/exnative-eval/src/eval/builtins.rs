@@ -187,8 +187,18 @@ impl Frame<'_> {
             ))),
             ("Elixir.Map", "new", [input, callback]) => Some(self.map_new(input, callback)),
             ("Elixir.String", "replace", [Value::Binary(text), pattern, Value::Binary(rep)]) => {
-                Some(string_replace(text, pattern, rep))
+                Some(string_replace(text, pattern, rep, &[]))
             }
+            (
+                "Elixir.String",
+                "replace",
+                [
+                    Value::Binary(text),
+                    pattern,
+                    Value::Binary(rep),
+                    Value::List { items, tail: None },
+                ],
+            ) => Some(string_replace(text, pattern, rep, items)),
             ("Elixir.String", "to_integer", [Value::Binary(text)]) => {
                 Some(string_to_integer(text, 10))
             }

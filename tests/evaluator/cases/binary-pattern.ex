@@ -40,3 +40,18 @@ defmodule EvalCase.BinaryPattern do
     kind, reason -> {kind, reason}
   end
 end
+
+defmodule EvalCase.Replace do
+  def run do
+    [
+      String.replace("title body title", "title", "", global: false),
+      String.replace("é/é", "é", "z", global: true),
+      String.replace("ababa", ["a", "ab"], "!"),
+      String.replace("ababa", ["a", "ab"], "!", global: false),
+      String.replace("aa", "a", "b", global: false, global: true),
+      String.replace("aa", "a", "b", global: nil),
+      String.replace("aa", "b", "c", global: false),
+      String.replace("aéx", ~r/[a-z]/, "!", global: false)
+    ]
+  end
+end

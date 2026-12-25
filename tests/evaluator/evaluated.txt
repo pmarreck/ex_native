@@ -1,4 +1,5 @@
 binary-pattern.ex Elixir.EvalCase.BinaryPattern
+binary-pattern.ex Elixir.EvalCase.Replace
 bitstrings.ex Elixir.EvalCase.BitsBuild
 bitstrings.ex Elixir.EvalCase.BitsGenerate
 bitstrings.ex Elixir.EvalCase.BitsLittleAndHalf

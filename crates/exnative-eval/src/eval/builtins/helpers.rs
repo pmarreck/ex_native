@@ -168,7 +168,24 @@ pub(super) fn split_whitespace(text: &[u8]) -> Value {
     )
 }
 
-pub(super) fn string_replace(text: &[u8], pattern: &Value, replacement: &[u8]) -> Evaluated<Value> {
+pub(super) fn string_replace(
+    text: &[u8],
+    pattern: &Value,
+    replacement: &[u8],
+    options: &[Value],
+) -> Evaluated<Value> {
+    let mut global = None;
+    for option in options {
+        if let Value::Tuple(pair) = option
+            && let [Value::Atom(key), value] = pair.as_slice()
+            && key == "global"
+        {
+            global.get_or_insert(value.is_truthy());
+        } else {
+            return unsupported("String.replace/4 with an unsupported option");
+        }
+    }
+    let global = global.unwrap_or(true);
     if let Value::Map(entries) = pattern
         && entries.iter().any(|(k, v)| {
             matches!(k, Value::Atom(k) if k == "__struct__")
@@ -178,7 +195,7 @@ pub(super) fn string_replace(text: &[u8], pattern: &Value, replacement: &[u8]) -
             .iter()
             .find(|(k, _)| matches!(k, Value::Atom(k) if k == "source"))
     {
-        return regex_charclass_replace(text, source, replacement);
+        return regex_charclass_replace(text, source, replacement, global);
     }
     let patterns: Vec<Vec<u8>> = match pattern {
         Value::Binary(p) if !p.is_empty() => vec![p.clone()],
@@ -202,10 +219,15 @@ pub(super) fn string_replace(text: &[u8], pattern: &Value, replacement: &[u8]) -
     while i < text.len() {
         if let Some(matched) = patterns
             .iter()
-            .find(|p| text[i..].starts_with(p.as_slice()))
+            .filter(|p| text[i..].starts_with(p.as_slice()))
+            .max_by_key(|p| p.len())
         {
             out.extend_from_slice(replacement);
             i += matched.len();
+            if !global {
+                out.extend_from_slice(&text[i..]);
+                break;
+            }
         } else {
             out.push(text[i]);
             i += 1;
@@ -214,7 +236,12 @@ pub(super) fn string_replace(text: &[u8], pattern: &Value, replacement: &[u8]) -
     Ok(Value::Binary(out))
 }
 
-fn regex_charclass_replace(text: &[u8], source: &[u8], replacement: &[u8]) -> Evaluated<Value> {
+fn regex_charclass_replace(
+    text: &[u8],
+    source: &[u8],
+    replacement: &[u8],
+    global: bool,
+) -> Evaluated<Value> {
     let Ok(pat) = std::str::from_utf8(source) else {
         return unsupported("String.replace/3 with a non-UTF-8 regex");
     };
@@ -244,10 +271,14 @@ fn regex_charclass_replace(text: &[u8], source: &[u8], replacement: &[u8]) -> Ev
         return unsupported("String.replace/3 regex on non-UTF-8 input");
     };
     let mut out = Vec::with_capacity(text.len());
-    for ch in s.chars() {
+    for (at, ch) in s.char_indices() {
         let in_set = ranges.iter().any(|&(lo, hi)| ch >= lo && ch <= hi);
         if in_set ^ negated {
             out.extend_from_slice(replacement);
+            if !global {
+                out.extend_from_slice(&text[at + ch.len_utf8()..]);
+                break;
+            }
         } else {
             let mut buf = [0u8; 4];
             out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
