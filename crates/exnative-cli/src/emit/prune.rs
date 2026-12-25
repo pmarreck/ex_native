@@ -5,7 +5,8 @@
 //! Names decide, without scopes: an item stays if a kept item mentions its
 //! name in a way that can refer to it. `Type::name` and `value.name` never
 //! mean a free function, a plain `name` never a type's own function, and
-//! a path of a library neither.
+//! a path of a library neither. A field that is read is no function, and
+//! `self.name()` is that of the type itself if it has one.
 //! So the pass can keep too much, but what it leaves out has no mention,
 //! and rustc rejects the program if that was wrong.
 
@@ -128,7 +129,7 @@ impl<'a> Definitions<'a> {
     fn take(&mut self, way: Way<'a>, name: &'a str, root: impl Fn(&str) -> Root) -> Vec<usize> {
         let (free, own, kind) = match way {
             Way::Plain => (true, false, None),
-            Way::Member => (false, true, None),
+            Way::Member | Way::OnSelf => (false, true, None),
             Way::Path(path) => match root(path) {
                 Root::Type => (false, true, Some(path)),
                 Root::Module => (true, false, None),
@@ -264,7 +265,7 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         let mentions = items[index].mentions.clone();
         items::mentions(source, &read.tokens, mentions, |way, name| {
             let way = match (way, own_type) {
-                (Way::Path("Self"), Some(own_type)) => Way::Path(own_type),
+                (Way::Path("Self") | Way::OnSelf, Some(own_type)) => Way::Path(own_type),
                 (Way::Path(path), _) => Way::Path(stands_for.get(path).copied().unwrap_or(path)),
                 _ => way,
             };

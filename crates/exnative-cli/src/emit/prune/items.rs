@@ -462,8 +462,10 @@ impl<'a> Reader<'a, '_> {
 pub(super) enum Way<'a> {
     /// `name`: never a type's own function.
     Plain,
-    /// `value.name`: a field, or a function of a type or trait.
+    /// `value.name(` or `value.name::<`: a function of a type or trait.
     Member,
+    /// `self.name(`: that of the type itself, if it has one.
+    OnSelf,
     /// `root::name`, with an empty root after `>::` and for the argument of
     /// a macro.
     Path(&'a str),
@@ -493,11 +495,27 @@ pub(super) fn mentions<'a>(
             |at: usize| matches!(tokens.get(at), Some(token) if token.kind == Kind::Mark(b':'));
         colon(at) && !(colon(at + 1) && pair(at + 1, b':'))
     };
+    // A macro can take the brackets and the arguments as one, `$arguments`.
+    let called = |at: usize| match tokens.get(at).map(|token| token.kind) {
+        Some(Kind::Mark(b'(' | b'$')) => true,
+        Some(Kind::Mark(b':')) => !single_colon(at),
+        _ => false,
+    };
     for at in range {
         match tokens[at].kind {
             Kind::Name => {
                 let way = match at.checked_sub(1).map(|last| (last, tokens[last].kind)) {
-                    Some((last, Kind::Mark(b'.'))) if !pair(last, b'.') => Way::Member,
+                    Some((last, Kind::Mark(b'.'))) if !pair(last, b'.') => {
+                        if !called(at + 1) {
+                            // A field.
+                            continue;
+                        }
+                        let on_self = last.checked_sub(1).is_some_and(|value| {
+                            let field = value > 0 && tokens[value - 1].kind == Kind::Mark(b'.');
+                            tokens[value].kind == Kind::Name && name(value) == "self" && !field
+                        });
+                        if on_self { Way::OnSelf } else { Way::Member }
+                    }
                     Some((last, Kind::Mark(b':'))) if pair(last, b':') => {
                         let root = last.checked_sub(2);
                         let root = root.filter(|&root| {

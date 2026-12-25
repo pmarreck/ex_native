@@ -170,6 +170,51 @@ fn a_plain_name_reaches_no_own_function_and_a_range_is_no_method_call() {
 }
 
 #[test]
+fn a_field_read_reaches_no_own_function() {
+    let source = "struct Clock { time: u8 }\nimpl Clock {\nfn time(&self) -> u8 { self.time }\n}\nfn main() { let clock = Clock { time: 1 }; clock.time; clock.time.max(2); }";
+    assert_eq!(
+        kept(source),
+        "struct Clock { time: u8 } impl Clock { } fn main() { let clock = Clock { time: 1 }; clock.time; clock.time.max(2); }"
+    );
+}
+
+#[test]
+fn a_call_with_types_or_with_the_arguments_of_a_macro_reaches_its_function() {
+    for call in ["Kind.go::<u8>()", "Kind.go ()", "call!(Kind, ())"] {
+        let source = format!(
+            "macro_rules! call {{ ($value:expr, $arguments:tt) => {{ $value.{} $arguments }} }}\nstruct Kind;\nimpl Kind {{ fn go<T>(&self) {{}} }}\nfn main() {{ {call} }}",
+            if call.starts_with("call") {
+                "go"
+            } else {
+                "other"
+            }
+        );
+        assert!(kept(&source).contains("fn go"), "{call}");
+    }
+}
+
+#[test]
+fn a_call_on_self_reaches_the_function_of_that_type() {
+    let source = "struct Used;\nimpl Used {\nfn size(&self) { self.bits() }\nfn bits(&self) {}\n}\nstruct Other;\nimpl Other { fn bits(&self) {} }\nfn main() { Used.size(); let _ = Other; }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Used { fn size(&self) { self.bits() } fn bits(&self) {} } struct Other; impl Other {  } fn main() { Used.size(); let _ = Other; }"
+    );
+}
+
+#[test]
+fn a_call_on_self_can_reach_another_type_or_a_trait() {
+    // `Outer` has no `bits` of its own and derefs to `Inner`, and the
+    // field of `self` has a type of its own.
+    let source = "struct Inner;\nimpl Inner { fn bits(&self) {} }\nstruct Outer(Inner);\nimpl std::ops::Deref for Outer { type Target = Inner; fn deref(&self) -> &Inner { &self.0 } }\nimpl Outer { fn size(&self) { self.bits() } }\nfn main() { Outer(Inner).size() }";
+    assert!(kept(source).contains("fn bits"));
+    let source = "struct Inner;\nimpl Inner { fn bits(&self) {} }\nstruct Outer(Inner);\nimpl Outer { fn bits(&self) { self.0.bits() } }\nfn main() { Outer(Inner).bits() }";
+    assert_eq!(kept(source).matches("fn bits").count(), 2);
+    let source = "trait Sized2 { fn bits(&self) {} fn size(&self) { self.bits() } }\nstruct Used;\nimpl Sized2 for Used { fn bits(&self) {} }\nfn main() { Used.size() }";
+    assert_eq!(kept(source).matches("fn bits").count(), 2);
+}
+
+#[test]
 fn a_path_that_may_name_several_things_keeps_them_all() {
     // An alias, `Self`, a type parameter and a module can each lead there.
     let source = "struct Used;\ntype Alias = Used;\nimpl Used { fn one() { Self::two() } fn two() {} fn five() {} }\ntrait Third { fn three(); }\nimpl Third for Used { fn three() {} }\nmod inner { pub fn four() {} }\nfn main() { Alias::one(); inner::four(); go::<Used>(); <Used>::five() }\nfn go<T: Third>() { T::three() }";
