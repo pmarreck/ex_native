@@ -167,6 +167,45 @@ fn a_path_that_may_name_several_things_keeps_them_all() {
 }
 
 #[test]
+fn a_renamed_library_type_has_no_function_of_the_program() {
+    let source = "use std::{rc::Rc as Shared, cell::OnceCell as Once};\nstruct Used;\nimpl Used {\n    fn new() {}\n    fn go(&self) {}\n}\nfn main() { crate::Shared::new(1); Once::new(); Used.go() }";
+    assert_eq!(
+        kept(source),
+        "use std::{rc::Rc as Shared, cell::OnceCell as Once}; struct Used; impl Used {     fn go(&self) {} } fn main() { crate::Shared::new(1); Once::new(); Used.go() }"
+    );
+}
+
+#[test]
+fn an_alias_of_a_struct_leads_to_its_functions_alone() {
+    let source = "struct Used;\nimpl Used { fn new() {} }\nstruct Idle;\nimpl Idle {\n    fn new() {}\n    fn go(&self) {}\n}\ntype Alias = crate::Used;\nfn main() { Alias::new(); Idle.go() }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Used { fn new() {} } struct Idle; impl Idle {     fn go(&self) {} } type Alias = crate::Used; fn main() { Alias::new(); Idle.go() }"
+    );
+}
+
+#[test]
+fn an_import_leaves_the_type_its_name() {
+    let source = "mod inner {\npub struct Used;\nimpl Used { pub fn new() {} }\n}\nuse inner::Used;\nstruct Idle;\nimpl Idle {\n    fn new() {}\n    fn go(&self) {}\n}\nfn main() { Used::new(); Idle.go() }";
+    assert_eq!(
+        kept(source),
+        "mod inner { pub struct Used; impl Used { pub fn new() {} } } use inner::Used; struct Idle; impl Idle {     fn go(&self) {} } fn main() { Used::new(); Idle.go() }"
+    );
+}
+
+#[test]
+fn an_alias_with_two_meanings_keeps_both() {
+    let source = "struct One;\nimpl One { fn new() {} }\nstruct Two;\nimpl Two { fn new() {} }\nmod inner {\npub type Alias = super::One;\n}\ntype Alias = Two;\nfn main() { Alias::new(); inner::Alias::new(); let _ = (One, Two); }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}
+
+#[test]
+fn a_renamed_type_of_the_program_keeps_its_functions() {
+    let source = "mod inner {\npub struct Used;\nimpl Used { pub fn new() {} }\n}\npub use inner::Used as Shared;\npub use self::inner::{Used as Other};\nfn main() { Shared::new() }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}
+
+#[test]
 fn a_type_path_reaches_the_functions_of_its_alias_and_its_traits() {
     let source = "struct Used;\ntype Alias = Used;\nimpl Alias { fn one() {} }\ntrait Named { fn name(); }\nimpl Named for Used { fn name() {} }\nfn main() { Used::one(); Used::name() }";
     assert_eq!(kept(source), source.replace('\n', " "));

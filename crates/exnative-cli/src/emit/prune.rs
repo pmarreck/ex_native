@@ -67,7 +67,8 @@ enum Root {
     /// A struct, enum, union or trait of the program.
     Type,
     Module,
-    /// `Self`, an alias, a renamed import, or a type in brackets.
+    /// `Self`, an alias, a type in brackets, or a renamed import unless it
+    /// is from a library.
     Unknown,
     /// A name that the program does not define, or a type parameter. Only
     /// the traits of the program give these a function.
@@ -151,7 +152,7 @@ fn unused(source: &str) -> Vec<Range<usize>> {
     let Items {
         items,
         modules,
-        renamed,
+        aliases: stand_ins,
         variants,
     } = items::split(source, &read);
     // Code names a variant after its enum, or imports it from there.
@@ -181,17 +182,7 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         })
         .collect();
     let mut definitions = Definitions::read(&items, &layouts);
-    let aliases: HashSet<_> = items
-        .iter()
-        .filter_map(|item| match &item.role {
-            Role::Definition {
-                names,
-                layout: false,
-            } if item.parent.is_none() => Some(names[0]),
-            _ => None,
-        })
-        .chain(renamed)
-        .collect();
+    let aliases: HashSet<_> = stand_ins.iter().map(|(name, _)| *name).collect();
     let root = |name: &str| {
         let module = matches!(name, "crate" | "self" | "super") || modules.contains(name);
         match (module, layouts.contains(name)) {
@@ -202,6 +193,8 @@ fn unused(source: &str) -> Vec<Range<usize>> {
             (false, false) => Root::Library,
         }
     };
+
+    let stands_for = structs_of_aliases(&stand_ins, &structs);
 
     // An impl waits for each type and trait of the program in its header.
     let mut waiting = HashMap::<&str, Vec<usize>>::new();
@@ -265,6 +258,7 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         items::mentions(source, &read.tokens, mentions, |way, name| {
             let way = match (way, own_type) {
                 (Way::Path("Self"), Some(own_type)) => Way::Path(own_type),
+                (Way::Path(path), _) => Way::Path(stands_for.get(path).copied().unwrap_or(path)),
                 _ => way,
             };
             for user in definitions.take(way, name, root) {
@@ -280,6 +274,26 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         .zip(&kept)
         .filter(|(item, own)| !**own && item.parent.is_none_or(|parent| kept[parent]))
         .map(|(item, _)| whole_lines(source, item.range.clone()))
+        .collect()
+}
+
+/// The struct or enum behind each alias of one. Two aliases of the same
+/// name, or a type with the name of an alias, leave it open which is meant.
+fn structs_of_aliases<'a>(
+    aliases: &[(&'a str, Option<&'a str>)],
+    structs: &HashSet<&'a str>,
+) -> Names<'a, &'a str> {
+    let mut found = HashMap::new();
+    let mut unclear = HashSet::new();
+    for &(name, target) in aliases {
+        if structs.contains(name) || found.insert(name, target).is_some() {
+            unclear.insert(name);
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(name, target)| Some((name, target?)))
+        .filter(|(name, target)| structs.contains(target) && !unclear.contains(name))
         .collect()
 }
 

@@ -204,14 +204,16 @@ struct Admission<M> {
     retired: Vec<NonZeroU64>,
 }
 
-impl<M> AliasMailbox<M> {
-    fn new() -> Self {
+impl<M> Default for AliasMailbox<M> {
+    fn default() -> Self {
         Self {
             pending: VecDeque::new(),
             ready: [VecDeque::new(), VecDeque::new()],
         }
     }
+}
 
+impl<M> AliasMailbox<M> {
     fn push_back(&mut self, message: Message<M>) {
         self.pending.push_back(message);
     }

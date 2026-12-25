@@ -5,6 +5,9 @@ use super::tokens::{Kind, Token, Tokens};
 use std::collections::HashSet;
 use std::ops::Range;
 
+/// Where imports take the names of libraries from.
+const LIBRARIES: [&str; 5] = ["std", "core", "alloc", "tokio", "socket2"];
+
 pub(super) enum Role<'a> {
     /// Kept: `main`, macro calls, foreign blocks, and imports other than
     /// a private one of a single name from a module of the program.
@@ -32,8 +35,10 @@ pub(super) struct Item<'a> {
 pub(super) struct Items<'a> {
     pub items: Vec<Item<'a>>,
     pub modules: Vec<&'a str>,
-    /// The names that imports give to what they rename.
-    pub renamed: Vec<&'a str>,
+    /// Type aliases and the names that imports give to what they rename,
+    /// other than parts of libraries. Each has the last name of the path
+    /// that it stands for, if it stands for a path.
+    pub aliases: Vec<(&'a str, Option<&'a str>)>,
     /// The tokens that name the variants of enums.
     pub variants: Vec<usize>,
 }
@@ -47,7 +52,7 @@ pub(super) fn split<'a>(source: &'a str, read: &Tokens) -> Items<'a> {
         found: Items {
             items: Vec::new(),
             modules: Vec::new(),
-            renamed: Vec::new(),
+            aliases: Vec::new(),
             variants: Vec::new(),
         },
         parent: None,
@@ -177,6 +182,9 @@ impl<'a> Reader<'a, '_> {
                 if keyword == "enum" {
                     self.variants(named, next - 1);
                 }
+                if keyword == "type" {
+                    self.alias(named, next);
+                }
                 let role = if names[0] == "main" || names[0] == "_" {
                     Role::Root
                 } else {
@@ -213,9 +221,15 @@ impl<'a> Reader<'a, '_> {
             }
             "use" => {
                 let next = self.end(at, false);
-                let renamed = (at..next).filter(|&at| self.text(at) == "as");
-                let renamed: Vec<_> = renamed.filter_map(|at| self.name(at + 1)).collect();
-                self.found.renamed.extend(renamed);
+                if !LIBRARIES.contains(&self.text(at + 1)) {
+                    for at in at..next {
+                        if self.text(at) == "as"
+                            && let Some(name) = self.name(at + 1)
+                        {
+                            self.found.aliases.push((name, self.name(at - 1)));
+                        }
+                    }
+                }
                 if !public {
                     self.import(at + 1, next - 1);
                 }
@@ -302,6 +316,21 @@ impl<'a> Reader<'a, '_> {
                 names.extend(self.name(at + 1));
             }
         }
+    }
+
+    /// Notes an alias, whose definition ends before `end`.
+    fn alias(&mut self, named: usize, end: usize) {
+        let mut at = named;
+        while at < end && self.text(at) != "=" {
+            at += 1;
+        }
+        at += 1;
+        while self.name(at).is_some() && self.text(at + 1) == ":" {
+            at += 3;
+        }
+        let path = matches!(self.text(at + 1), ";" | "<");
+        let target = self.name(at).filter(|_| path);
+        self.found.aliases.push((self.text(named), target));
     }
 
     /// Notes the names of the variants in the body that ends at `end`.

@@ -1641,7 +1641,7 @@ impl<M> Inbox<M> {
     ) -> (Self, Pid<M>) {
         let mailbox = Arc::new(Mailbox {
             ready: Notify::new(),
-            queue: Mutex::new(Some(MailboxQueue::new())),
+            queue: Mutex::new(Some(MailboxQueue::default())),
             #[cfg(feature = "actor-aliases")]
             aliases,
         });
