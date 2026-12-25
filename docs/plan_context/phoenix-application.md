@@ -1,8 +1,9 @@
 # Full Phoenix application compilation
 
-The owner requested this future compatibility goal on 2026-11-26. The current
-plaintext HTTP endpoint benchmark does not establish Phoenix compatibility.
-This goal is additional scope and is not part of a completed milestone claim.
+The near-term goal is to compile arbitrary pure Elixir and Phoenix applications.
+As clarified on 2026-12-24, compiling C code in application dependencies is
+outside this scope. The generated application is the first acceptance case.
+The plaintext HTTP endpoint benchmark alone cannot establish compatibility.
 Qualify the application after the independent Elixir, Erlang, and OTP
 milestone in [decision 0010](../decisions/0010-independent-implementation.md).
 
@@ -78,6 +79,28 @@ and images need deployment packaging or an explicit embedding design.
 [Template embedding](https://phoenix-live-view.hexdocs.pm/Phoenix.Component.html#embed_templates/2)
 and [deployment](https://phoenix.hexdocs.pm/deployment.html) describe the upstream
 behavior to preserve.
+
+## Authentication and sessions
+
+For new applications, pass `--hashing-lib pbkdf2` to `mix phx.gen.auth`.
+This selects `pbkdf2_elixir` and avoids the C NIF in `bcrypt_elixir`. Phoenix
+1.8.17 generates the version requirement `~> 2.0`. Check the resolved 2.x
+source before relying on any findings from 3.0.0. The acceptance application's
+lockfile includes neither password library. PBKDF2 cannot verify existing
+bcrypt hashes. How to handle those accounts remains undecided.
+
+Even without a password library, signed sessions and tokens need OTP runtime
+support. In the locked sources, `Plug.Session.COOKIE` (Plug 1.20.4) and
+`Phoenix.Token` (Phoenix 1.8.17) use Plug Crypto 2.2.1. On the pinned OTP 28
+reference, key derivation uses `:crypto.pbkdf2_hmac/5`, signing and verification
+use `:crypto.mac/4`, and comparison can use `:crypto.hash_equals/2`. The older
+key derivation fallback uses `:crypto.mac/4` and `:crypto.exor/2`.
+
+Encrypted cookies and tokens also reach `:crypto.strong_rand_bytes/1`,
+`:crypto.crypto_one_time/5`, `:crypto.exor/2`, and
+`:crypto.crypto_one_time_aead/6` and `/7`. Verify signed and encrypted flows
+separately against the reference. These source calls and OTP exports identify
+requirements. Native support remains unverified.
 
 ## Native probe of the generated application
 
