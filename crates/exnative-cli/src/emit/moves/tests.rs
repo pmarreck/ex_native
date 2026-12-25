@@ -1,6 +1,8 @@
 use super::*;
 use crate::diagnostic::Span;
 
+mod columns;
+
 const NOTHING: Vec<usize> = Vec::new();
 
 fn expr(kind: ExprKind) -> TypedExpr {

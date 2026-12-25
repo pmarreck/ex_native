@@ -25,12 +25,13 @@
 //! expressions that may emit a Rust closure, are regions of their own. A
 //! mistake here cannot change a value: Rust rejects a use after a move.
 
-use crate::analysis::{CaseClause, ExprKind, MatchFailure, Type, TypedExpr};
+use crate::analysis::{CaseClause, ExprKind, MatchCheck, MatchFailure, Type, TypedExpr};
 use crate::shapes::Shapes;
 pub(super) use fields::{Field, Place};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod columns;
 mod fields;
 mod pass;
 mod subjects;
@@ -72,6 +73,8 @@ struct Moves {
     late_bases: HashSet<usize>,
     /// The subject that a case borrows after the others, by its first clause.
     late_subjects: HashMap<usize, usize>,
+    /// The fields read of a subject with several layouts.
+    columns: columns::Columns,
 }
 
 thread_local! {
@@ -89,7 +92,10 @@ pub(super) struct FunctionScope(Moves);
 
 impl FunctionScope {
     pub(super) fn enter(shapes: &Shapes, body: &TypedExpr, parameters: &[(u32, Type)]) -> Self {
-        let found = pass::follow(shapes, body, parameters);
+        let mut found = pass::follow(shapes, body, parameters);
+        let clauses = found.clauses.iter();
+        let unread = clauses.map(|(&clause, moves)| (clause, moves.unread.clone()));
+        found.columns = columns::read(body, &unread.collect());
         Self(MOVES.with(|moves| moves.replace(found)))
     }
 }
@@ -145,13 +151,26 @@ pub(super) fn is_unread_parameter(parameter: u32) -> bool {
 
 /// Whether a binding of a clause needs no code: nothing reads it, and its
 /// value is only a part of what the clause matched.
-pub(super) fn is_unread(clause: &CaseClause, (binding, value): &(u32, TypedExpr)) -> bool {
-    matches!(value.kind, ExprKind::CaseValue { .. })
-        && MOVES.with(|moves| {
-            let moves = moves.borrow();
-            let clause = moves.clauses.get(&address(clause));
-            clause.is_some_and(|clause| clause.unread.contains(binding))
-        })
+pub(super) fn is_unread(clause: &CaseClause, binding: &(u32, TypedExpr)) -> bool {
+    MOVES.with(|moves| {
+        let moves = moves.borrow();
+        let clause = moves.clauses.get(&address(clause));
+        clause.is_some_and(|clause| needs_no_code(&clause.unread, binding))
+    })
+}
+
+fn needs_no_code(unread: &[u32], (binding, value): &(u32, TypedExpr)) -> bool {
+    matches!(value.kind, ExprKind::CaseValue { .. }) && unread.contains(binding)
+}
+
+/// Whether a clause can read this field of the tuple that a check makes from a
+/// subject with several layouts.
+pub(super) fn reads_column(check: &MatchCheck, field: usize) -> bool {
+    MOVES.with(|moves| {
+        let moves = moves.borrow();
+        let read = moves.columns.get(&address(check));
+        read.is_none_or(|read| read.contains(&field))
+    })
 }
 
 /// The bindings that a clause needs. An arm of a receive passes these on.

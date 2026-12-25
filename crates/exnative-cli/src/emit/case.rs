@@ -1560,6 +1560,10 @@ fn emit_match_check<'a>(
                     rust.push_str("Some((");
                 }
                 for (index, (&head, &target)) in member.heads.iter().zip(output).enumerate() {
+                    if !super::moves::reads_column(check, index) {
+                        rust.push_str("(), ");
+                        continue;
+                    }
                     if let Some(leaf) = recursive {
                         let leaf = shapes.convert("_leaf.clone()", leaf, target);
                         let branch = shapes.convert("_branch.clone()", member.layout, target);
@@ -1582,7 +1586,9 @@ fn emit_match_check<'a>(
                     )
                     .unwrap();
                 }
-                let result = if let Some(terminal) = improper {
+                let result = if !super::moves::reads_column(check, count) {
+                    "()".to_owned()
+                } else if let Some(terminal) = improper {
                     improper_remainder(
                         "_list",
                         "_rest",
@@ -1754,8 +1760,12 @@ fn emit_match_check<'a>(
             let value = match_subject(value, line, mappings, representation);
             write!(rust, "let Some(_tuple{id}) = {{ match &({value}) {{ ").unwrap();
             for (member, fields) in members {
-                write!(rust, "Shape{shape}::V{member}(member) => Some((").unwrap();
+                let mut copied = String::new();
                 for (index, (&source, &target)) in fields.iter().zip(output).enumerate() {
+                    if !super::moves::reads_column(check, index) {
+                        copied.push_str("(), ");
+                        continue;
+                    }
                     let owned = if needs_clone(source, representation) {
                         ".clone()"
                     } else {
@@ -1766,9 +1776,14 @@ fn emit_match_check<'a>(
                         source,
                         target,
                     );
-                    write!(rust, "{field}, ").unwrap();
+                    write!(copied, "{field}, ").unwrap();
                 }
-                rust.push_str(")), ");
+                let name = super::unread::or_wildcard("member", &copied);
+                write!(
+                    rust,
+                    "Shape{shape}::V{member}({name}) => Some(({copied})), "
+                )
+                .unwrap();
             }
             rust.push_str(others);
             rust.push_str("} }");
