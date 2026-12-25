@@ -209,3 +209,12 @@ fn a_renamed_import_and_a_macro_argument_can_be_any_type() {
         source.replace("\n    ", "     ").replace('\n', " ")
     );
 }
+
+#[test]
+fn self_means_the_type_of_the_impl() {
+    let source = "struct Used;\nimpl Used { fn make() { Self::new() } fn new() {} }\nstruct Other;\nimpl Other { fn new() {} }\ntrait Made { fn made(); }\nimpl Made for Other { fn made() { Self::own() } }\nimpl Other { fn own() {} }\nfn main() { Used::make(); Other::made() }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Used { fn make() { Self::new() } fn new() {} } struct Other; impl Other {  } trait Made { fn made(); } impl Made for Other { fn made() { Self::own() } } impl Other { fn own() {} } fn main() { Used::make(); Other::made() }"
+    );
+}

@@ -164,6 +164,17 @@ fn unused(source: &str) -> Vec<Range<usize>> {
             _ => None,
         })
         .collect();
+    // A trait with members has their names as well.
+    let structs: HashSet<_> = items
+        .iter()
+        .filter_map(|item| match &item.role {
+            Role::Definition {
+                names,
+                layout: true,
+            } if names.len() == 1 => Some(names[0]),
+            _ => None,
+        })
+        .collect();
     let mut definitions = Definitions::read(&items, &layouts);
     let aliases: HashSet<_> = items
         .iter()
@@ -240,8 +251,17 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         pending.extend((index + 1..).zip(functions).filter_map(|(function, item)| {
             (mentioned[function] || matches!(item.role, Role::Root)).then_some(function)
         }));
+        let block = items[index].parent.unwrap_or(index);
+        let own_type = match &items[block].role {
+            Role::Impl { header } => implementing(header, &structs),
+            _ => None,
+        };
         let mentions = items[index].mentions.clone();
         items::mentions(source, &read.tokens, mentions, |way, name| {
+            let way = match (way, own_type) {
+                (Way::Path("Self"), Some(own_type)) => Way::Path(own_type),
+                _ => way,
+            };
             for user in definitions.take(way, name, root) {
                 mentioned[user] = true;
                 if items[user].parent.is_none_or(|parent| kept[parent]) {
@@ -256,6 +276,16 @@ fn unused(source: &str) -> Vec<Range<usize>> {
         .filter(|(item, own)| !**own && item.parent.is_none_or(|parent| kept[parent]))
         .map(|(item, _)| whole_lines(source, item.range.clone()))
         .collect()
+}
+
+/// The type that `Self` is in an impl, if its header names a single one of
+/// the program. Traits are not types here.
+fn implementing<'a>(header: &[(&'a str, &'a str)], structs: &HashSet<&'a str>) -> Option<&'a str> {
+    let mut found = header.iter().map(|(_, name)| *name);
+    let first = found.by_ref().find(|name| structs.contains(name))?;
+    found
+        .all(|name| name == first || !structs.contains(name))
+        .then_some(first)
 }
 
 /// Extends a range that fills its lines over their indentation, the last
