@@ -11,13 +11,11 @@ impl Eq for Integer {}
 
 impl std::hash::Hash for Integer {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        use std::hash::Hash;
-
         match self {
-            Self::Small(value) => value.hash(state),
+            Self::Small(value) => std::hash::Hash::hash(value, state),
             Self::Big(value) => match i64::try_from(value.as_ref()) {
-                Ok(small) => small.hash(state),
-                Err(_) => value.hash(state),
+                Ok(small) => std::hash::Hash::hash(&small, state),
+                Err(_) => std::hash::Hash::hash(value, state),
             },
         }
     }

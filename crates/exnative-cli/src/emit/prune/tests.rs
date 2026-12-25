@@ -168,3 +168,23 @@ fn a_type_path_reaches_the_functions_of_its_alias_and_its_traits() {
     let source = "struct Used;\ntype Alias = Used;\nimpl Alias { fn one() {} }\ntrait Named { fn name(); }\nimpl Named for Used { fn name() {} }\nfn main() { Used::one(); Used::name() }";
     assert_eq!(kept(source), source.replace('\n', " "));
 }
+
+#[test]
+fn an_import_from_an_own_module_needs_a_mention() {
+    let source = "mod runtime {\n    pub fn one() {}\n    pub fn two() {}\n}\nuse runtime::one;\nuse runtime::two as other;\nfn main() { one() }";
+    assert_eq!(
+        kept(source),
+        "mod runtime {     pub fn one() {} } use runtime::one; fn main() { one() }"
+    );
+}
+
+#[test]
+fn an_import_that_code_can_use_without_its_name_stays() {
+    // A trait gives its methods, a library path is unknown here, and other
+    // modules can read a public import or one of several names.
+    let source = "mod runtime {\n    pub trait Named { fn name(&self); }\n    pub fn one() {}\n    pub fn two() {}\n    pub fn three() {}\n}\nuse runtime::Named;\nuse std::hash::Hash;\npub use runtime::one;\nuse runtime::{two, three};\nfn main() {}";
+    assert_eq!(
+        kept(source),
+        source.replace("\n    ", "     ").replace('\n', " ")
+    );
+}

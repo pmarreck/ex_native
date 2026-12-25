@@ -2,10 +2,12 @@
 //! each defines and refers to.
 
 use super::tokens::{Kind, Token, Tokens};
+use std::collections::HashSet;
 use std::ops::Range;
 
 pub(super) enum Role<'a> {
-    /// Kept: `main`, imports, macro calls, foreign blocks.
+    /// Kept: `main`, macro calls, foreign blocks, and imports other than
+    /// a private one of a single name from a module of the program.
     Root,
     /// Compiled only for tests of the runtime itself.
     Test,
@@ -43,8 +45,10 @@ pub(super) fn split<'a>(source: &'a str, read: &Tokens) -> Items<'a> {
             modules: Vec::new(),
         },
         parent: None,
+        imports: Vec::new(),
     };
     reader.items(0, read.tokens.len());
+    reader.imports();
     reader.found
 }
 
@@ -54,6 +58,17 @@ struct Reader<'a, 't> {
     comments: &'t [Range<usize>],
     found: Items<'a>,
     parent: Option<usize>,
+    /// The private imports of a single name.
+    imports: Vec<Import<'a>>,
+}
+
+struct Import<'a> {
+    item: usize,
+    /// The first name of the path.
+    root: &'a str,
+    /// The last name of the path, and the name that the import gives it.
+    target: &'a str,
+    name: &'a str,
 }
 
 impl<'a> Reader<'a, '_> {
@@ -128,7 +143,8 @@ impl<'a> Reader<'a, '_> {
                 || words == ["global_allocator"];
             at = next;
         }
-        if self.text(at) == "pub" {
+        let public = self.text(at) == "pub";
+        if public {
             at += 1;
             if self.text(at) == "(" {
                 at = self.group(at);
@@ -186,7 +202,14 @@ impl<'a> Reader<'a, '_> {
                 }
                 (Role::Root, next)
             }
-            "mod" | "use" => (Role::Root, self.end(at, false)),
+            "use" => {
+                let next = self.end(at, false);
+                if !public {
+                    self.import(at + 1, next - 1);
+                }
+                (Role::Root, next)
+            }
+            "mod" => (Role::Root, self.end(at, false)),
             "extern" => (Role::Root, self.end(at, true)),
             "macro_rules" => {
                 let next = self.group(at + 3);
@@ -214,6 +237,50 @@ impl<'a> Reader<'a, '_> {
         };
         self.push(role, start..next, next);
         next
+    }
+
+    /// Notes the import between two tokens if it has a single name. Its item
+    /// is the next one.
+    fn import(&mut self, start: usize, end: usize) {
+        let single = (start..end).all(|at| self.name(at).is_some() || self.text(at) == ":");
+        let (Some(root), Some(name), true) = (self.name(start), self.name(end - 1), single) else {
+            return;
+        };
+        let renamed = end - start > 2 && self.text(end - 2) == "as";
+        let target = if renamed { self.text(end - 3) } else { name };
+        self.imports.push(Import {
+            item: self.found.items.len(),
+            root,
+            target,
+            name,
+        });
+    }
+
+    /// An import from a module of the program stays only when something
+    /// mentions its name. That of a trait can be used through the methods
+    /// alone. All modules and traits are known only after the whole source.
+    fn imports(&mut self) {
+        let modules: HashSet<_> = self.found.modules.iter().copied().collect();
+        let traits: HashSet<_> = self
+            .found
+            .items
+            .iter()
+            .filter_map(|item| match &item.role {
+                Role::Definition { names, .. } if names.len() > 1 => Some(names[0]),
+                _ => None,
+            })
+            .collect();
+        for import in &self.imports {
+            if modules.contains(import.root)
+                && !traits.contains(import.target)
+                && import.name != "_"
+            {
+                self.found.items[import.item].role = Role::Definition {
+                    names: vec![import.name],
+                    layout: false,
+                };
+            }
+        }
     }
 
     /// Names that code can use without naming the trait.

@@ -118,5 +118,6 @@ mod atom_inspection {
     }
 }
 
-#[allow(unused_imports)]
-use atom_inspection::{function as atom_function_name, key as atom_key, literal as inspect_atom};
+use atom_inspection::function as atom_function_name;
+use atom_inspection::key as atom_key;
+use atom_inspection::literal as inspect_atom;

@@ -1494,7 +1494,7 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if representation.integer_runtime {
         rust.push_str("\nmod int_checked {\n");
         rust.push_str(include_str!("runtime/int_checked.rs"));
-        rust.push_str("\n}\nuse int_checked::{BinaryOp, CheckedError, Unary};\n");
+        rust.push_str("\n}\nuse int_checked::BinaryOp;\nuse int_checked::CheckedError;\nuse int_checked::Unary;\n");
         emit_integer_runtime(&mut rust, representation);
         if bigint && program.shapes.iter().next().is_some() {
             rust.push_str(include_str!("runtime/integer_key.rs"));
