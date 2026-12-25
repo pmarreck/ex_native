@@ -22,13 +22,20 @@ use crate::scope::assert_no_match_or_guard_scope;
 use crate::state::{Context, Env, ExState, Prematch};
 use crate::{Expanded, file_error, function_error, module_error, unsupported, worded};
 
-fn is_module_def_in_code(name: &str, arity: usize, e: &Env) -> bool {
-    e.module.is_some()
-        && e.function.is_none()
-        && e.context == Context::None
-        && crate::kernel_macros::defines_function(name)
-        && matches!(arity, 1 | 2)
-        && !macros::is_local_macro(name, arity, e)
+fn is_module_def_in_code(name: &str, meta: &Term, arity: usize, e: &Env) -> bool {
+    if e.module.is_none()
+        || e.function.is_some()
+        || e.context != Context::None
+        || !crate::kernel_macros::defines_function(name)
+        || !matches!(arity, 1 | 2)
+    {
+        return false;
+    }
+    // A quote can bind Kernel.def even if its caller excluded that import.
+    if let Some(receiver) = dispatch::quoted_receiver(meta, arity) {
+        return atom(receiver) == Some("Elixir.Kernel");
+    }
+    !macros::is_local_macro(name, arity, e)
         && e.macros.iter().any(|(m, list)| {
             m == "Elixir.Kernel" && list.iter().any(|(n, a)| n == name && *a == arity)
         })
@@ -47,7 +54,7 @@ pub(crate) fn expand_local_call(
     s: ExState,
     e: Env,
 ) -> Expanded<Out> {
-    if is_module_def_in_code(name, args.len(), &e) {
+    if is_module_def_in_code(name, meta, args.len(), &e) {
         crate::definitions::fragments::expand_in_code(name, meta, args, s, e)
     } else {
         expand_local_call_inner(name, meta, args, s, e)

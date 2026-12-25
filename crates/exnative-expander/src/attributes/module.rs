@@ -501,14 +501,12 @@ impl Attributes {
 
     pub(crate) fn persisted(&self) -> Vec<Term> {
         let mut pairs = Vec::new();
-        if let Some(values) = self.accumulated.get("behaviour") {
-            pairs.extend(
-                values
-                    .iter()
-                    .map(|value| Term::tuple(vec![Term::atom("behaviour"), value.clone()])),
-            );
-        }
-        for name in &self.persisted {
+        // Built-in persisted attributes precede registered ones. Keep
+        // external resources in declaration order, including repeats.
+        for name in ["behaviour", "external_resource"]
+            .into_iter()
+            .chain(self.persisted.iter().map(String::as_str))
+        {
             if let Some(values) = self.accumulated.get(name) {
                 pairs.extend(
                     values

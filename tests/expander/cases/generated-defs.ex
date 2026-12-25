@@ -29,4 +29,12 @@ defmodule ExpanderCase.Generated do
   end)
 
   def bucket(_), do: :other
+
+  # Phoenix.Template returns a name and path after generating the function.
+  for {path, key, content} <- [{"a.html", :first, 1}, {"b.html", :second, 2}] do
+    @external_resource path
+    def unquote(key)(), do: unquote(content)
+    {key, path}
+  end
+  @external_resource "a.html"
 end

@@ -217,8 +217,13 @@ pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Vec<
         return Ok(None);
     };
     let (prefix, declarations) = forms.split_at(first);
-    if !declarations.iter().all(is_definition) {
-        return unsupported("a comprehension with effects between generated definitions");
+    if let Some(index) = declarations.iter().position(|form| !is_definition(form)) {
+        if declarations[index..].iter().any(is_definition) {
+            return unsupported("a comprehension with effects between generated definitions");
+        }
+        // Keep the iteration's result and the order of its expressions.
+        // The expression expander records each definition as it executes.
+        return Ok(None);
     }
     // Evaluate generators and assignments once per iteration. Collect all
     // sibling definitions before advancing to the next set of bindings.

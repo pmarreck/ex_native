@@ -30,6 +30,7 @@ defmodule ExpanderCase.MacrosRunMore.Lib do
         for {key, value} <- opts do
           @doc false
           def unquote(key)(), do: {unquote(value), @items}
+          {key, value}
         end
         @items [3, 4]
         def second, do: @items
