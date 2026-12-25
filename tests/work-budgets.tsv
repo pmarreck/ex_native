@@ -3252,21 +3252,21 @@ project-environment-batch	backstop	180	-	ten times the longest command, 14 s: en
 project-environment-deadlines	instructions	3870138374	3881710706	env MIX_BUILD_PATH=WORK/beam-mix mix compile
 project-environment-deadlines	instructions	2383721920	2384070333	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvDeadlines.native()
 project-environment-deadlines	instructions	2403925207	2401534564	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvDeadlines.actor()
-project-environment-deadlines	instructions	4170124677	4170682280	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/deadline-project --native --entry EnvDeadlines.native/0 --diagnostics json --out-dir WORK/deadline-native
+project-environment-deadlines	instructions	3864234165	3863993233	env MIX_BUILD_PATH=WORK/native-mix exnative emit-rust WORK/deadline-project --native --entry EnvDeadlines.native/0 --diagnostics json --out-dir WORK/deadline-native
 project-environment-deadlines	instructions	15029737651	15040476618	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/deadline-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment-deadlines	rust-bytes	547084	547084	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/deadline-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	rust-bytes	523000	523000	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/deadline-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-deadlines	instructions	7007149	7007149	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/deadline-native/target/x86_64-unknown-linux...(82 bytes)
 project-environment-deadlines	instructions	7007147	7007150	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/deadline-native/target/x86_64-unknown-linux...(82 bytes)
 project-environment-deadlines	instructions	7007148	7007148	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/deadline-native/target/x86_64-unknown-linux...(82 bytes)
-project-environment-deadlines	instructions	4512433546	4512669864	env MIX_BUILD_PATH=WORK/actor-mix exnative emit-rust WORK/deadline-project --actor --entry EnvDeadlines.actor/0 --diagnostics json --out-dir WORK/deadline-actor
-project-environment-deadlines	instructions	82170583913	84681699733	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment-deadlines	rust-bytes	894674	894674	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	instructions	4315400840	4315411944	env MIX_BUILD_PATH=WORK/actor-mix exnative emit-rust WORK/deadline-project --actor --entry EnvDeadlines.actor/0 --diagnostics json --out-dir WORK/deadline-actor
+project-environment-deadlines	instructions	82170583913	75801369657	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	rust-bytes	845184	845184	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-deadlines	instructions	8024094	8074825	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/deadline-actor/target/x86_64-unknown-linux-...(81 bytes)
 project-environment-deadlines	instructions	8198580	8195014	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/deadline-actor/target/x86_64-unknown-linux-...(81 bytes)
 project-environment-deadlines	instructions	8243182	8235388	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/deadline-actor/target/x86_64-unknown-linux-...(81 bytes)
-project-environment-deadlines	instructions	4300351164	4300664454	env MIX_BUILD_PATH=WORK/runtime-options-native-mix exnative emit-rust WORK/deadline-project --native --entry EnvRuntimeOptions.native/0 --diagnostics json --out-dir WORK/runtime-options-native
-project-environment-deadlines	instructions	37145475500	37533084651	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/runtime-options-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment-deadlines	rust-bytes	685258	685258	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/runtime-options-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	instructions	4097529602	4097101300	env MIX_BUILD_PATH=WORK/runtime-options-native-mix exnative emit-rust WORK/deadline-project --native --entry EnvRuntimeOptions.native/0 --diagnostics json --out-dir WORK/runtime-options-native
+project-environment-deadlines	instructions	30298035904	30553183445	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/runtime-options-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	rust-bytes	640876	640876	env CARGO_HOME=WORK/cargo cargo build --manifest-path WORK/runtime-options-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-deadlines	instructions	2388007762	2389050171	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvRuntimeOptions.native() -- infinity persist
 project-environment-deadlines	instructions	7092572	7094109	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/runtime-options-native/target/x86_64-unknow...(89 bytes) infinity persist
 project-environment-deadlines	instructions	7092573	7094107	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/runtime-options-native/target/x86_64-unknow...(89 bytes) infinity persist
@@ -3275,9 +3275,9 @@ project-environment-deadlines	instructions	2388244235	2387318777	env MIX_BUILD_P
 project-environment-deadlines	instructions	7091058	7091806	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/runtime-options-native/target/x86_64-unknow...(89 bytes) 5000 transient
 project-environment-deadlines	instructions	7091056	7091808	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/runtime-options-native/target/x86_64-unknow...(89 bytes) 5000 transient
 project-environment-deadlines	instructions	7091058	7091807	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/runtime-options-native/target/x86_64-unknow...(89 bytes) 5000 transient
-project-environment-deadlines	instructions	4413759299	4413229112	env MIX_BUILD_PATH=WORK/runtime-options-actor-mix exnative emit-rust WORK/deadline-project --actor --entry EnvRuntimeOptions.actor/0 --diagnostics json --out-dir WORK/runtime-options-actor
-project-environment-deadlines	instructions	80759637201	81615238623	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/runtime-options-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment-deadlines	rust-bytes	840037	840037	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/runtime-options-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	instructions	4258066927	4258611861	env MIX_BUILD_PATH=WORK/runtime-options-actor-mix exnative emit-rust WORK/deadline-project --actor --entry EnvRuntimeOptions.actor/0 --diagnostics json --out-dir WORK/runtime-options-actor
+project-environment-deadlines	instructions	66043378639	66692215814	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/runtime-options-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	rust-bytes	763150	763150	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/runtime-options-actor/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-deadlines	instructions	2397017606	2397620564	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvRuntimeOptions.actor() -- 0
 project-environment-deadlines	instructions	7413788	7433369	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/runtime-options-actor/target/x86_64-unknown...(88 bytes) 0
 project-environment-deadlines	instructions	7498151	7519638	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/runtime-options-actor/target/x86_64-unknown...(88 bytes) 0
@@ -3286,9 +3286,9 @@ project-environment-deadlines	instructions	2396192049	2396324914	env MIX_BUILD_P
 project-environment-deadlines	instructions	7433701	7453359	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/runtime-options-actor/target/x86_64-unknown...(88 bytes) 5
 project-environment-deadlines	instructions	7532143	7545297	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/runtime-options-actor/target/x86_64-unknown...(88 bytes) 5
 project-environment-deadlines	instructions	7564100	7569868	env -i PATH=/unavailable EXN_WORKER_THREADS=4 WORK/runtime-options-actor/target/x86_64-unknown...(88 bytes) 5
-project-environment-deadlines	instructions	4322163469	4322335770	env MIX_BUILD_PATH=WORK/deadline-boundary-mix exnative emit-rust WORK/deadline-project --actor --entry EnvironmentDeadlineBoundary.main/0 --diagnostics json --out-dir WORK/deadline-boundary
-project-environment-deadlines	instructions	70298534077	71024610343	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-boundary/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment-deadlines	rust-bytes	808474	808474	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-boundary/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	instructions	4063598372	4063723763	env MIX_BUILD_PATH=WORK/deadline-boundary-mix exnative emit-rust WORK/deadline-project --actor --entry EnvironmentDeadlineBoundary.main/0 --diagnostics json --out-dir WORK/deadline-boundary
+project-environment-deadlines	instructions	61617854711	62077526905	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-boundary/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment-deadlines	rust-bytes	730640	730640	env CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/deadline-boundary/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment-deadlines	instructions	2394914765	2394271411	env MIX_BUILD_PATH=WORK/beam-mix mix run --no-start --no-compile -e EnvironmentDeadlineBoundary.main() -- -1
 project-environment-deadlines	instructions	7233939	7251760	env -i PATH=/unavailable EXN_WORKER_THREADS=1 WORK/deadline-boundary/target/x86_64-unknown-lin...(84 bytes) -1
 project-environment-deadlines	instructions	7294440	7308679	env -i PATH=/unavailable EXN_WORKER_THREADS=2 WORK/deadline-boundary/target/x86_64-unknown-lin...(84 bytes) -1
@@ -3417,8 +3417,8 @@ project-erlang-logger-filters	backstop	120	-	ten times the longest command, 3 s:
 project-erlang-string-slice	instructions	2240288701	2239295891	elixirc -o WORK/reference project/erlang-string-slice/fixture.ex
 project-erlang-string-slice	instructions	1392316198	1392378223	elixir -pa WORK/reference -e NativeErlangStringSliceReference.main()
 project-erlang-string-slice	instructions	3245073987	3245084675	exnative emit-rust project/erlang-string-slice/fixture.ex --native --entry NativeErlangStringSliceReference.main/0 --diagnostics json --out-dir WORK/native
-project-erlang-string-slice	instructions	21630093786	21629434383	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-erlang-string-slice	rust-bytes	1291437	1291437	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-erlang-string-slice	instructions	17427355848	17421295021	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-erlang-string-slice	rust-bytes	1222322	1222322	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-erlang-string-slice	instructions	8764997	8901443	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-erlang-string-slice	backstop	120	-	ten times the longest command, 5 s: env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-exception-explicit-stacktrace	instructions	2164439929	2164200212	elixirc -o WORK/reference project/exception-explicit-stacktrace/fixture.ex
@@ -3607,8 +3607,8 @@ project-io-lib-character-lists	backstop	120	-	ten times the longest command, 2 s
 project-io-lib-format-scan	instructions	2197365817	2197951275	elixirc -o WORK/reference project/io-lib-format-scan/fixture.ex
 project-io-lib-format-scan	instructions	1329406515	1328770766	elixir -pa WORK/reference -e NativeErlangFormatScan.main()
 project-io-lib-format-scan	instructions	10901884651	10901894160	exnative emit-rust project/io-lib-format-scan/fixture.ex --native --entry NativeErlangFormatScan.main/0 --diagnostics json --out-dir WORK/native
-project-io-lib-format-scan	instructions	67142541869	67203000482	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-io-lib-format-scan	rust-bytes	3974563	3974563	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-io-lib-format-scan	instructions	53708011216	53777391161	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-io-lib-format-scan	rust-bytes	3764931	3764931	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-io-lib-format-scan	instructions	11901891	11981284	env -i PATH=/unavailable WORK/native/target/x86_64-unknown-linux-musl/rel...(73 bytes)
 project-io-lib-format-scan	backstop	180	-	ten times the longest command, 17 s: env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-io-lib-printable-lists	instructions	2175891338	2175978004	elixirc -o WORK/reference project/io-lib-printable-lists/fixture.ex
