@@ -17,8 +17,8 @@ pub(super) enum Role<'a> {
     /// Kept when a kept item refers to one of the names. A trait can be
     /// used through its methods alone, so their names count as well.
     Definition { names: Vec<&'a str>, layout: bool },
-    /// Kept with the types and traits that its header names, each with the
-    /// first name of its path.
+    /// Kept with the types and traits that its header names outside of
+    /// bounds, each with the first name of its path.
     Impl { header: Vec<(&'a str, &'a str)> },
 }
 
@@ -353,13 +353,34 @@ impl<'a> Reader<'a, '_> {
         }
     }
 
+    /// The position after the generic parameters that open here, if any do.
+    fn parameters(&self, start: usize) -> usize {
+        let mut at = start;
+        let mut depth = 0;
+        loop {
+            match self.text(at) {
+                "<" => depth += 1,
+                // The arrow of a function type closes nothing.
+                ">" if self.text(at - 1) != "-" => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return if at == start { at } else { at + 1 };
+            }
+            at += 1;
+        }
+    }
+
     /// The names between `impl` and its body, and where the body opens.
+    /// Bounds are left out: the impl brings their traits along.
     fn header(&self, start: usize) -> (Vec<(&'a str, &'a str)>, usize) {
         let mut names = Vec::new();
         let mut root = "";
-        let mut at = start;
+        let mut at = self.parameters(start);
+        let mut bounds = false;
         while self.text(at) != "{" {
-            if let Some(name) = self.name(at) {
+            bounds |= self.text(at) == "where";
+            if let Some(name) = self.name(at).filter(|_| !bounds) {
                 let continues = at >= start + 2 && self.text(at - 1) == ":" && {
                     let marks = &self.tokens[at - 2..at];
                     marks[0].kind == Kind::Mark(b':') && marks[0].range.end == marks[1].range.start

@@ -36,6 +36,16 @@ fn an_impl_needs_every_own_type_of_its_header() {
 }
 
 #[test]
+fn an_impl_brings_the_traits_of_its_bounds() {
+    // Nothing else mentions the traits or their methods.
+    let source = "trait End { fn end(&self); }\ntrait Other { fn other(&self); }\nstruct Used<T>(T);\nimpl<T: End, F: Fn(u8) -> T> Used<(T, F)> where T: Other { fn go() {} }\nfn main() { Used::go() }";
+    assert_eq!(kept(source), source.replace('\n', " "));
+    // Not for a type that nothing uses.
+    let source = "trait End { fn end(&self); }\nstruct Idle<T>(T);\nimpl<T: End> Idle<T> { fn stay() {} }\nfn main() {}";
+    assert_eq!(kept(source), "fn main() {}");
+}
+
+#[test]
 fn an_own_type_does_not_hide_a_library_trait() {
     // The path decides that the impl stays, and that it does not mention
     // the type with the same name.
