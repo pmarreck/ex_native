@@ -156,12 +156,15 @@ pub(super) fn replace<'a>(
                             fields.literal_index.is_none_or(|known| known == *index)
                         })
                         .map(|(_, (name, _))| format!("{name:?}"))
-                        .collect::<Vec<_>>()
-                        .join(" | ");
+                        .collect::<Vec<_>>();
+                    let names = match names.as_slice() {
+                        [name] => name.clone(),
+                        names => format!("({})", names.join(" | ")),
+                    };
                     let output =
                         replace_struct_fields(original_fields, fields, value.ty, representation);
                     let output = shapes.convert(&output, fields.output, expr.ty);
-                    write!(rust, "Some(_name @ &({names})) => {output}, ").unwrap();
+                    write!(rust, "Some(_name @ &{names}) => {output}, ").unwrap();
                 }
                 write!(rust, "_ => return Err({missing}), }}").unwrap();
             }

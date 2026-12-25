@@ -6222,7 +6222,7 @@ fn expression<'a>(
                 } else {
                     // Analysis selects bigints when converting to a finer
                     // unit.
-                    write!(rust, "; (exn_convert_time(_time, {from}, {to}) as i64) }}").unwrap();
+                    write!(rust, "; exn_convert_time(_time, {from}, {to}) as i64 }}").unwrap();
                 }
             } else {
                 // Arguments keep their evaluated layouts until validation, so
@@ -7864,7 +7864,9 @@ fn expression<'a>(
                 for (index, (_, value)) in entries.iter().enumerate() {
                     let ty = representation.rust_type(value.ty);
                     write!(rust, "let _value{index}: {ty} = ").unwrap();
+                    let start = rust.len();
                     expression(value, indices, rust, line, mappings, representation);
+                    case::ungroup(rust, start);
                     rust.push_str("; ");
                 }
                 write!(
@@ -7899,7 +7901,9 @@ fn expression<'a>(
                         representation.rust_type(value.ty)
                     )
                     .unwrap();
+                    let start = rust.len();
                     expression(value, indices, rust, line, mappings, representation);
+                    case::ungroup(rust, start);
                     let key = representation.shapes.convert("_key", key.ty, key_type);
                     let value = representation
                         .shapes
@@ -8039,7 +8043,9 @@ fn expression<'a>(
             } else {
                 rust.push_str("\"nil\"");
             }
-            rust.push_str("; 'lookup: { ");
+            rust.push_str("; ");
+            let label = rust.len();
+            rust.push_str("'lookup: { ");
             if let Some(element) = element {
                 rust.push_str("for _entry in ");
                 if matches!(domain, ListDomain::Direct) {
@@ -8094,6 +8100,10 @@ fn expression<'a>(
                 .shapes
                 .convert("_fallback", fallback, expr.ty);
             write!(rust, "{fallback} }} }}").unwrap();
+            // No entry can have the key, so nothing leaves the block early.
+            if !rust[label..].contains("break 'lookup ") {
+                rust.replace_range(label..label + "'lookup: ".len(), "");
+            }
         }
         ExprKind::MapGet {
             map,
@@ -9358,7 +9368,9 @@ fn expression<'a>(
                     expression(item, indices, rust, line, mappings, representation);
                     rust.push_str("; ");
                 }
+                let start = rust.len();
                 expression(last, indices, rust, line, mappings, representation);
+                case::ungroup(rust, start);
             } else {
                 rust.push_str("\"nil\"");
             }
@@ -12109,7 +12121,11 @@ fn borrow_expression<'a>(
                 )
                 .unwrap();
             }
+            let start = rust.len();
             expression(expr, indices, rust, line, mappings, representation);
+            if !bit_frame {
+                case::ungroup(rust, start);
+            }
             rust.push_str(if bit_frame { ")" } else { "; _value }" });
             return;
         }

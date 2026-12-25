@@ -257,7 +257,9 @@ fn emit_case<'a>(
                 representation.rust_type(clause.body.ty)
             )
             .unwrap();
+            let start = rust.len();
             expression(&clause.body, indices, rust, line, mappings, representation);
+            ungroup(rust, start);
             let result = representation
                 .shapes
                 .convert("_body", clause.body.ty, expr.ty);
@@ -1092,12 +1094,13 @@ fn uncovered(ty: Type, covered: usize, representation: Representation<'_>) -> &'
 
 /// Removes the parentheses around a plain read such as `(*_variant0)`, which
 /// needs them only before a field or a method.
-fn ungroup(rust: &mut String, start: usize) {
+pub(super) fn ungroup(rust: &mut String, start: usize) {
     let is_plain = |ch: char| ch.is_ascii_alphanumeric() || "_*.[]".contains(ch);
     let inner = rust[start..]
         .strip_prefix('(')
         .and_then(|rest| rest.strip_suffix(')'));
-    if inner.is_some_and(|inner| inner.chars().all(is_plain)) {
+    // An empty pair is a value of its own.
+    if inner.is_some_and(|inner| !inner.is_empty() && inner.chars().all(is_plain)) {
         rust.pop();
         rust.remove(start);
     }
@@ -1737,4 +1740,25 @@ fn match_bit_subject<'a>(
         return format!("_case_view{subject}");
     }
     match_subject(value, line, mappings, representation)
+}
+
+#[cfg(test)]
+mod ungroup_tests {
+    use super::ungroup;
+
+    #[test]
+    fn removes_only_the_parentheses_of_a_plain_read() {
+        let cases = [
+            ("(*_case_subject0)", "*_case_subject0"),
+            ("()", "()"),
+            ("(a + b)", "(a + b)"),
+            ("(*a).b", "(*a).b"),
+            ("(a).(b)", "(a).(b)"),
+        ];
+        for (text, expected) in cases {
+            let mut rust = format!("= {text}");
+            ungroup(&mut rust, 2);
+            assert_eq!(rust, format!("= {expected}"));
+        }
+    }
 }
