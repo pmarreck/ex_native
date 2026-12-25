@@ -1023,6 +1023,36 @@ fn emit_singleton_list_repeat<'a>(
     rust.push_str(") }; ");
 }
 
+/// The bindings that the guards read, directly or through another binding:
+/// O(size of the guards and bindings). A binding reads only earlier ones.
+fn read_bindings<'a>(
+    guards: impl Iterator<Item = &'a TypedExpr>,
+    bindings: impl IntoIterator<Item = &'a (u32, TypedExpr)>,
+) -> Vec<&'a (u32, TypedExpr)> {
+    let mut read = BTreeSet::new();
+    let add = |expression: &TypedExpr, read: &mut BTreeSet<u32>| {
+        expression.walk(&mut |expression| {
+            if let ExprKind::Variable(version) = expression.kind {
+                read.insert(version);
+            }
+        });
+    };
+    for guard in guards {
+        add(guard, &mut read);
+    }
+    let mut kept: Vec<_> = bindings.into_iter().collect();
+    kept.reverse();
+    kept.retain(|(version, value)| {
+        let keep = read.contains(version);
+        if keep {
+            add(value, &mut read);
+        }
+        keep
+    });
+    kept.reverse();
+    kept
+}
+
 fn emit_attempt_guards<'a>(
     guards: impl Iterator<Item = (usize, &'a TypedExpr)>,
     bindings: impl IntoIterator<Item = &'a (u32, TypedExpr)>,
@@ -1032,11 +1062,12 @@ fn emit_attempt_guards<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    let mut guards = guards.peekable();
-    if guards.peek().is_none() {
+    let guards: Vec<_> = guards.collect();
+    if guards.is_empty() {
         return;
     }
     rust.push_str("{ ");
+    let bindings = read_bindings(guards.iter().map(|(_, guard)| *guard), bindings);
     emit_bindings(bindings, indices, rust, line, mappings, representation);
     // Blame examines each leaf independently after normal clause selection has failed.
     for (index, guard) in guards {
