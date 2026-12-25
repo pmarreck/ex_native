@@ -3113,7 +3113,11 @@ fn list_access(
         format!("ok_or_else(|| {empty})?")
     };
     if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(source) {
-        let mut access = format!("match {value} {{ ");
+        // A match needs no parentheses around a borrowed list.
+        let subject = value
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'));
+        let mut access = format!("match {} {{ ", subject.unwrap_or(value));
         for (index, member) in members.iter().enumerate() {
             let read = list_access("_member", *member, result, operation, empty, representation);
             write!(access, "Shape{id}::V{index}(_member) => {read}, ").unwrap();
