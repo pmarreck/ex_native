@@ -185,11 +185,11 @@ pub(super) fn compile(
                     }
                     let generated =
                         std::mem::take(&mut e.body_eval.generated_defs.borrow_mut().forms);
-                    for (env_id, form) in generated {
+                    for (env_id, form, file) in generated {
                         let mut def_env = e.body_eval.generated_defs.borrow().envs[env_id].clone();
                         def_env.loaded = e.loaded.clone();
                         def_env.compiled = e.compiled.clone();
-                        store(&form, &def_env, &mut definitions)?;
+                        super::top_eval::store_at(&form, &def_env, file, &mut definitions)?;
                     }
                 }
                 Step::Set { name, value, .. } if name == "before_compile" => {

@@ -66,11 +66,12 @@ impl Host for Module {
                 let Ok(id) = usize::try_from(*env_id) else {
                     return Some(unsupported("an invalid generated definition id"));
                 };
+                let file = self.attributes.borrow_mut().take_file();
                 self.body_eval
                     .generated_defs
                     .borrow_mut()
                     .forms
-                    .push((id, term));
+                    .push((id, term, file));
                 return Some(Ok(Value::atom("ok")));
             }
             ("Elixir.Application", _, _) => return self.settings.as_ref()?.lookup(function, args),

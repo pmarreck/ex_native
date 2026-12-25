@@ -107,8 +107,9 @@ pub(super) fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Ex
     };
     let mut env = env.clone();
     env.line = meta::line(meta);
+    let file = env.attributes.borrow_mut().take_file();
     if guards.is_empty() {
-        return functions::store_definition(kind, head, None, &env, definitions);
+        return functions::store_definition(kind, head, None, &env, file, definitions);
     }
     if guards.len() != 1 {
         return raise("Elixir.ArgumentError");
@@ -194,5 +195,5 @@ pub(super) fn store(form: &Term, env: &Env, definitions: &mut Definitions) -> Ex
         vec![condition, Term::keywords(vec![("do", branches)])],
     );
     let body = Term::keywords(vec![("do", call("__block__", vec![utils, choose]))]);
-    functions::store_definition(kind, head, Some(&body), &env, definitions)
+    functions::store_definition(kind, head, Some(&body), &env, file, definitions)
 }

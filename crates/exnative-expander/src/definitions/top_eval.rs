@@ -198,12 +198,23 @@ pub(super) fn store_clause(
     env: &Env,
     definitions: &mut crate::functions::Definitions,
 ) -> Expanded<()> {
+    let file = env.attributes.borrow_mut().take_file();
+    store_at(form, env, file, definitions)
+}
+
+pub(super) fn store_at(
+    form: &Term,
+    env: &Env,
+    file: Option<Term>,
+    definitions: &mut crate::functions::Definitions,
+) -> Expanded<()> {
     let clause = crate::kernel_macros::function_clause(form, env)?;
     crate::functions::store_definition(
         clause.kind,
         &clause.head,
         clause.body,
         &clause.env,
+        file,
         definitions,
     )?;
     super::callbacks::Callback::run_on_definition(

@@ -217,6 +217,14 @@ pub(super) fn comprehension(form: &Term, e: &Env) -> Expanded<Option<(Term, Vec<
         return Ok(None);
     };
     let (prefix, declarations) = forms.split_at(first);
+    // A batch of templates loses which iteration set the source location.
+    // Let the evaluator record it when each definition executes.
+    if prefix.iter().any(|form| {
+        matches!(triple(form), Some((Term::Atom(op), _, args)) if op == "@"
+            && matches!(list(args), Some([attr]) if matches!(triple(attr), Some((Term::Atom(name), _, _)) if name == "file")))
+    }) {
+        return Ok(None);
+    }
     if let Some(index) = declarations.iter().position(|form| !is_definition(form)) {
         if declarations[index..].iter().any(is_definition) {
             return unsupported("a comprehension with effects between generated definitions");

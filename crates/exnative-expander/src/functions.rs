@@ -168,6 +168,7 @@ pub(crate) fn store_definition(
     call: &Term,
     body: Option<&Term>,
     e: &Env,
+    file: Option<Term>,
     definitions: &mut Definitions,
 ) -> Expanded<()> {
     let (head, mut guards) = extract_guards(call);
@@ -201,8 +202,15 @@ pub(crate) fn store_definition(
         body
     };
     let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
-    if let Some((keep, _, _)) = keep {
-        def_meta.push(Term::tuple(vec![Term::atom("file"), keep.clone()]));
+    let source = match file {
+        Some(value) => Some(location::definition_file(value, e.cwd.as_deref())?),
+        None => keep
+            .map(|(item, path, _)| (item.clone(), location::source_file(path, e.cwd.as_deref()))),
+    };
+    let mut fun_env = e.clone();
+    if let Some((item, path)) = source {
+        def_meta.push(Term::tuple(vec![Term::atom("file"), item]));
+        fun_env.file = path;
     }
     if meta::is_true(name_meta, "generated") {
         def_meta.push(Term::tuple(vec![
@@ -225,10 +233,6 @@ pub(crate) fn store_definition(
     e.attributes
         .borrow_mut()
         .record_impl(e, kind, &name, arity, defaults.len());
-    let mut fun_env = e.clone();
-    if let Some((_, file, _)) = keep {
-        fun_env.file = location::source_file(file, e.cwd.as_deref());
-    }
     fun_env.function = Some((name.clone(), arity));
     let clauses = match body {
         // `def_to_clauses/6` of a head without a body: Elixir logs each

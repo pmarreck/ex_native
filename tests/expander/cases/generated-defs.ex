@@ -33,8 +33,18 @@ defmodule ExpanderCase.Generated do
   # Phoenix.Template returns a name and path after generating the function.
   for {path, key, content} <- [{"a.html", :first, 1}, {"b.html", :second, 2}] do
     @external_resource path
+    @file path
     def unquote(key)(), do: unquote(content)
     {key, path}
   end
   @external_resource "a.html"
+
+  @file {"template.html", 12}
+  def from_template, do: :template
+  def from_module, do: :module
+
+  for {path, key} <- [{"c.html", :third}, {"d.html", :fourth}] do
+    @file path
+    def unquote(key)(), do: :ok
+  end
 end

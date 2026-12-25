@@ -138,6 +138,7 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
         && matches!(
             name.as_str(),
             "doc"
+                | "file"
                 | "typedoc"
                 | "deprecated"
                 | "dialyzer"

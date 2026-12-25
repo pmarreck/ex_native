@@ -168,7 +168,8 @@ pub enum Context {
 #[derive(Debug, Default)]
 pub(crate) struct GeneratedDefs {
     pub(crate) envs: Vec<Env>,
-    pub(crate) forms: Vec<(usize, Term)>,
+    /// Environment index, quoted definition and the @file at execution time.
+    pub(crate) forms: Vec<(usize, Term, Option<Term>)>,
 }
 
 /// Shared per-body compile-time evaluation state, kept behind one `Rc` so

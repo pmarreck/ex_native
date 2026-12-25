@@ -41,6 +41,33 @@ pub(super) fn kept(at: &Term) -> Option<(&Term, &str, &Term)> {
     Some((keep, std::str::from_utf8(file).ok()?, line))
 }
 
+/// @file supplies a path or a {path, line} pair. The payload records
+/// a relative name, while __ENV__.file resolves against the compiler cwd.
+pub(super) fn definition_file(
+    value: Term,
+    cwd: Option<&std::path::Path>,
+) -> crate::Expanded<(Term, String)> {
+    let (bytes, line) = match &value {
+        Term::Binary(bytes) => (bytes, Term::int(0)),
+        Term::Tuple(pair) => match pair.as_slice() {
+            [Term::Binary(bytes), line @ Term::Integer(_)] => (bytes, line.clone()),
+            _ => return crate::unsupported("invalid @file pair"),
+        },
+        _ => return crate::unsupported("invalid @file value"),
+    };
+    let Ok(path) = std::str::from_utf8(bytes) else {
+        return crate::unsupported("non-UTF-8 @file path");
+    };
+    let relative = cwd
+        .and_then(|root| std::path::Path::new(path).strip_prefix(root).ok())
+        .and_then(|p| p.to_str())
+        .unwrap_or(path);
+    Ok((
+        Term::tuple(vec![Term::binary(relative), line]),
+        source_file(path, cwd),
+    ))
+}
+
 pub(super) fn source_file(file: &str, cwd: Option<&std::path::Path>) -> String {
     match cwd {
         Some(root) if std::path::Path::new(file).is_relative() => {

@@ -70,6 +70,11 @@ pub struct Attributes {
 }
 
 impl Attributes {
+    /// The next definition consumes @file, including in evaluated loops.
+    pub(crate) fn take_file(&mut self) -> Option<Term> {
+        self.set.remove("file").map(|(value, _)| value)
+    }
+
     /// A source @impl describes just the following definition, even
     /// when several clauses or wrappers implement the callback.
     pub(crate) fn record_impl(
@@ -119,7 +124,7 @@ impl Attributes {
                 .push(value);
             return;
         }
-        if !DOCS.contains(&name) && !self.set.contains_key(name) {
+        if name != "file" && !DOCS.contains(&name) && !self.set.contains_key(name) {
             self.warned.push(name.to_owned());
         }
         self.set.insert(name.to_owned(), (value, Some(line)));
