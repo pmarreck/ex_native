@@ -31,13 +31,14 @@ port route : (String -> msg) -> Sub msg
 port save : { name : String, content : String } -> Cmd msg
 
 
-port progress : ({ id : Int, loaded : Int, total : Int } -> msg) -> Sub msg
+port progress : ({ id : Int, loaded : Int, total : Int, executing : Bool } -> msg) -> Sub msg
 
 
 type Stage
     = Starting
     | Fetching Int Int
     | Compiling
+    | Executing
 
 
 type alias Session =
@@ -64,7 +65,7 @@ type Msg
     | Select String
     | Edit String
     | Argument String
-    | Progress { id : Int, loaded : Int, total : Int }
+    | Progress { id : Int, loaded : Int, total : Int, executing : Bool }
     | Reset
     | Start
     | Stop
@@ -143,17 +144,17 @@ start s =
         ( Ready { s | phase = Failed -1 "Enter some Elixir source first." Unmeasured, tab = Output }, Cmd.none )
 
     else
-        launch s
+        launch Starting s
 
 
-launch : Session -> ( Model, Cmd Msg )
-launch s =
+launch : Stage -> Session -> ( Model, Cmd Msg )
+launch stage s =
     let
         id : Int
         id =
             s.serial + 1
     in
-    ( Ready { s | phase = Running id 0, stage = Starting, serial = id, tab = Output }
+    ( Ready { s | phase = Running id 0, stage = stage, serial = id, tab = Output }
     , submit { id = id, source = s.source, argument = s.argument }
     )
 
@@ -195,6 +196,9 @@ edit msg s =
                     if event.id /= id then
                         ( Ready s, Cmd.none )
 
+                    else if event.executing then
+                        ( Ready { s | stage = Executing, phase = Running id 0 }, Cmd.none )
+
                     else if event.total == 0 then
                         ( Ready { s | stage = Compiling, phase = Running id 0 }, Cmd.none )
 
@@ -205,7 +209,31 @@ edit msg s =
                     ( Ready s, Cmd.none )
 
         Argument argument ->
-            ( Ready { s | argument = argument, phase = Idle, tab = Output }, cancel () )
+            let
+                changed : Session
+                changed =
+                    { s | argument = argument }
+            in
+            case s.phase of
+                Idle ->
+                    ( Ready changed, Cmd.none )
+
+                Failed _ _ _ ->
+                    ( Ready changed, Cmd.none )
+
+                Running _ _ ->
+                    launch s.stage changed
+
+                Done { timing } ->
+                    case timing of
+                        Compiled _ ->
+                            ( Ready changed, Cmd.none )
+
+                        _ ->
+                            launch Executing changed
+
+                Canceled ->
+                    start changed
 
         Start ->
             start s
@@ -257,7 +285,7 @@ view model =
             [ div [ A.class "hero" ]
                 [ div []
                     [ h1 [] [ text "Elixir playground" ]
-                    , p [] [ text "Edit Elixir, compile it through Rust and run the WebAssembly in this tab." ]
+                    , p [] [ text "Press Run after editing Elixir. Change the argument to rerun as you type." ]
                     ]
                 , img [ A.src "path.svg", A.alt "ExNative compiler and WebAssembly" ] []
                 ]
@@ -412,6 +440,9 @@ display s =
                 Compiling ->
                     p [ A.class "prompt" ] [ text ("Compiling locally with ExNative and rustc… " ++ String.fromInt seconds ++ "s") ]
 
+                Executing ->
+                    p [ A.class "prompt" ] [ text "Running…" ]
+
         Canceled ->
             p [ A.class "prompt" ] [ text "Canceled. Your edits are still here." ]
 
@@ -478,17 +509,24 @@ timings phase =
         show : String -> String -> Html Msg
         show name value =
             span [] [ text name, Html.strong [] [ text value ] ]
+
+        compilation : Maybe Float -> Html Msg
+        compilation ms =
+            show "Compile" (Maybe.map duration ms |> Maybe.withDefault "Cached")
     in
     div
         [ A.class "timings"
-        , A.title "Elapsed time in this tab. Compile includes ExNative, rustc, linking and Wasm compilation. Run includes startup and output. Both exclude loading the compiler."
+        , A.title "Compile includes ExNative, rustc, linking and Wasm compilation. Start covers worker dispatch, WASI setup and instantiation. Run covers execution and output capture. Tool downloads and rendering are excluded."
         ]
         (case timing of
-            Ran compileMs runMs ->
-                [ show "Compile" (duration compileMs), show "Run" (duration runMs) ]
+            Ran compileMs startMs runMs ->
+                [ compilation compileMs, show "Start" (duration startMs), show "Run" (duration runMs) ]
+
+            StartFailed compileMs startMs ->
+                [ compilation compileMs, show "Start" (duration startMs), show "Run" "Skipped" ]
 
             Compiled compileMs ->
-                [ show "Compile" (duration compileMs), show "Run" "Skipped" ]
+                [ show "Compile" (duration compileMs), show "Start" "Skipped", show "Run" "Skipped" ]
 
             Unmeasured ->
                 []

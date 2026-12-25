@@ -40,7 +40,8 @@ tabTitle tab =
 type Timing
     = Unmeasured
     | Compiled Float
-    | Ran Float Float
+    | StartFailed (Maybe Float) Float
+    | Ran (Maybe Float) Float Float
 
 
 type alias ResultData =
@@ -61,21 +62,24 @@ reply =
         |> D.andThen
             (\code ->
                 let
-                    compileMs : Decoder Float
+                    compileMs : Decoder (Maybe Float)
                     compileMs =
-                        D.field "compileMs" D.float
+                        D.field "compileMs" (D.nullable D.float)
 
-                    both : Decoder Timing
-                    both =
-                        D.map2 Ran compileMs (D.field "runMs" D.float)
+                    startMs : Decoder Float
+                    startMs =
+                        D.field "startMs" D.float
 
                     measured : Decoder Timing
                     measured =
-                        if code == 0 then
-                            both
+                        if code == -3 then
+                            D.map2 StartFailed compileMs startMs
+
+                        else if code < 0 then
+                            D.map Compiled (D.field "compileMs" D.float)
 
                         else
-                            D.oneOf [ both, D.map Compiled compileMs ]
+                            D.map3 Ran compileMs startMs (D.field "runMs" D.float)
 
                     generated : Decoder Phase
                     generated =

@@ -13,7 +13,7 @@ comparison =
             , p []
                 [ text "Recorded at the default input 131, or 1.31 radians. Elixir’s :math.cos/1 calls the platform math library, so the last bit can vary across systems. ExNative uses "
                 , a [ A.href "https://github.com/pmarreck/core_math_rs/tree/65e949d8ae0eb1af2daa58a16686dded8e15ad89" ] [ text "core_math_rs" ]
-                , text " to round to the nearest 64-bit float. MPFR independently confirms this result. The gap is too small to see on the cube."
+                , text " to perform transcendental floating point operations and round to the nearest 64-bit float in a way that is deterministic orthogonal to platform, glibc or musl. MPFR independently confirms this result. The gap is too small to see on the cube."
                 ]
             ]
         , div [ A.class "recording" ]

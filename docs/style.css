@@ -67,8 +67,10 @@ footer a{color:inherit}
 .timings{display:flex;align-items:center;padding:0 22px;gap:26px;background:#faf9fe;color:var(--sub);font-size:.84rem;border-top:1px solid var(--border)}
 .timings:empty{background:white;border-color:transparent}
 .timings strong{font-variant-numeric:tabular-nums;color:#342350;font-weight:600;margin-left:7px}
+.timings span{white-space:nowrap}
+@media(max-width:1100px){.timings{justify-content:space-between;gap:6px;padding-inline:12px}}
 @media(max-width:860px){.left{grid-template-rows:48px 290px 42px 66px}.right{grid-template-rows:47px 220px 42px 56px}.pipeline,.timings{padding:0 16px}}
-@media(max-width:510px){.left{grid-template-rows:46px 290px 42px 64px}.right{grid-template-rows:44px 150px 38px 50px}.pipeline,.timings{padding:0 10px;font-size:.78rem}.timings{gap:16px}.status{font-size:.76rem}.status button{padding-inline:0}}
+@media(max-width:510px){.left{grid-template-rows:46px 290px 42px 64px}.right{grid-template-rows:44px 150px 38px 50px}.pipeline,.timings{padding:0 10px;font-size:.78rem}.timings{gap:4px;line-height:1.3}.timings strong{display:block;margin:0}.status{font-size:.76rem}.status button{padding-inline:0}}
 .rotation{display:grid;grid-template-rows:56% 44%;min-height:0;background:radial-gradient(ellipse at 50% 12%,#f2edff,white 65%)}
 .rotation svg{height:100%;width:100%;stroke:#331967;stroke-width:1.6;stroke-linejoin:round;fill-opacity:.9}
 .rotation .out{padding:8px 20px 12px;font-size:.87rem;line-height:1.5;white-space:pre;overflow:auto}

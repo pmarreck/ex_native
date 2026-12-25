@@ -42,6 +42,12 @@ function unpack(bytes) {
   });
 }
 
+async function workerScript(path) {
+  const response = await fetch(new URL(path, import.meta.url));
+  if (!response.ok) throw Error('Could not load ' + path);
+  return response.blob();
+}
+
 export async function loadToolchain(progress) {
   if (!self.crossOriginIsolated) throw Error('The Rust compiler needs an isolated page. Allow service workers and reload.');
   const manifest = await (await fetchAsset('rustc.json')).json();
@@ -56,14 +62,11 @@ export async function loadToolchain(progress) {
   }
   advance(0);
   const cache = await self.caches?.open('exnative-toolchain-v1').catch(() => null);
-  const [compiler, library, frontend, thread] = await Promise.all([
+  const [compiler, library, frontend, thread, runner] = await Promise.all([
     compressed(rustc, cache, advance),
     compressed(libraries, cache, advance),
     fetchAsset('exn.wasm').then(response => WebAssembly.compileStreaming(response)),
-    fetch(new URL('rustc-thread.js', import.meta.url)).then(response => {
-      if (!response.ok) throw Error('Could not load compiler thread');
-      return response.blob();
-    })
+    workerScript('rustc-thread.js'), workerScript('runner.js')
   ]);
   const [module, buffer] = await Promise.all([
     WebAssembly.compileStreaming(unpack(compiler)), unpack(library).arrayBuffer()
@@ -86,5 +89,5 @@ export async function loadToolchain(progress) {
       if (key.url.startsWith(asset('')) && !keep.includes(key.url)) await cache.delete(key).catch(() => {});
     }
   }
-  return {module, frontend, workerURL: URL.createObjectURL(thread), ...Object.fromEntries(groups)};
+  return {module, frontend, workerURL: URL.createObjectURL(thread), runnerURL: URL.createObjectURL(runner), ...Object.fromEntries(groups)};
 }

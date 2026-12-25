@@ -12,7 +12,15 @@ wasmtime run program.wasm Ada
 2. The worker hands the exact bytes of `src/main.rs` to a WebAssembly build of Rust's compiler. **Rust** shows the application excerpt. **Download .rs** saves the full source, including the generated runtime. The source may require the libraries and flags supplied by the SDK.
 3. Rustc uses LLVM and its bundled linker to produce a new `wasm32-wasip1` executable. The worker instantiates it separately, with standard streams and no preopened directories. **Download .wasm** saves those executable bytes.
 
-Your edits stay in the tab. Once the tools have loaded, you can disconnect, change the source and recompile. A fresh page load still needs the site. **Compile** includes ExNative, rustc, linking and browser compilation of the resulting Wasm. **Run** includes instantiation, WASI setup, execution and output capture. Both exclude loading the toolchain and rendering the UI. Times are observations on your device.
+Change the argument to rerun as you type. Each edit interrupts the previous run and starts a fresh instance of the compiled program. During compilation, the latest argument wins. After editing the source, press **Run** to compile your changes.
+
+The tab keeps one compiled module for the exact source. Once the tools have loaded, you can disconnect, change the source and recompile. Reloading clears the module and needs the site again.
+
+- **Compile** includes ExNative, rustc, linking and browser compilation of the resulting Wasm. **Cached** means the tab reused the module.
+- **Start** includes dispatch to the program worker, WASI setup and Wasm instantiation.
+- **Run** includes program execution and output capture.
+
+These measurements exclude loading the toolchain and rendering the UI.
 
 ### First load
 

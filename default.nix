@@ -29,6 +29,8 @@ pkgs.stdenvNoCC.mkDerivation {
     cp elm.min.js $out/
     cp -R ${./static}/. $out/
     cp -R ${import ./assets.nix { inherit pkgs tools browser compiler; }} $out/assets
+    # Bundle WASI with the restartable runner so it works offline after termination.
+    (cd "$out" && ${pkgs.esbuild}/bin/esbuild --bundle --minify --outfile=runner.js < ${./runner.js})
     cp ${pkgs.writeText "examples.json" (builtins.toJSON (import ./examples.nix))} $out/examples.json
     ( cd "$out/assets/licenses"; while IFS= read -r f; do printf "\n%s\n\n" "$f"; cat "$f"; done <../licenses.txt ) >"$out/notices.txt"
     touch $out/.nojekyll
