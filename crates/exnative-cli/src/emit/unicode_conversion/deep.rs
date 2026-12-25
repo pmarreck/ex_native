@@ -269,7 +269,9 @@ pub(in crate::emit) fn project_tail(
     // grapheme, and an encoding fault starts at its malformed binary. So only
     // an improper list, never the bare remainder, ends in an invalid term.
     let binary_end = if layout.terminal.is_binary() {
-        format!("ChardataTail::End(rest) => {{ {binary} }},")
+        // The caller may only state that this end cannot occur.
+        let rest = if binary.contains("rest") { "rest" } else { "_" };
+        format!("ChardataTail::End({rest}) => {{ {binary} }},")
     } else {
         format!(
             "ChardataTail::End(ChardataTerm::Binary(rest)) => {{ {binary} }},
@@ -321,12 +323,13 @@ pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'
             ),
             None => IMPROPER.into(),
         };
+        let list = level.improper.map_or("_", |_| "list");
         write!(
             functions,
             "fn pack_proper_{depth}(list: &{input}) -> {output} {{
                 map_recursive_list(list, &|item| match item {{
                     DeepUnicodeItem::Scalar(value) => {scalar},
-                    DeepUnicodeItem::Improper(list) => {nested},
+                    DeepUnicodeItem::Improper({list}) => {nested},
                     DeepUnicodeItem::Invalid => {INVALID},
                 }})
             }}"
@@ -349,6 +352,7 @@ pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'
                 ),
                 None => IMPROPER.into(),
             };
+            let list = previous.improper.map_or("_", |_| "list");
             let output = rep.rust_type(output);
             write!(
                 functions,
@@ -356,7 +360,7 @@ pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'
                     let head = list.iter().map(|item| match item {{
                         RecursiveItem::Branch(list) => {branch},
                         RecursiveItem::Leaf(DeepUnicodeItem::Scalar(value)) => {scalar},
-                        RecursiveItem::Leaf(DeepUnicodeItem::Improper(list)) => {nested},
+                        RecursiveItem::Leaf(DeepUnicodeItem::Improper({list})) => {nested},
                         RecursiveItem::Leaf(DeepUnicodeItem::Invalid) => {INVALID},
                     }}).collect::<Vec<_>>();
                     crate::ExnShared::new((List::from_values(head.into_iter()), {terminal}))

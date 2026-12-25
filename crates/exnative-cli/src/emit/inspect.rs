@@ -332,7 +332,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 } else {
                     "None".into()
                 };
-                let mut body = format!("if out.list_text(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
+                let mut body = list_text(&ascii);
                 write!(body, "out.sequence(\"[\", \"]\", SectionStyle::List, value.iter(), |out, item| match item {{
                     RecursiveItem::Leaf(leaf) => {nested}(out, leaf),
                     RecursiveItem::Branch(list) => {current}(out, list),
@@ -397,10 +397,15 @@ fn tuple(fields: &[Type], shapes: &Shapes) -> String {
     body
 }
 
+/// Writes the list as text if `ascii` gives a character for each item.
+fn list_text(ascii: &str) -> String {
+    let item = if ascii == "None" { "_" } else { "item" };
+    format!("if out.list_text(value.iter(), value.len(), |{item}| {ascii}) {{ return; }} ")
+}
+
 fn list(element: Type, representation: Representation<'_>) -> String {
     let ascii = char_code(element, "item", representation).unwrap_or_else(|| "None".into());
-    let mut body =
-        format!("if out.list_text(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
+    let mut body = list_text(&ascii);
     if let Some(test) = keyword_item(element, representation.shapes, false) {
         let render =
             keyword_item(element, representation.shapes, true).expect("same keyword shape");

@@ -11933,7 +11933,13 @@ fn emit_match_exception_terms(rust: &mut String, representation: Representation<
     for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
         writeln!(rust, "    V{member}({}),", representation.rust_type(ty)).unwrap();
     }
-    rust.push_str("}\n\nimpl std::fmt::Debug for MatchExceptionTerm {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match *self {\n");
+    // Without a term, the enum is empty and nothing is ever written.
+    let formatter = if representation.match_exception_terms.is_empty() {
+        "_"
+    } else {
+        "f"
+    };
+    write!(rust, "}}\n\nimpl std::fmt::Debug for MatchExceptionTerm {{\n    fn fmt(&self, {formatter}: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        match *self {{\n").unwrap();
     for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
         let text = case::value_text("_term", ty, representation);
         writeln!(
