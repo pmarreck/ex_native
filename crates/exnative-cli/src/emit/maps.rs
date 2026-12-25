@@ -301,8 +301,11 @@ pub(super) fn maps<'a>(
                 .unwrap();
                 if let Some((_, storage)) = destination {
                     for (index, (name, ty)) in fields.iter().enumerate() {
-                        let value =
-                            shapes.convert(&format!("_struct.{index}.clone()"), *ty, storage);
+                        let value = shapes.convert(
+                            &owned(&format!("_struct.{index}"), *ty, representation),
+                            *ty,
+                            storage,
+                        );
                         write!(rust, "_fields.insert({name:?}, {value}); ").unwrap();
                     }
                 }

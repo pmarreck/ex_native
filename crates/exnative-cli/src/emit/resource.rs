@@ -1,5 +1,6 @@
 use super::{Mapping, Representation, case, expression, signed_offset};
 use crate::analysis::{ExprKind, FunctionId, ResourceMode, StreamOperation, Type, TypedExpr};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -145,7 +146,11 @@ fn emit_batch(
             rust.push_str("} ");
         }
         Some(Shape::Tuple(fields)) if fields.len() == 2 => {
-            let next_state = shapes.convert("_batch.1.clone()", fields[1], state);
+            let next_state = shapes.convert(
+                &owned("_batch.1", fields[1], representation),
+                fields[1],
+                state,
+            );
             write!(rust, "_state = {next_state}; ").unwrap();
             match mode {
                 ResourceMode::Resource => {
@@ -154,7 +159,11 @@ fn emit_batch(
                 }
                 ResourceMode::Unfold => {
                     let element = element.expect("the unfold step yields a value");
-                    let item = shapes.convert("_batch.0.clone()", fields[0], element);
+                    let item = shapes.convert(
+                        &owned("_batch.0", fields[0], representation),
+                        fields[0],
+                        element,
+                    );
                     write!(rust, "if _accept({item}) {{ break 'resource; }} ").unwrap();
                 }
             }

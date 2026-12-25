@@ -1,5 +1,6 @@
 use super::{Representation, Shape, Type};
 use crate::emit::actor_delay;
+use crate::emit::owned;
 use crate::shapes::Repr;
 
 pub(super) fn next(
@@ -24,7 +25,11 @@ pub(super) fn next(
             if !shapes.may_have_tuple_tag(layout, layout, "continue") {
                 return "None".into();
             }
-            let payload = shapes.convert(&format!("({value}).1.clone()"), fields[1], continuation);
+            let payload = shapes.convert(
+                &owned(&format!("({value}).1"), fields[1], representation),
+                fields[1],
+                continuation,
+            );
             format!(
                 "if ({value}).0 == \"continue\" {{ Some(gen_server::Next::Continue({payload})) }} else {{ None }}"
             )

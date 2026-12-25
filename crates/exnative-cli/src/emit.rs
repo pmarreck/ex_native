@@ -3130,7 +3130,11 @@ fn list_access(
             ListAccess::Head => (0, *head),
             ListAccess::Tail => (1, *tail),
         };
-        return shapes.convert(&format!("{value}.{index}.clone()"), ty, result);
+        return shapes.convert(
+            &owned(&format!("{value}.{index}"), ty, representation),
+            ty,
+            result,
+        );
     }
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(source) {
         return match operation {
@@ -3278,9 +3282,11 @@ fn project_with_tuple_error(
 ) -> String {
     let shapes = representation.shapes;
     match (shapes.get(value), projection) {
-        (Some(Shape::Tuple(fields)), Projection::TupleElement(index)) => {
-            shapes.convert(&format!("_product.{index}.clone()"), fields[*index], result)
-        }
+        (Some(Shape::Tuple(fields)), Projection::TupleElement(index)) => shapes.convert(
+            &owned(&format!("_product.{index}"), fields[*index], representation),
+            fields[*index],
+            result,
+        ),
         (Some(Shape::Struct { module, .. }), Projection::StructField(field))
             if field == "__struct__" =>
         {
@@ -3291,7 +3297,11 @@ fn project_with_tuple_error(
                 .binary_search_by(|(field, _)| field.cmp(name))
                 .expect("field resolved by analysis");
             shapes.convert(
-                &format!("_product.{index}.clone()"),
+                &owned(
+                    &format!("_product.{index}"),
+                    fields[index].1,
+                    representation,
+                ),
                 fields[index].1,
                 result,
             )
@@ -3326,7 +3336,11 @@ fn tuple_element_at(
         Some(Shape::Tuple(fields)) => {
             let mut read = String::from("match _position { ");
             for (index, &field) in fields.iter().enumerate() {
-                let field = shapes.convert(&format!("({value}).{index}.clone()"), field, result);
+                let field = shapes.convert(
+                    &owned(&format!("({value}).{index}"), field, representation),
+                    field,
+                    result,
+                );
                 write!(read, "Some({index}) => {field}, ").unwrap();
             }
             write!(
@@ -4707,7 +4721,9 @@ fn expression<'a>(
                 // The operation moves its operands, and the frame needs them.
                 let copies: String = names
                     .iter()
-                    .map(|name| format!("let {name} = {name}.clone(); "))
+                    .zip(&call.args)
+                    .filter(|(_, operand)| needs_clone(operand.ty, representation))
+                    .map(|(name, _)| format!("let {name} = {name}.clone(); "))
                     .collect();
                 let body = format!("{copies}{operation}");
                 rust.push_str(&located_body(expr, &names, body, representation));
@@ -8042,10 +8058,11 @@ fn expression<'a>(
                     let Some(Shape::Tuple(fields)) = representation.shapes.get(ty) else {
                         unreachable!("analyzed keyword tuple");
                     };
-                    let output =
-                        representation
-                            .shapes
-                            .convert("_pair.1.clone()", fields[1], expr.ty);
+                    let output = representation.shapes.convert(
+                        &owned("_pair.1", fields[1], representation),
+                        fields[1],
+                        expr.ty,
+                    );
                     format!("if _pair.0 == _key {{ break 'lookup {output}; }}")
                 };
                 if let (Repr::Shape(id), Some(Shape::Union(items))) =
@@ -11292,7 +11309,10 @@ fn located_builtin(
         let element = list_element(arguments, shapes).expect("BIF arguments have an element");
         let operands = call.operands.iter().zip(names);
         operands
-            .map(|(operand, name)| shapes.convert(&format!("{name}.clone()"), operand.ty, element))
+            .map(|(operand, name)| {
+                let value = owned(name, operand.ty, representation);
+                shapes.convert(&value, operand.ty, element)
+            })
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -12251,7 +12271,14 @@ fn owned(place: &str, ty: Type, representation: Representation<'_>) -> String {
 fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
     (representation.owned_binary && matches!(ty, Type::Binary | Type::BinaryList))
         || (representation.bigint && ty.is_integer())
-        || matches!(ty, Type::Bitstring | Type::Shape(_))
+        || matches!(ty, Type::Bitstring)
+        || match representation.shapes.get(ty) {
+            // Rust copies these: a unit value or two numbers.
+            Some(Shape::Function { .. } | Shape::ActorPid | Shape::ActorReference) => false,
+            Some(Shape::Closure { captures, .. }) => !captures.is_empty(),
+            Some(_) => true,
+            None => false,
+        }
 }
 
 /// Borrows a value that is about to be measured or read as bits. A binary

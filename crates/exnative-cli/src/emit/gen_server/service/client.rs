@@ -114,29 +114,30 @@ pub(in crate::emit) fn request<'a>(
         let failure = crate::emit::builtin_function_clause(":gen.do_for_proc/2");
         write!(rust, "if _malformed {{ return Err({failure}); }} ").unwrap();
     }
+    let payload = owned("_payload", request.payload.ty, representation);
     let packet = match request.kind {
         RequestKind::AliasCall => unreachable!("alias calls use explicit packets"),
         RequestKind::Call => {
-            "crate::ExnShared::new((\"$gen_call\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
+            format!("crate::ExnShared::new((\"$gen_call\", crate::ExnShared::new((pid, reference)), {payload}))")
         }
-        RequestKind::Cast => "crate::ExnShared::new((\"$gen_cast\", _payload))",
+        RequestKind::Cast => "crate::ExnShared::new((\"$gen_cast\", _payload))".into(),
         RequestKind::Terminate => {
-            r#"crate::ExnShared::new(("system",crate::ExnShared::new((pid,reference)),crate::ExnShared::new(("terminate",_payload.clone()))))"#
+            format!(r#"crate::ExnShared::new(("system",crate::ExnShared::new((pid,reference)),crate::ExnShared::new(("terminate",{payload}))))"#)
         }
         RequestKind::ChangeCode => {
-            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload.clone()))"#
+            format!(r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), {payload}))"#)
         }
         RequestKind::ReplaceState => {
-            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), crate::ExnShared::new(("replace_state", _payload.clone()))))"#
+            format!(r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), crate::ExnShared::new(("replace_state", {payload}))))"#)
         }
         RequestKind::GetState | RequestKind::Suspend | RequestKind::Resume => {
-            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload))"#
+            r#"crate::ExnShared::new(("system", crate::ExnShared::new((pid, reference)), _payload))"#.into()
         }
         RequestKind::Stop => {
-            "crate::ExnShared::new((\"$gen_stop\", crate::ExnShared::new((pid, reference)), _payload.clone()))"
+            format!("crate::ExnShared::new((\"$gen_stop\", crate::ExnShared::new((pid, reference)), {payload}))")
         }
     };
-    let packet = shapes.convert(packet, request.message, mailbox);
+    let packet = shapes.convert(&packet, request.message, mailbox);
     let Some(call) = &request.call else {
         write!(
             rust,
@@ -178,7 +179,7 @@ pub(in crate::emit) fn request<'a>(
             let Some(Shape::Tuple(ok)) = shapes.get(fields[1]) else {
                 unreachable!()
             };
-            shapes.convert("signal.1.1.clone()", ok[1], result)
+            shapes.convert(&owned("signal.1.1", ok[1], representation), ok[1], result)
         } else {
             shapes.convert(
                 &owned("signal.1", fields[1], representation),
@@ -198,7 +199,11 @@ pub(in crate::emit) fn request<'a>(
     let Some(Shape::Tuple(fields)) = shapes.get(call.down) else {
         unreachable!()
     };
-    let reason = shapes.convert("signal.4.clone()", fields[4], representation.actor_exit);
+    let reason = shapes.convert(
+        &owned("signal.4", fields[4], representation),
+        fields[4],
+        representation.actor_exit,
+    );
     write!(select, "{pattern} if signal.0 == \"DOWN\" && signal.1 == reference => Some(gen_server::Call::Exit(ActorExitReason({reason}))), _ => None }}").unwrap();
     if let Some(multi) = &request.multi {
         // multi_call uses a timer, whose range exceeds a receive timeout.

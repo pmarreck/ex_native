@@ -8,6 +8,7 @@ pub(super) use service::{reply, request};
 
 use super::{Mapping, Representation, actor_exit_reason, emit_protected, exit_message, expression};
 use crate::analysis::{FunctionId, GenServerStartPlan, Type};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -315,7 +316,7 @@ fn init_alternative(
                     || shapes.may_have_tuple_tag(plan.initialization.result, member, "error"))
             {
                 let reason = shapes.convert(
-                    &format!("{value}.1.clone()"),
+                    &owned(&format!("{value}.1"), fields[1], representation),
                     fields[1],
                     representation.actor_exit,
                 );

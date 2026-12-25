@@ -2,6 +2,7 @@ pub(super) mod system;
 use super::termination::Callback;
 use super::{FunctionId, Mapping, Representation, Shape, Type, expression};
 use crate::analysis::{ExprKind, GenServerStartPlan, RequestKind, ServerEvent};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -54,7 +55,7 @@ pub(super) fn run<'a>(
                 unreachable!()
             };
             let reason = representation.shapes.convert(
-                "signal.2.clone()",
+                &owned("signal.2", fields[2], representation),
                 fields[2],
                 representation.actor_exit,
             );
@@ -94,14 +95,36 @@ pub(super) fn run<'a>(
             )
             .unwrap();
             let is_call = callback.request.kind.is_call();
+            let shapes = representation.shapes;
+            let Some(Shape::Tuple(parts)) = shapes.get(callback.message) else {
+                unreachable!("a server message is a tuple")
+            };
+            // The message is only borrowed, and the callback owns its arguments.
+            let part =
+                |index: usize| owned(&format!("signal.{index}"), parts[index], representation);
             if change {
-                rust.push_str(r#"let _server_arg0 = signal.2.clone(); let _server_arg1 = _state; let _server_arg2 = if _suspended { "suspended" } else { "running" }; "#);
+                let old = part(2);
+                write!(rust, r#"let _server_arg0 = {old}; let _server_arg1 = _state; let _server_arg2 = if _suspended {{ "suspended" }} else {{ "running" }}; "#).unwrap();
             } else if replace {
-                rust.push_str("let _server_arg0 = signal.2.1.clone(); let _server_arg1 = _state; ");
+                let Some(Shape::Tuple(payload)) = shapes.get(parts[2]) else {
+                    unreachable!("replace_state comes with its function")
+                };
+                let replacement = owned("signal.2.1", payload[1], representation);
+                write!(
+                    rust,
+                    "let _server_arg0 = {replacement}; let _server_arg1 = _state; "
+                )
+                .unwrap();
             } else if is_call {
-                rust.push_str("let _server_arg0 = signal.2.clone(); let _server_arg1 = signal.1.clone(); let _server_arg2 = _state; ");
+                let (request, from) = (part(2), part(1));
+                write!(rust, "let _server_arg0 = {request}; let _server_arg1 = {from}; let _server_arg2 = _state; ").unwrap();
             } else {
-                rust.push_str("let _server_arg0 = signal.1.clone(); let _server_arg1 = _state; ");
+                let request = part(1);
+                write!(
+                    rust,
+                    "let _server_arg0 = {request}; let _server_arg1 = _state; "
+                )
+                .unwrap();
             }
             rust.push_str("match ");
             Callback::request(callback.request.kind).protect(
@@ -155,9 +178,11 @@ pub(super) fn run<'a>(
             let ExprKind::Call(_, args) = &receive.invocation.kind else {
                 unreachable!()
             };
-            let input = representation
-                .shapes
-                .convert("message.0.clone()", mail, args[0].ty);
+            let input = representation.shapes.convert(
+                &owned("message.0", mail, representation),
+                mail,
+                args[0].ty,
+            );
             write!(rust, "let _server_arg0 = {input}; ").unwrap();
             emit_event(
                 (receive, Callback::Info),
@@ -355,7 +380,11 @@ fn callback_result(
             alias_tag,
             representation,
         );
-        let new_state = shapes.convert(&format!("{value}.2.clone()"), fields[2], state);
+        let new_state = shapes.convert(
+            &owned(&format!("{value}.2"), fields[2], representation),
+            fields[2],
+            state,
+        );
         if matches!(
             kind,
             Some(RequestKind::ReplaceState | RequestKind::ChangeCode)
@@ -380,7 +409,11 @@ fn callback_result(
             .iter()
             .all(|field| shapes.contains_repr(shapes.alternatives(&state), *field))
     {
-        let new_state = shapes.convert(&format!("{value}.1.clone()"), fields[1], state);
+        let new_state = shapes.convert(
+            &owned(&format!("{value}.1"), fields[1], representation),
+            fields[1],
+            state,
+        );
         let next = callback_next(
             value,
             fields.get(2).copied(),
@@ -396,13 +429,17 @@ fn callback_result(
     }
     if (fields.len() == 3 || is_call && fields.len() == 4) && tagged("stop") {
         let reason = shapes.convert(
-            &format!("{value}.1.clone()"),
+            &owned(&format!("{value}.1"), fields[1], representation),
             fields[1],
             representation.actor_exit,
         );
         let state_index = fields.len() - 1;
         let state = shapes.convert(
-            &format!("{value}.{state_index}.clone()"),
+            &owned(
+                &format!("{value}.{state_index}"),
+                fields[state_index],
+                representation,
+            ),
             fields[state_index],
             state,
         );

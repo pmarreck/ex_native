@@ -2,6 +2,7 @@
 //! All argument expressions have already run, including any side effects.
 use super::{Representation, Shape, Type};
 use crate::analysis::{FailureContext, ServerRequest};
+use crate::emit::owned;
 use std::fmt::Write;
 
 pub(super) fn emit(
@@ -34,7 +35,11 @@ pub(super) fn emit(
                 unreachable!()
             };
             for (i, &ty) in fields.iter().enumerate().skip(1) {
-                args.push(shapes.convert(&format!("_payload.{i}.clone()"), ty, element));
+                args.push(shapes.convert(
+                    &owned(&format!("_payload.{i}"), ty, representation),
+                    ty,
+                    element,
+                ));
             }
         }
         if request.kind.includes_payload() {

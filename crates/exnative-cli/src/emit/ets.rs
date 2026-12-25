@@ -1,5 +1,6 @@
 use super::{Representation, Shape, Type, map_keys};
 use crate::analysis::{EtsCall, EtsOperation};
+use crate::emit::owned;
 use crate::shapes::Repr;
 use std::fmt::Write;
 
@@ -280,9 +281,11 @@ fn lookup_found_elements(
             {
                 continue;
             }
-            let field = rep
-                .shapes
-                .convert(&format!("{value}.{index}.clone()"), field, element);
+            let field = rep.shapes.convert(
+                &owned(&format!("{value}.{index}"), field, rep),
+                field,
+                element,
+            );
             write!(code, "{position} => Ok({field}), ").unwrap();
         }
         write!(code, "_ => Err({LOOKUP_POSITION_ERROR}), }}").unwrap();

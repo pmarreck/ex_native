@@ -1,5 +1,6 @@
 use super::{Representation, Shape, Type, references};
 use crate::analysis::DynamicTupleSet;
+use crate::emit::owned;
 use std::fmt::Write;
 
 pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<'_>) -> String {
@@ -54,9 +55,11 @@ pub(super) fn dynamic(call: &DynamicTupleSet, result: Type, rep: Representation<
                     tuple.push_str("_value, ");
                     continue;
                 }
-                let old =
-                    rep.shapes
-                        .convert(&format!("{value}.{position}.clone()"), previous, field);
+                let old = rep.shapes.convert(
+                    &owned(&format!("{value}.{position}"), previous, rep),
+                    previous,
+                    field,
+                );
                 if call.fixed_position.is_some() {
                     write!(tuple, "{old}, ").unwrap();
                 } else {

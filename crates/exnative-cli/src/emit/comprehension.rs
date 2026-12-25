@@ -2,6 +2,7 @@ use super::{Mapping, Representation, expression, finish_bit_writer, project, sig
 use crate::analysis::{
     ExprKind, ForCollection, FunctionId, Projection, StreamOperation, Type, TypedExpr,
 };
+use crate::emit::owned;
 use crate::shapes::Shape;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -30,7 +31,11 @@ pub(super) fn consume_stream<'a>(
         unreachable!("stream enumeration retains the source layout");
     };
     let state_type = representation.rust_type(*state);
-    let initial = shapes.convert("_for_source.0.clone()", *initial, *state);
+    let initial = shapes.convert(
+        &owned("_for_source.0", *initial, representation),
+        *initial,
+        *state,
+    );
     rust.push_str("{ let _for_source = ");
     expression(stream, indices, rust, line, mappings, representation);
     rust.push_str("; let _number = ");
@@ -272,13 +277,16 @@ pub(super) fn collect<'a>(
                     items,
                     representation,
                     |rust, &(source_key, source_value)| {
-                        let key = representation
-                            .shapes
-                            .convert("item.0.clone()", source_key, *key);
-                        let value =
-                            representation
-                                .shapes
-                                .convert("item.1.clone()", source_value, *value);
+                        let key = representation.shapes.convert(
+                            &owned("item.0", source_key, representation),
+                            source_key,
+                            *key,
+                        );
+                        let value = representation.shapes.convert(
+                            &owned("item.1", source_value, representation),
+                            source_value,
+                            *value,
+                        );
                         write!(rust, "_collected.insert({key}, {value}); ").unwrap();
                     },
                 );

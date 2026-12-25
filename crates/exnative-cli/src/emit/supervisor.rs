@@ -7,6 +7,7 @@ use crate::analysis::{
     ApplicationStateCase, ChildId, ChildRestart, ChildShutdown, FunctionId, SupervisorChild,
     SupervisorPlan, SupervisorStrategy, Type,
 };
+use crate::emit::owned;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -407,7 +408,7 @@ fn startup_result(
         }
         (_, Some(Shape::Tuple(fields))) => {
             let reason = shapes.convert(
-                &format!("{value}.1.clone()"),
+                &owned(&format!("{value}.1"), fields[1], representation),
                 fields[1],
                 representation.actor_exit,
             );
@@ -424,7 +425,11 @@ fn take_exit(message: Type, exit: Type, representation: Representation<'_>) -> S
     let Some(Shape::Tuple(fields)) = shapes.get(exit) else {
         unreachable!()
     };
-    let reason = shapes.convert("signal.2.clone()", fields[2], representation.actor_exit);
+    let reason = shapes.convert(
+        &owned("signal.2", fields[2], representation),
+        fields[2],
+        representation.actor_exit,
+    );
     let decode = format!(
         "if signal.0 == \"EXIT\" {{ Some((signal.1, ActorExitReason({reason}))) }} else {{ None }}"
     );

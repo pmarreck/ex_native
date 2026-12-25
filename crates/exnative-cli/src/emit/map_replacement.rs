@@ -203,7 +203,7 @@ fn replace_struct_fields(
     {
         let old = || {
             shapes.convert(
-                &format!("_map.{index}.clone()"),
+                &owned(&format!("_map.{index}"), *original_type, representation),
                 *original_type,
                 *output_type,
             )
@@ -238,7 +238,11 @@ fn retag(
     let mut rust =
         format!("{{ let mut _entries = {constructor}; _entries.insert(\"__struct__\", {tag}); ");
     for (index, (name, ty)) in original.iter().enumerate() {
-        let field = shapes.convert(&format!("_map.{index}.clone()"), *ty, item);
+        let field = shapes.convert(
+            &owned(&format!("_map.{index}"), *ty, representation),
+            *ty,
+            item,
+        );
         write!(rust, "_entries.insert({name:?}, {field}); ").unwrap();
     }
     rust.push_str("crate::ExnShared::new(_entries) }");
