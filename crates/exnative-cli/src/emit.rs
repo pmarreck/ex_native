@@ -4407,7 +4407,7 @@ fn expression<'a>(
             arity,
         } => {
             rust.push_str("{ let _module = ");
-            expression(module, indices, rust, line, mappings, representation);
+            case::operand(module, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 "; return Err(RuntimeError::UndefinedMfa {{ module: _module, function: {function:?}, arity: {arity} }}); }}"
@@ -4791,7 +4791,7 @@ fn expression<'a>(
             rust.push_str("{ let _recipient = ");
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str("; let _reason = ");
-            expression(reason, indices, rust, line, mappings, representation);
+            case::operand(reason, indices, rust, line, mappings, representation);
             let signal = exit_message(*message, representation);
             let reason =
                 representation
@@ -4812,7 +4812,7 @@ fn expression<'a>(
         }
         ExprKind::ActorHibernate { callback, body } => {
             rust.push_str("{ let _actor_callback = ");
-            expression(callback, indices, rust, line, mappings, representation);
+            case::operand(callback, indices, rust, line, mappings, representation);
             let result = representation.rust_type(body.ty);
             write!(rust, "; hibernate::suspend(Box::new(move |_actor| Box::pin(async move {{ let _: {result} = ").unwrap();
             expression(body, indices, rust, line, mappings, representation);
@@ -4826,7 +4826,7 @@ fn expression<'a>(
             settings,
         } => {
             rust.push_str("{ let _actor_callback = ");
-            expression(callback, indices, rust, line, mappings, representation);
+            case::operand(callback, indices, rust, line, mappings, representation);
             let result = representation.rust_type(body.ty);
             if let Some(settings) = settings {
                 rust.push_str("; let _options = ");
@@ -5509,9 +5509,9 @@ fn expression<'a>(
             run,
         } => {
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let (program, subject) = if call.regex_first() {
                 ("_left", "_right")
             } else {
@@ -6872,9 +6872,9 @@ fn expression<'a>(
             if !left.ty.is_integer() || !right.ty.is_integer() =>
         {
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let left = integer_operand("_left", left.ty, representation.shapes);
             let right = integer_operand("_right", right.ty, representation.shapes);
             if let (Some(left), Some(right)) = (left, right) {
@@ -6917,9 +6917,9 @@ fn expression<'a>(
                     .copied() =>
         {
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let zero = if representation.bigint {
                 "matches!(&_right, Integer::Small(0))"
             } else {
@@ -6959,9 +6959,9 @@ fn expression<'a>(
         }
         ExprKind::FloatBinary(operation, left, right) => {
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let site = actor_frames::site(expr);
             let float_multiply = representation.native_float_multiply.contains(&site);
             let float_operands = left.ty.is_float() && right.ty.is_float();
@@ -7223,9 +7223,9 @@ fn expression<'a>(
         }
         ExprKind::MapKeyOrder(left, right) => {
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let order = case::map_key_order(left.ty, right.ty, representation);
             write!(
                 rust,
@@ -7251,9 +7251,9 @@ fn expression<'a>(
         }
         ExprKind::Extremum(operation, left, right) => {
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let test = scalar_test(*operation, left.ty, right.ty, representation);
             let left = representation.shapes.convert("_left", left.ty, expr.ty);
             let right = representation.shapes.convert("_right", right.ty, expr.ty);
@@ -7359,7 +7359,7 @@ fn expression<'a>(
                 }
                 BifArgumentDetails::InvalidModule(value, function, arity) => {
                     rust.push_str("{ let _module = ");
-                    expression(value, indices, rust, line, mappings, representation);
+                    case::operand(value, indices, rust, line, mappings, representation);
                     rust.push_str("; ");
                     let text = case::value_text("&_module", value.ty, representation);
                     let field = diagnostic_text::module_field(
@@ -7416,7 +7416,7 @@ fn expression<'a>(
         }
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
-            expression(reason, indices, rust, line, mappings, representation);
+            case::operand(reason, indices, rust, line, mappings, representation);
             let retained = representation
                 .exception_member(&reason.ty)
                 .ok()
@@ -7439,7 +7439,7 @@ fn expression<'a>(
         }
         ExprKind::ErlangAtomRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
-            expression(reason, indices, rust, line, mappings, representation);
+            case::operand(reason, indices, rust, line, mappings, representation);
             let module = origin
                 .module
                 .strip_prefix("Elixir.")
@@ -7724,7 +7724,7 @@ fn expression<'a>(
             rust.push_str("{ let _source = ");
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             let shapes = representation.shapes;
             match (left_element, right_element) {
                 (Some(item), Some(removed))
@@ -8705,9 +8705,9 @@ fn expression<'a>(
         ExprKind::ListAppend(left, right) => {
             let shapes = representation.shapes;
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
+            case::operand(right, indices, rust, line, mappings, representation);
             rust.push_str("; ");
             rust.push_str(&append::unless_nothing(left.ty, right.ty, expr.ty, shapes));
             rust.push_str("{ let mut _items = Vec::new(); ");
@@ -8731,7 +8731,7 @@ fn expression<'a>(
         } => {
             let shapes = representation.shapes;
             rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
+            case::operand(left, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 "; let _right: {} = ",
@@ -9382,9 +9382,16 @@ fn expression<'a>(
             rust.push_str("{ ");
             if let Some((last, prefix)) = items.split_last() {
                 for item in prefix {
+                    let statement = rust.len();
                     rust.push_str("let _ = ");
+                    let start = rust.len();
                     expression(item, indices, rust, line, mappings, representation);
-                    rust.push_str("; ");
+                    if case::ungroup(rust, start) {
+                        // Reading a place has no effect.
+                        rust.truncate(statement);
+                    } else {
+                        rust.push_str("; ");
+                    }
                 }
                 let start = rust.len();
                 expression(last, indices, rust, line, mappings, representation);
@@ -9428,6 +9435,7 @@ fn expression<'a>(
                 {
                     rust.push_str(caller);
                 } else {
+                    let start = rust.len();
                     call_argument(
                         arg,
                         id,
@@ -9438,6 +9446,7 @@ fn expression<'a>(
                         mappings,
                         representation,
                     );
+                    case::ungroup(rust, start);
                 }
                 rust.push_str(", ");
             }

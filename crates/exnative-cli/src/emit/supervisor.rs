@@ -41,7 +41,7 @@ pub(super) fn start<'a>(
     }
     if let Some(init) = &plan.initialize {
         rust.push_str("let _actor_callback = ");
-        expression(
+        super::case::operand(
             &init.argument,
             indices,
             rust,

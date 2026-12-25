@@ -59,7 +59,7 @@ pub(super) fn start<'a>(
         emit_name(rust, mappings);
     }
     rust.push_str("let _actor_callback = ");
-    expression(
+    super::case::operand(
         &plan.argument,
         indices,
         rust,
@@ -73,7 +73,7 @@ pub(super) fn start<'a>(
     let emit_timeout = |rust: &mut String, mappings: &mut Vec<Mapping<'a>>| {
         if let Some(timeout) = &plan.options.timeout {
             rust.push_str("let _init_delay = ");
-            expression(timeout, indices, rust, line, mappings, representation);
+            super::case::operand(timeout, indices, rust, line, mappings, representation);
             rust.push_str("; ");
         }
     };

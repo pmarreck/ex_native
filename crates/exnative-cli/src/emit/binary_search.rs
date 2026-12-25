@@ -71,7 +71,7 @@ pub(super) fn binary_match(
         "let (Some(_subject_bin), Some(_start_val), Some(_finish_val)) = ({subject}, {start}, {finish}) else {{ \
             return Err(RuntimeError::BifArgument(\"\")); \
         }}; \
-        let _found = if let Some((_start, _finish)) = ({bounds}) {{ \
+        let _found = if let Some((_start, _finish)) = {bounds} {{ \
             let _subject: &[u8] = {subject_bytes}; \
             {search} \
         }} else {{ \

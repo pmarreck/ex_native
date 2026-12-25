@@ -24,9 +24,9 @@ pub(super) fn emit<'a>(
         unreachable!("list diff emitter requires a list diff node");
     };
     rust.push_str("{ let _left = ");
-    expression(left, indices, rust, line, mappings, representation);
+    super::case::operand(left, indices, rust, line, mappings, representation);
     rust.push_str("; let _right = ");
-    expression(right, indices, rust, line, mappings, representation);
+    super::case::operand(right, indices, rust, line, mappings, representation);
     if let Some(diff) = nested {
         rust.push_str("; let _diff_callback = ");
         expression(

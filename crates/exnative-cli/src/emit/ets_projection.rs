@@ -106,5 +106,5 @@ pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
         _ => unreachable!("ETS projections have a decodable type"),
     };
     let result = rep.rust_type(ty);
-    format!("((|term: &[u8]| -> Option<{result}> {{ {body} }})({term}))")
+    format!("(|term: &[u8]| -> Option<{result}> {{ {body} }})({term})")
 }

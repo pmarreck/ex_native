@@ -1134,17 +1134,33 @@ fn uncovered(ty: Type, covered: usize, representation: Representation<'_>) -> &'
 }
 
 /// Removes the parentheses around a plain read such as `(*_variant0)`, which
-/// needs them only before a field or a method.
-pub(super) fn ungroup(rust: &mut String, start: usize) {
+/// needs them only before a field or a method. Answers whether it had any.
+pub(super) fn ungroup(rust: &mut String, start: usize) -> bool {
     let is_plain = |ch: char| ch.is_ascii_alphanumeric() || "_*.[]&".contains(ch);
     let inner = rust[start..]
         .strip_prefix('(')
         .and_then(|rest| rest.strip_suffix(')'));
     // An empty pair is a value of its own.
-    if inner.is_some_and(|inner| !inner.is_empty() && inner.chars().all(is_plain)) {
+    let grouped = inner.is_some_and(|inner| !inner.is_empty() && inner.chars().all(is_plain));
+    if grouped {
         rust.pop();
         rust.remove(start);
     }
+    grouped
+}
+
+/// Writes a value where nothing can bind closer than its parts do.
+pub(super) fn operand<'a>(
+    value: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let start = rust.len();
+    expression(value, indices, rust, line, mappings, representation);
+    ungroup(rust, start);
 }
 
 fn emit_bindings<'a>(
