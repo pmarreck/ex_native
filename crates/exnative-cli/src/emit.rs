@@ -2607,9 +2607,11 @@ impl std::ops::Deref for Shape{id} {{
                 rust.push_str("} } }\n\n");
             }
             if representation.shapes.is_flattenable_list(ty) {
+                // Only length/1 of a union calls this. A name of its own lets
+                // the pass that leaves out unused code see when nothing does.
                 writeln!(
                     rust,
-                    "impl Shape{id} {{ fn len(&self) -> usize {{ match self {{"
+                    "impl Shape{id} {{ fn union_len(&self) -> usize {{ match self {{"
                 )
                 .unwrap();
                 for index in 0..types.len() {
@@ -8379,7 +8381,12 @@ fn expression<'a>(
                 rust.push('(');
             }
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str(").len() as i64");
+            let shapes = representation.shapes;
+            let method = match shapes.layout(value.ty) {
+                (Repr::Shape(_), Some(Shape::Union(_))) => "union_len",
+                _ => "len",
+            };
+            write!(rust, ").{method}() as i64").unwrap();
             if representation.bigint {
                 rust.push(')');
             }
