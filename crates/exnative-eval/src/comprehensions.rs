@@ -213,6 +213,31 @@ impl Frame<'_> {
     }
 }
 
+/// Protocol selection inspects the type, without running an enumeration.
+/// Even an improper list or a function of the wrong arity has an implementation.
+pub(crate) fn enumerable_impl(value: &Value) -> Evaluated<Value> {
+    let name = match value {
+        Value::List { .. } => "Elixir.Enumerable.List",
+        Value::Fun(_) => "Elixir.Enumerable.Function",
+        Value::Map(entries) => match get(entries, &Value::atom("__struct__")) {
+            Some(Value::Atom(name)) => match name.as_str() {
+                "Elixir.Range" => "Elixir.Enumerable.Range",
+                "Elixir.MapSet" => "Elixir.Enumerable.MapSet",
+                _ => return unsupported(format!("Enumerable implementation for {name}")),
+            },
+            _ => "Elixir.Enumerable.Map",
+        },
+        Value::Atom(_)
+        | Value::Int(_)
+        | Value::Big(_)
+        | Value::Float(_)
+        | Value::Binary(_)
+        | Value::Bits(_)
+        | Value::Tuple(_) => "nil",
+    };
+    Ok(Value::atom(name))
+}
+
 /// What a generator takes from an enumerable, in order.
 pub(crate) fn elements(enumerable: Value) -> Evaluated<Box<dyn Iterator<Item = Value>>> {
     elements_in(enumerable, false)

@@ -55,6 +55,8 @@ defmodule ExpanderCase.MacrosRunMore do
   alias ExpanderCase.MacrosRunMore.Lib
   @provider Lib.__info__(:module)
   def provider, do: @provider
+  @choices Enumerable.impl_for([:asc, :desc])
+  def choices, do: @choices
   @data Lib.values()
   def data, do: @data
   value = :before

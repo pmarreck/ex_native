@@ -40,6 +40,22 @@ defmodule EvalCase.PathSegments do
   end
 end
 
+defmodule EvalCase.EnumerableLookup do
+  def run do
+    [
+      Enumerable.impl_for([]),
+      Enumerable.impl_for([1 | :tail]),
+      Enumerable.impl_for(%{}),
+      Enumerable.impl_for(1..3),
+      Enumerable.impl_for(fn -> 1 end),
+      Enumerable.impl_for(:atom),
+      Enumerable.impl_for(42),
+      Enumerable.impl_for({1, 2}),
+      Enumerable.impl_for("binary")
+    ]
+  end
+end
+
 defmodule EvalCase.Arithmetic do
   def run do
     x = 7

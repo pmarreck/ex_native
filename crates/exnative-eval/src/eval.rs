@@ -457,6 +457,15 @@ impl<'p> Frame<'p> {
             }
             return kernel::call(function, args);
         }
+        // A loaded protocol payload may lack the generated dispatcher.
+        if !local
+            && module == "Elixir.Enumerable"
+            && function == "impl_for"
+            && let [value] = args.as_slice()
+            && !self.program.defines(module, function, 1)
+        {
+            return crate::comprehensions::enumerable_impl(value);
+        }
         if !self.program.has(module)
             && let Some(result) = self.builtin(module, function, &args)
         {
