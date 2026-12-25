@@ -34,6 +34,7 @@ mod iodata;
 mod layout;
 mod list_myers;
 mod local_nodes;
+mod loop_label;
 mod map_keys;
 mod map_replacement;
 mod maps;
@@ -7517,9 +7518,12 @@ fn expression<'a>(
         ExprKind::ForTakeItem(value) => {
             rust.push_str("{ _for_taken.push(");
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str(
-                "); _for_remaining -= 1; if _for_remaining == 0 { break 'exn_for; } \"nil\" }",
-            );
+            write!(
+                rust,
+                "); _for_remaining -= 1; if _for_remaining == 0 {{ break {}; }} \"nil\" }}",
+                loop_label::current()
+            )
+            .unwrap();
         }
         ExprKind::ForTakeResult => {
             let remaining = if representation.bigint {
@@ -7622,8 +7626,13 @@ fn expression<'a>(
             rust.push_str("{ let _source = ");
             expression(source, indices, rust, line, mappings, representation);
             let variable = matches!(domain, ForDomain::VariableBits { .. });
+            rust.push_str("; ");
+            if variable {
+                rust.push_str("let mut _remaining = _source.bit_view(); ");
+            }
+            let label = loop_label::open(rust);
             if !variable {
-                rust.push_str("; 'exn_for: for _for_item in ");
+                rust.push_str("for _for_item in ");
             }
             match domain {
                 ForDomain::List(list) => list_iteration(rust, source.ty, list, representation.shapes),
@@ -7636,19 +7645,22 @@ fn expression<'a>(
                     write!(rust, "{{ let _view = _source.bit_view(); (0..(_view.bits / {width})).map(move |index| _view.frame(index * {width}, {width})) }}").unwrap();
                 }
                 ForDomain::VariableBits { measure } => {
-                    rust.push_str("; let mut _remaining = _source.bit_view(); 'exn_for: loop { let _for_item = _remaining; let _width = ");
+                    rust.push_str("loop { let _for_item = _remaining; let _width = ");
                     expression(measure, indices, rust, line, mappings, representation);
                     if representation.bigint {
                         rust.push_str("; let Integer::Small(_width) = _width else { unreachable!(\"frame width fits a native integer\") }; ");
                     } else {
                         rust.push_str("; ");
                     }
-                    rust.push_str("if _width < 0 { break 'exn_for; } if _width == 0 { return Err(RuntimeError::ZeroWidthGenerator); } let _width = _width as usize; let _for_item = _remaining.frame(0, _width); _remaining = _remaining.frame(_width, _remaining.bits - _width); ");
+                    write!(rust, "if _width < 0 {{ break {}; }} ", loop_label::current()).unwrap();
+                    rust.push_str("if _width == 0 { return Err(RuntimeError::ZeroWidthGenerator); } let _width = _width as usize; let _for_item = _remaining.frame(0, _width); _remaining = _remaining.frame(_width, _remaining.bits - _width); ");
                 }
             }
             rust.push_str(if variable { "let _ = " } else { " { let _ = " });
             expression(body, indices, rust, line, mappings, representation);
-            rust.push_str("; } \"nil\" }");
+            rust.push_str("; } ");
+            loop_label::close(rust, label);
+            rust.push_str("\"nil\" }");
         }
         ExprKind::ForFilter { condition, body } => {
             rust.push_str("{ let _condition = ");

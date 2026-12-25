@@ -283,7 +283,7 @@ fn emit_case<'a>(
             rust.push_str("None ");
         }
     } else if !exhaustive && matches!(failure, MatchFailure::Comprehension) {
-        rust.push_str("continue 'exn_for; ");
+        write!(rust, "continue {}; ", super::loop_label::current()).unwrap();
     } else if !exhaustive && matches!(failure, MatchFailure::BinaryFrame) {
         label.leave(rust);
         rust.push_str(if representation.bigint {
