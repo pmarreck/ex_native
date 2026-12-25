@@ -118,6 +118,7 @@ fn translate(term: &Term) -> SpecType {
                 ("pos_integer", Some([])) => SpecType::PosInteger,
                 ("neg_integer", Some([])) => SpecType::NegInteger,
                 ("number", Some([])) => SpecType::Number,
+                ("no_return", Some([])) => SpecType::NoReturn,
                 ("tuple", Some(fields)) => SpecType::Tuple {
                     fields: fields.iter().map(translate).collect(),
                 },
@@ -206,6 +207,7 @@ pub(super) fn native(functions: &mut [crate::wire::Function]) {
             | SpecType::PosInteger
             | SpecType::NegInteger
             | SpecType::Number
+            | SpecType::NoReturn
             | SpecType::AnyMap
             | SpecType::EmptyMap
             | SpecType::Unsupported { .. } => {}

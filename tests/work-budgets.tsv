@@ -2559,6 +2559,10 @@ local-processes	instructions	2233285207	2231071934	elixir -r m9/isolation.ex -e 
 local-processes	instructions	235787	262000	exnative-application-0.0.0
 local-processes	instructions	2259196924	2258468360	elixir -r m9/messages.ex -e NativeActorMessages.main() --
 local-processes	instructions	452996	465006	exnative-application-0.0.0
+local-processes	instructions	2178613058	2177764427	elixir -r m9/no-return.ex -e NoReturnServer.main() --
+local-processes	instructions	156529	159744	exnative-application-0.0.0
+local-processes	instructions	2581407039	2581406044	exn check m9/no-return.ex --actor --entry NoReturnServer.stops/0 --diagnostics json
+local-processes	instructions	2581139965	2581137112	exn check m9/no-return.ex --actor --entry NoReturnServer.wakes/0 --diagnostics json
 local-processes	backstop	120	-	ten times the longest command, 4 s: exn check m9/tuple-element.ex --actor --entry NativeActorTupleElement.short_tuple/0 --diagnostics json
 math	instructions	2550209467	2550196700	elixir -r math/fixture.ex -e NativeMathFixture.main() -- values pi i:0 i:0 tau i:0 i:0 acos i:1 i:0 acos f:BFE0000000000000 i:0 acosh i:1 i:0 acosh i:2 i:0 acos...(1605 bytes)
 math	instructions	709943	709942	exnative-application-0.0.0 values pi i:0 i:0 tau i:0 i:0 acos i:1 i:0 acos f:BFE0000000000000 i:0 acosh i:1 i:0 acosh i:2 i:0 acosh f:3FF0000000000001 i:0 asin ...(1575 bytes)
@@ -4948,6 +4952,18 @@ values	instructions	2255570968	2254677117	elixir -r values/contracts.ex -e Contr
 values	instructions	50244	50279	exnative-application-0.0.0 -1
 values	instructions	2255243425	2255403350	elixir -r values/contracts.ex -e ContractValues.unchecked_sign() -- 4611686018427387909
 values	instructions	52908	52910	exnative-application-0.0.0 4611686018427387909
+values	instructions	2241797148	2241629644	elixir -r values/no-return.ex -e NoReturnContracts.main() --
+values	instructions	1092123	1092123	exnative-application-0.0.0
+values	instructions	2642357400	2642250290	exn check values/no-return.ex --native --entry NoReturnContracts.returns/0 --diagnostics json
+values	instructions	2642291021	2642303300	exn check values/no-return.ex --actor --entry NoReturnContracts.returns/0 --diagnostics json
+values	instructions	2642395875	2642396940	exn check values/no-return.ex --native --entry NoReturnContracts.sometimes/0 --diagnostics json
+values	instructions	2642439493	2642440737	exn check values/no-return.ex --actor --entry NoReturnContracts.sometimes/0 --diagnostics json
+values	instructions	2642229485	2642230754	exn check values/no-return.ex --native --entry NoReturnContracts.argument/0 --diagnostics json
+values	instructions	2642279288	2642276431	exn check values/no-return.ex --actor --entry NoReturnContracts.argument/0 --diagnostics json
+values	instructions	2642291734	2642295750	exn check values/no-return.ex --native --entry NoReturnContracts.other_member/0 --diagnostics json
+values	instructions	2642340126	2642342493	exn check values/no-return.ex --actor --entry NoReturnContracts.other_member/0 --diagnostics json
+values	instructions	2647413667	2647415499	exn check values/no-return.ex --native --entry NoReturnContracts.repeated_returns/0 --diagnostics json
+values	instructions	2647616433	2647615328	exn check values/no-return.ex --actor --entry NoReturnContracts.repeated_returns/0 --diagnostics json
 values	instructions	2173490689	2173488007	elixir -r values/equality.ex -e StructuralEquality.main() -- hit
 values	instructions	104058	133501	exnative-application-0.0.0 hit
 values	instructions	2173182819	2175307520	elixir -r values/equality.ex -e StructuralEquality.main() --

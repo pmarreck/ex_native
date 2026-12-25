@@ -1019,7 +1019,17 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp spec_type({:type, _, name, []})
-       when name in [:atom, :binary, :float, :integer, :non_neg_integer, :pos_integer, :neg_integer, :number],
+       when name in [
+              :atom,
+              :binary,
+              :float,
+              :integer,
+              :non_neg_integer,
+              :pos_integer,
+              :neg_integer,
+              :number,
+              :no_return
+            ],
     do: %{kind: Atom.to_string(name)}
 
   defp spec_type({:type, _, name, []}) when name in [:any, :term, :dynamic],

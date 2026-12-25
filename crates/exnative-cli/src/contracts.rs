@@ -5,6 +5,7 @@ use crate::shapes::{Shape, Shapes};
 use crate::wire::{Spec, SpecType};
 use std::cmp::Ordering;
 mod display;
+mod never;
 use display::native_name;
 
 pub struct Contract<'a> {
@@ -156,8 +157,11 @@ impl<'a> Contract<'a> {
         id: &FunctionId,
         body: &TypedExpr,
         shapes: &Shapes,
+        never_returns: &impl Fn(&FunctionId) -> bool,
     ) -> Result<(), Diagnostic> {
-        if self.result.accepts_expression(body, shapes) {
+        // A body that never returns has no value that could be wrong.
+        if never::never_returns(body, never_returns) || self.result.accepts_expression(body, shapes)
+        {
             Ok(())
         } else {
             Err(self.mismatch(
@@ -168,6 +172,10 @@ impl<'a> Contract<'a> {
                 shapes,
             ))
         }
+    }
+
+    pub fn never_returns(&self) -> bool {
+        never::is_never(self.result)
     }
 
     pub fn recursive_result(&self, shapes: &mut Shapes) -> Option<Type> {
@@ -225,9 +233,13 @@ impl SpecType {
                 let element = element.native_result(shapes)?;
                 shapes.list(Some(element))
             }
+            // No value has this type. A raise has the same placeholder.
+            Self::NoReturn => Type::ATOM,
+            Self::Union { .. } if never::is_never(self) => Type::ATOM,
             Self::Union { members } => {
                 let members = members
                     .iter()
+                    .filter(|member| !never::is_never(member))
                     .map(|member| member.native_result(shapes))
                     .collect::<Option<Vec<_>>>()?;
                 shapes.union(members)
@@ -264,6 +276,7 @@ impl SpecType {
             | Self::PosInteger
             | Self::NegInteger
             | Self::Number
+            | Self::NoReturn
             | Self::AnyMap
             | Self::EmptyMap => None,
         }
@@ -275,6 +288,7 @@ impl SpecType {
         }
         match self {
             Self::Any => true,
+            Self::NoReturn => false,
             Self::Atom => actual.is_atom(),
             Self::Pid => matches!(shapes.get(actual), Some(Shape::ActorPid)),
             Self::Reference => matches!(shapes.get(actual), Some(Shape::ActorReference)),

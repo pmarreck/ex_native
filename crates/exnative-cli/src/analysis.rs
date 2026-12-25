@@ -4470,6 +4470,13 @@ impl TypedExpr {
     }
 
     pub fn diverges(&self) -> bool {
+        self.ends_without_value(&|_| false)
+    }
+
+    /// Whether every path leaves without a value, or ends in an expression
+    /// for which `leaves` holds.
+    pub fn ends_without_value(&self, leaves: &impl Fn(&Self) -> bool) -> bool {
+        let ends = |expr: &Self| expr.ends_without_value(leaves);
         match &self.kind {
             ExprKind::ActorHibernate { .. }
             | ExprKind::BadBoolean { .. }
@@ -4492,9 +4499,9 @@ impl TypedExpr {
             ExprKind::MapField { members, .. } => members
                 .iter()
                 .all(|member| matches!(member, DotFieldAccess::Missing | DotFieldAccess::BadMap)),
-            ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
+            ExprKind::Block(items) => items.last().is_some_and(ends),
             ExprKind::ActorWait { after, .. } | ExprKind::NativeWait { after, .. } => {
-                after.diverges()
+                ends(after) || leaves(self)
             }
             ExprKind::ActorReceive { matcher, after, .. } => {
                 let has_matching_clauses = matches!(
@@ -4502,29 +4509,30 @@ impl TypedExpr {
                     ExprKind::Case { clauses, .. } if !clauses.is_empty()
                 );
                 // A later inference pass may discover a message that matches an arm.
-                matcher.diverges()
-                    && after
-                        .as_ref()
-                        .map_or(has_matching_clauses, |(_, body)| body.diverges())
+                ends(matcher)
+                    && after.as_ref().map_or_else(
+                        || has_matching_clauses || leaves(self),
+                        |(_, body)| ends(body),
+                    )
             }
-            ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
-            ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
+            ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| ends(&clause.body)),
+            ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| ends(body)),
             ExprKind::TryAfter {
                 body,
                 cleanup,
                 on_error,
-            } => body.diverges() || !on_error && cleanup.diverges(),
+            } => ends(body) || !on_error && ends(cleanup),
             ExprKind::TryHandle {
                 success,
                 rescues,
                 caught,
                 ..
             } => {
-                success.as_deref().is_none_or(Self::diverges)
-                    && rescues.iter().all(|rescue| rescue.body.diverges())
-                    && caught.iter().all(|(_, handler)| handler.diverges())
+                success.as_deref().is_none_or(ends)
+                    && rescues.iter().all(|rescue| ends(&rescue.body))
+                    && caught.iter().all(|(_, handler)| ends(handler))
             }
-            _ => false,
+            _ => leaves(self),
         }
     }
 }
@@ -6982,6 +6990,20 @@ impl Analyzer<'_> {
         }
     }
 
+    /// Whether the `@spec` of a function says that it never returns. The
+    /// analysis of that function checks it.
+    fn declares_no_return(&self, instance: &FunctionId) -> bool {
+        let source = instance
+            .name
+            .split_once("$native")
+            .map(|(name, _)| FunctionId::new(&instance.module, name, instance.arity));
+        let id = source.as_ref().unwrap_or(instance);
+        self.definitions
+            .get(id)
+            .and_then(|function| Contract::for_function(&function.specs, id).ok()?)
+            .is_some_and(|contract| contract.never_returns())
+    }
+
     fn visit(
         &mut self,
         id: &FunctionId,
@@ -7402,7 +7424,9 @@ impl Analyzer<'_> {
         let origin = self.stack_origin();
         if let Some(contract) = &contract {
             contract
-                .check_result(id, &body, &self.shapes)
+                .check_result(id, &body, &self.shapes, &|target| {
+                    *target == instance || self.declares_no_return(target)
+                })
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
         #[cfg(feature = "independent")]

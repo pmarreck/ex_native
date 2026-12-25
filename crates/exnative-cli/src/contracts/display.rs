@@ -15,6 +15,7 @@ impl fmt::Display for SpecType {
             Self::PosInteger => f.write_str("pos_integer()"),
             Self::NegInteger => f.write_str("neg_integer()"),
             Self::Number => f.write_str("number()"),
+            Self::NoReturn => f.write_str("no_return()"),
             Self::AnyMap => f.write_str("map()"),
             Self::EmptyMap => f.write_str("%{}"),
             Self::Map { key, value } => write!(f, "%{{optional({key}) => {value}}}"),

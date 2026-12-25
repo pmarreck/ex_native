@@ -8133,6 +8133,7 @@
         contracts = independentValue "contracts" "ContractValues.main/0" null;
         sign-contracts = independentValue "contracts" "ContractValues.signed_main/0" bigintVendor;
         unchecked-sign = independentValue "contracts" "ContractValues.unchecked_sign/0" bigintVendor;
+        no-return = independentValue "no-return" "NoReturnContracts.main/0" bigintVendor;
         equality = independentValue "equality" "StructuralEquality.main/0" null;
         equality-pairs = independentValue "equality" "StructuralEquality.every_pair/0" null;
         maps = independentValue "maps" "TypedMaps.main/0" null;
@@ -9062,6 +9063,10 @@
           };
           messages = applicationTargetWith "actor" ./tests/m9 "messages" "NativeActorMessages.main/0" {
             inherit actorVendor;
+          };
+          no-return = applicationTargetWith "actor" ./tests/m9 "no-return" "NoReturnServer.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
           };
           arithmetic-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.arithmetic/0" {
             inherit actorVendor;

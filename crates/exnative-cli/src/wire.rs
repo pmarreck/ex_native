@@ -344,6 +344,8 @@ pub enum SpecType {
     PosInteger,
     NegInteger,
     Number,
+    /// The result of a function that never returns.
+    NoReturn,
     List {
         element: Box<SpecType>,
     },

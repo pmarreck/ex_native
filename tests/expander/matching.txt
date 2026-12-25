@@ -314,6 +314,7 @@ m2/values/map-aliasing.ex Elixir.NativeMapAliasing
 m2/values/map-determinism.ex Elixir.NativeMapDeterminism
 m2/values/map-sizes.ex Elixir.NativeMapSizes
 m2/values/maps.ex Elixir.TypedMaps
+m2/values/no-return.ex Elixir.NoReturnContracts
 m2/values/sequence.ex Elixir.NativeListSequence
 m2/values/structs.ex Elixir.NativeRecord
 m2/values/structs.ex Elixir.NativeStructs
@@ -527,6 +528,7 @@ m9/map-update-frames.ex Elixir.NativeMapUpdateFrame
 m9/messages.ex Elixir.NativeActorMessages
 m9/mixed-branch-closure.ex Elixir.MixedBranchClosureProbe
 m9/monitors.ex Elixir.NativeActorMonitors
+m9/no-return.ex Elixir.NoReturnServer
 m9/process-dictionary.ex Elixir.NativeActorDictionary
 m9/races.ex Elixir.NativeActorRaces
 m9/reasons.ex Elixir.NativeActorReasons

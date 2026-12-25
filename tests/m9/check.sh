@@ -743,5 +743,16 @@ exact isolation isolation "${logger}NativeActorIsolation.main()" \
 pair messages messages 'NativeActorMessages.main()' 0
 expect_bytes beam.err ''
 expect_bytes "$stderr" ''
+pair no-return no-return 'NoReturnServer.main()' 0
+# A server that stops, and a sleep that ends, do return.
+while IFS='|' read -r entry line detail; do
+    run 1 exn check "$sources/no-return.ex" --actor --entry "NoReturnServer.$entry/0" --diagnostics json
+    tail -n 1 "$stderr" | jq -e --argjson line "$line" --arg detail "$detail" '
+        .code == "EXN-TYPE-CONTRACT" and .span.line == $line and (.message | contains($detail))
+    ' >/dev/null || { cat "$stderr" >&2; die "wrong no_return() diagnostic for $entry"; }
+done <<'CASES'
+stops|42|expected no_return() for the return value of NoReturnServer.stopping/1
+wakes|51|expected no_return() for the return value of NoReturnServer.waking/0
+CASES
 
 printf 'Local actor references, name registration, monitors, and typed exit signals passed\n'

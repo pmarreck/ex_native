@@ -2466,6 +2466,7 @@ tests/m2/values/map-aliasing.ex
 tests/m2/values/map-determinism.ex
 tests/m2/values/map-sizes.ex
 tests/m2/values/maps.ex
+tests/m2/values/no-return.ex
 tests/m2/values/sequence.ex
 tests/m2/values/structs.ex
 tests/m3/aliases.ex
@@ -2586,6 +2587,7 @@ tests/m9/map-update-frames.ex
 tests/m9/messages.ex
 tests/m9/mixed-branch-closure.ex
 tests/m9/monitors.ex
+tests/m9/no-return.ex
 tests/m9/process-dictionary.ex
 tests/m9/races.ex
 tests/m9/reasons.ex

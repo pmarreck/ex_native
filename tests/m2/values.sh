@@ -186,6 +186,25 @@ differential unchecked-sign contracts ContractValues.unchecked_sign $'-1\n-2\n1\
 differential unchecked-sign contracts ContractValues.unchecked_sign \
     $'4611686018427387909\n9223372036854775818\n1\n' 4611686018427387909
 
+endless=$fixtures/no-return.ex
+differential no-return no-return NoReturnContracts.main \
+    $'caught raised\ncaught called\ncaught done\ncaught pong\ncaught text\n\ncaught no number\ncaught repeated\ncaught repeated\n'
+while IFS='|' read -r entry line detail; do
+    for target in native actor; do
+        run 1 exn check "$endless" "--$target" --entry "NoReturnContracts.$entry/0" --diagnostics json
+        tail -n 1 "$stderr" | jq -e --argjson line "$line" --arg detail "$detail" '
+            .code == "EXN-TYPE-CONTRACT" and .span.line == $line and (.message | contains($detail)) and
+            .related[0].message == "declared @spec"
+        ' >/dev/null || { cat "$stderr" >&2; die "wrong no_return() diagnostic for $entry on $target"; }
+    done
+done <<'CASES'
+returns|61|expected no_return() for the return value of NoReturnContracts.returned/0
+sometimes|66|expected no_return() for the return value of NoReturnContracts.sometimes/1
+argument|70|expected no_return() for the argument 1 of NoReturnContracts.impossible/1
+other_member|78|expected atom() | no_return() for the return value of NoReturnContracts.union/1
+repeated_returns|84|expected no_return() | no_return() for the return value of NoReturnContracts.repeated_return/1
+CASES
+
 prefix=$'true\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n'
 middle=$'false\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nleft\nright\nfalse\n'
 differential equality equality StructuralEquality.main "$prefix"$'true\n'"$middle"$'yes\ntrue\n' hit
@@ -275,6 +294,6 @@ check_graph contracts '["typed-tuple", "stdout"]'
 check_graph equality '["comparison", "typed-list", "typed-map", "typed-tuple"]'
 check_graph structs '["typed-struct"]'
 find "$fixtures" -maxdepth 1 -name '*.ex' -printf '%f\n' | LC_ALL=C sort >known || exit
-expect_bytes known $'collections.ex\ncontracts.ex\ndeep-maps.ex\nequality.ex\nlist-ops.ex\nmap-aliasing.ex\nmap-determinism.ex\nmap-sizes.ex\nmaps.ex\nsequence.ex\nstructs.ex\n'
+expect_bytes known $'collections.ex\ncontracts.ex\ndeep-maps.ex\nequality.ex\nlist-ops.ex\nmap-aliasing.ex\nmap-determinism.ex\nmap-sizes.ex\nmaps.ex\nno-return.ex\nsequence.ex\nstructs.ex\n'
 
 printf 'Typed value and native contract checks passed\n'
