@@ -16,6 +16,12 @@ defmodule ExpanderCase.MacrosRun.Lib do
   end
   defmacro intervals, do: Macro.escape({:intervals, 4..10//3, <<5::3>>})
 
+  defmacro callback(expr) do
+    node = {:unquote, [], [expr]}
+    nested = {:quote, [], [[do: node]]}
+    Macro.escape({:callback, [node, nested]}, unquote: true)
+  end
+
   # Macro.expand follows a chain of calls at the root. A function
   # application's arguments must still be the caller's original syntax.
   defmacro classify(expr) do
@@ -41,6 +47,7 @@ defmodule ExpanderCase.MacrosRun do
   defmacrop local_twice(x), do: quote(do: unquote(x) + unquote(x))
 
   def a, do: Lib.twice(21)
+  def callback(value), do: Lib.callback(value + 1)
   def b, do: Lib.const()
   def c(y), do: Lib.pair(y, :atom)
   def d, do: Lib.hygienic(5)

@@ -30,9 +30,9 @@ pub(super) struct Module {
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
-            ("Elixir.Macro", "escape", [value]) => {
+            ("Elixir.Macro", "escape", args) => {
                 return Some(crate::macro_expand::escape_in_module(
-                    value,
+                    args,
                     &self.loaded,
                     Some(&self.name),
                     Some(&self.defined),

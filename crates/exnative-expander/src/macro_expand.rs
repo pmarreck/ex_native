@@ -140,11 +140,9 @@ impl Host for Expansion {
                 _ => {}
             }
         }
-        if (module, function) == ("Elixir.Macro", "escape")
-            && let [value] = args
-        {
+        if (module, function) == ("Elixir.Macro", "escape") {
             return Some(escape_in_module(
-                value,
+                args,
                 &self.env.loaded,
                 self.env.module.as_deref(),
                 Some(&self.env.defined),
@@ -362,11 +360,27 @@ fn local(name: &str, meta: &Term, args: &[Term], e: &Env) -> Expanded<Option<Ter
 
 /// Escape a value in a macro body or an unquoted definition fragment.
 pub(crate) fn escape_in_module(
-    value: &Value,
+    args: &[Value],
     loaded: &Rc<std::collections::BTreeMap<String, Option<crate::state::Exports>>>,
     module: Option<&str>,
     defined: Option<&crate::functions::SharedDefinitions>,
 ) -> Evaluated<Value> {
+    let (value, unquote) = match args {
+        [value] => (value, false),
+        [value, Value::List { items, tail: None }] => match items.as_slice() {
+            [] => (value, false),
+            [Value::Tuple(pair)] => match pair.as_slice() {
+                [Value::Atom(key), Value::Atom(flag)]
+                    if key == "unquote" && matches!(flag.as_str(), "true" | "false") =>
+                {
+                    (value, flag == "true")
+                }
+                _ => return exnative_eval::unsupported("Macro.escape/2 with those options"),
+            },
+            _ => return exnative_eval::unsupported("Macro.escape/2 with those options"),
+        },
+        _ => return exnative_eval::unsupported("invalid Macro.escape arguments"),
+    };
     let mut env = Env::new("nofile");
     env.loaded = Rc::clone(loaded);
     env.module = module.map(str::to_owned);
@@ -374,7 +388,7 @@ pub(crate) fn escape_in_module(
         env.defined = Rc::clone(defined);
     }
     match crate::attributes::attr_value::value_to_term(value)
-        .and_then(|term| crate::attributes::quote_in(&term, &env).ok())
+        .and_then(|term| crate::attributes::quoted::quote_term(&term, Some(&env), unquote).ok())
         .and_then(|ast| Value::from_term(&ast))
     {
         Some(quoted) => Ok(quoted),

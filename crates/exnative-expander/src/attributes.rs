@@ -30,7 +30,7 @@ use module::Module;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use exnative_eval::order::compare;
+pub(crate) mod quoted;
 use exnative_eval::{Evaluated, Stop, Value, evaluate_in};
 use exnative_syntax::term::{Integer, Term};
 
@@ -417,7 +417,7 @@ pub(crate) fn escape_in(value: &Term, e: &Env) -> Expanded<Term> {
 /// Like `quote`, also escaping nested project structs that define no
 /// custom `__escape__/1`.
 pub(crate) fn quote_in(value: &Term, e: &Env) -> Expanded<Term> {
-    quote_term(value, Some(e))
+    quoted::quote_term(value, Some(e), false)
 }
 
 fn generated(quoted: Term) -> Expanded<Term> {
@@ -432,128 +432,7 @@ fn generated(quoted: Term) -> Expanded<Term> {
 
 /// `do_escape/2`.
 pub fn quote(value: &Term) -> Expanded<Term> {
-    quote_term(value, None)
-}
-
-fn quote_term(value: &Term, env: Option<&Env>) -> Expanded<Term> {
-    if let Some(captured) = attr_value::escape_ext_fun(value) {
-        return Ok(captured);
-    }
-    let node = |name: &str, args: Vec<Term>| {
-        Term::call(Term::atom(name), Term::list(vec![]), Term::list(args))
-    };
-    Ok(match value {
-        Term::Tuple(items) if items.len() == 2 => Term::tuple(vec![
-            quote_term(&items[0], env)?,
-            quote_term(&items[1], env)?,
-        ]),
-        Term::Tuple(items) => node(
-            "{}",
-            items
-                .iter()
-                .map(|item| quote_term(item, env))
-                .collect::<Expanded<_>>()?,
-        ),
-        Term::BitBinary { bytes, bits } => {
-            let size = i64::from(*bits);
-            let total = (bytes.len() - 1) * 8 + usize::from(*bits);
-            let bit = |at: usize| (bytes[at / 8] >> (7 - at % 8)) & 1;
-            let leading =
-                (0..usize::from(*bits)).fold(0i64, |acc, at| (acc << 1) | i64::from(bit(at)));
-            let rest: Vec<u8> = (0..bytes.len() - 1)
-                .map(|byte| {
-                    (0..8).fold(0u8, |acc, at| {
-                        (acc << 1) | bit(usize::from(*bits) + byte * 8 + at)
-                    })
-                })
-                .collect();
-            debug_assert_eq!(usize::from(*bits) + rest.len() * 8, total);
-            let segment = |value: Term, spec: Term| node("::", vec![value, spec]);
-            node(
-                "<<>>",
-                vec![
-                    segment(Term::int(leading), node("size", vec![Term::int(size)])),
-                    segment(
-                        Term::Binary(rest),
-                        Term::Tuple(vec![
-                            Term::atom("binary"),
-                            Term::list(vec![]),
-                            Term::atom("nil"),
-                        ]),
-                    ),
-                ],
-            )
-        }
-        Term::Map(entries) => {
-            if let Some(Term::Atom(module)) = entries
-                .iter()
-                .find_map(|(key, value)| (meta::atom(key) == Some("__struct__")).then_some(value))
-                && module != "Elixir.Range"
-            {
-                let ordinary = matches!(
-                    module.as_str(),
-                    "Elixir.MapSet"
-                        | "Elixir.URI"
-                        | "Elixir.Version"
-                        | "Elixir.Date"
-                        | "Elixir.Time"
-                        | "Elixir.NaiveDateTime"
-                        | "Elixir.DateTime"
-                        | "Elixir.Duration"
-                ) || env.is_some_and(|e| {
-                    matches!(e.loaded.get(module), Some(Some(exports)) if !exports
-                        .iter()
-                        .any(|(name, arity)| name == "__escape__" && *arity == 1))
-                        || (e.module.as_deref() == Some(module.as_str())
-                            && !e
-                                .defined
-                                .borrow()
-                                .contains_key(&("__escape__".to_owned(), 1)))
-                });
-                if !ordinary {
-                    return unsupported(
-                        "an attribute whose value is a struct, which may escape itself",
-                    );
-                }
-            }
-            let mut pairs = entries
-                .iter()
-                .map(|(key, value)| {
-                    let pair = Value::tuple(vec![held(key)?, held(value)?]);
-                    Ok((pair, key, value))
-                })
-                .collect::<Expanded<Vec<_>>>()?;
-            pairs.sort_by(|(a, ..), (b, ..)| compare(a, b));
-            let pairs = pairs
-                .into_iter()
-                .map(|(_, key, value)| {
-                    Ok(Term::tuple(vec![
-                        quote_term(key, env)?,
-                        quote_term(value, env)?,
-                    ]))
-                })
-                .collect::<Expanded<Vec<_>>>()?;
-            node("%{}", pairs)
-        }
-        Term::List { items, tail } => {
-            let mut quoted = items
-                .iter()
-                .map(|item| quote_term(item, env))
-                .collect::<Expanded<Vec<_>>>()?;
-            if let Some(tail) = tail {
-                let last = quoted.pop().unwrap_or_else(|| Term::list(vec![]));
-                quoted.push(node("|", vec![last, quote_term(tail, env)?]));
-            }
-            Term::list(quoted)
-        }
-        other => other.clone(),
-    })
-}
-
-/// A term the escape compares, as the evaluator holds it.
-fn held(term: &Term) -> Expanded<Value> {
-    Value::from_term(term)
-        .ok_or_else(|| crate::Stop::Unsupported("a term the evaluator cannot hold".into()))
+    quoted::quote_term(value, None, false)
 }
 
 /// `linify_with_context_counter/3` for an escaped value, which holds no
