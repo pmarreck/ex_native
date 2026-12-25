@@ -55,7 +55,7 @@ pub enum OptionValue {
 
 impl OptionValue {
     /// The value as an atom, unless it is a number or a pair.
-    pub fn atom(self) -> &'static str {
+    pub fn option_atom(self) -> &'static str {
         match self {
             Self::Atom(name) => name,
             Self::Flag(true) => "true",
@@ -76,7 +76,7 @@ impl OptionValue {
 }
 
 impl OptionName {
-    pub fn atom(self) -> &'static str {
+    pub fn option_atom(self) -> &'static str {
         match self {
             Self::Active => "active",
             Self::Mode => "mode",
@@ -108,7 +108,7 @@ pub fn get(
     Ok(socket.with_options(|options, system| {
         let found = names
             .iter()
-            .filter_map(|&name| Some((name.atom(), options.get(name, system)?)));
+            .filter_map(|&name| Some((name.option_atom(), options.get(name, system)?)));
         found.collect()
     }))
 }

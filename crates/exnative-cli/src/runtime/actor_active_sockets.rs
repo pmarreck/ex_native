@@ -19,7 +19,7 @@ impl<S: ActiveSocket, M> Copy for SocketMessages<S, M> {}
 impl<S: ActiveSocket, M: Send + 'static> SocketMessages<S, M> {
     fn owner(self, endpoint: &Pid<M>) -> super::socket_runtime::Owner<S, S::Event> {
         let endpoint = endpoint.clone();
-        Box::new(move |socket, event| endpoint.post((self.message)(socket, event)))
+        Box::new(move |socket, event| endpoint.post_message((self.message)(socket, event)))
     }
 
     /// Whether OTP moves a message along when the socket changes hands.
@@ -102,7 +102,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default> Actor<M, R, D> {
                 {
                     has_ended |= messages.is_end(&message, socket);
                     if let Some(receiver) = receiver {
-                        receiver.post(message);
+                        receiver.post_message(message);
                     }
                 }
                 (!has_ended).then_some(active)

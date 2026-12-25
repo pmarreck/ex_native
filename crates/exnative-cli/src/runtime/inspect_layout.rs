@@ -9,7 +9,7 @@ enum SectionStyle {
 }
 
 impl SectionStyle {
-    fn color(self) -> InspectColor {
+    fn section_color(self) -> InspectColor {
         match self {
             Self::Flexible => InspectColor::Tuple,
             Self::Strict => InspectColor::Map,

@@ -77,7 +77,7 @@ impl KeyEncoding {
         self.0.push(KEY_NIL);
     }
 
-    fn map(&mut self, mut entries: Vec<(Vec<u8>, Vec<u8>)>) {
+    fn encode_map(&mut self, mut entries: Vec<(Vec<u8>, Vec<u8>)>) {
         // Keep the exact identity independent of the table's map iteration order.
         entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
         self.0.push(KEY_MAP);
@@ -89,18 +89,18 @@ impl KeyEncoding {
     }
 
     fn local_pid(&mut self, runtime: u64, process: u64) {
-        self.identity(KEY_LOCAL_PID, [runtime, process]);
+        self.identity_words(KEY_LOCAL_PID, [runtime, process]);
     }
 
     fn actor_reference(&mut self, identity: [u64; 2]) {
-        self.identity(KEY_ACTOR_REFERENCE, identity);
+        self.identity_words(KEY_ACTOR_REFERENCE, identity);
     }
 
     fn compiled_pattern_reference(&mut self, identity: u64) {
-        self.identity(KEY_COMPILED_PATTERN_REFERENCE, [0, identity]);
+        self.identity_words(KEY_COMPILED_PATTERN_REFERENCE, [0, identity]);
     }
 
-    fn identity(&mut self, tag: u8, words: [u64; 2]) {
+    fn identity_words(&mut self, tag: u8, words: [u64; 2]) {
         self.0.push(tag);
         for word in words {
             self.0.extend_from_slice(&word.to_le_bytes());

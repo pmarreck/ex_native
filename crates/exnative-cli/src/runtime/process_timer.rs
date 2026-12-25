@@ -191,7 +191,9 @@ impl<M, R: ExitReason> ActorTasks<M, R> {
             if let Some(reply) = request.reply
                 && let Some(caller) = self.endpoints.get(&request.caller.process)
             {
-                caller.endpoint.post(reply(request.reference, remaining));
+                caller
+                    .endpoint
+                    .post_message(reply(request.reference, remaining));
             }
         }
         retired
@@ -208,7 +210,7 @@ fn deliver_timer<M, R: ExitReason>(system: &ActorSystem<M, R>, reference: ActorR
         TimerRecipient::Name(name) => tasks.names.get(name).copied(),
     };
     if let Some(process) = recipient.and_then(|pid| tasks.endpoints.get(&pid.process)) {
-        process.endpoint.post(timer.message);
+        process.endpoint.post_message(timer.message);
     } else {
         drop(tasks);
         drop(timer.message);

@@ -19,7 +19,9 @@ pub(super) fn emit_server(rust: &mut String, repr: Representation<'_>) {
         "impl ActorExitReason {{ fn exit_text(&self) -> String {{ {text} }} }}"
     )
     .unwrap();
-    rust.push_str("impl MatchExceptionTerm { fn exit_text(&self) -> String { match *self {\n");
+    rust.push_str(
+        "impl MatchExceptionTerm { fn match_exit_text(&self) -> String { match *self {\n",
+    );
     for (index, &ty) in repr.match_exception_terms.iter().enumerate() {
         let text = describe("_term", ty, repr);
         writeln!(rust, "    Self::V{index}(ref _term) => {text},").unwrap();

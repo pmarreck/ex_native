@@ -84,7 +84,7 @@ fn append(random: &mut Random, depth: u64, term: &mut KeyEncoding) {
                 append(random, depth - 1, &mut value);
                 entries.insert(key.0, value.0);
             }
-            term.map(entries.into_iter().collect());
+            term.encode_map(entries.into_iter().collect());
         }
     }
 }
@@ -131,8 +131,8 @@ fn classes_have_the_order_of_erlang() {
         encoded(|term| term.external_function("m", "f", 1)),
         encoded(|term| term.local_pid(1, 1)),
         encoded(|term| term.tuple(0)),
-        encoded(|term| term.map(Vec::new())),
-        encoded(|term| term.map(vec![(one(), one())])),
+        encoded(|term| term.encode_map(Vec::new())),
+        encoded(|term| term.encode_map(vec![(one(), one())])),
         encoded(|term| term.nil()),
         encoded(|term| {
             term.cons();

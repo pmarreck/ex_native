@@ -234,7 +234,7 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
             let terminal = append("&value.1", *terminal, representation);
             format!("for item in value.0.iter() {{ encoding.cons(); {item} }} {terminal}")
         }
-        Shape::Map(None, _) => "let _ = value; encoding.map(Vec::new());".into(),
+        Shape::Map(None, _) => "let _ = value; encoding.encode_map(Vec::new());".into(),
         Shape::Map(Some((key, item)), _) => {
             let key = append("key", *key, representation);
             let item = append("item", *item, representation);
@@ -244,7 +244,7 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
                     let item = {{ let mut bytes = KeyEncoding::default(); let encoding = &mut bytes; {item} bytes.0 }};
                     (key, item)
                 }}).collect();
-                encoding.map(entries);"
+                encoding.encode_map(entries);"
             )
         }
         Shape::Function {

@@ -25,7 +25,7 @@ struct ConfiguredMonitor<M, R> {
 }
 
 impl<M, R> ConfiguredMonitor<M, R> {
-    fn post(self, endpoint: &Pid<M>, reference: ActorReference, pid: Option<ActorId>, reason: R) {
+    fn post_configured(self, endpoint: &Pid<M>, reference: ActorReference, pid: Option<ActorId>, reason: R) {
         let value = (self.notify)(reference, pid, reason);
         endpoint.enqueue(|accepted| Message {
             accepted,
@@ -97,7 +97,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 kind,
             });
         } else {
-            configured.post(&self.endpoint, reference, subject, R::atom("noproc"));
+            configured.post_configured(&self.endpoint, reference, subject, R::atom("noproc"));
         }
         Ok(reference)
     }

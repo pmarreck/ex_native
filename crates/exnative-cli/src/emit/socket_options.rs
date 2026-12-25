@@ -45,7 +45,7 @@ pub(super) fn emit<'a>(
         }
         if let Some(ty) = found.linger {
             let seconds = inet::integer("_seconds", representation);
-            let atom = "socket_runtime::OptionValue::Flag(_lingers).atom()";
+            let atom = "socket_runtime::OptionValue::Flag(_lingers).option_atom()";
             let value = format!("ExnShared::new(({atom}, {seconds}))");
             let linger = pair(&value, ty);
             write!(
@@ -57,7 +57,7 @@ pub(super) fn emit<'a>(
         let atom = found
             .atom
             .map_or("unreachable!(\"validated option value\")".into(), |ty| {
-                pair("_value.atom()", ty)
+                pair("_value.option_atom()", ty)
             });
         let list = format!(
             "List::from_values(_found.into_iter().map(|(_name, _value)| match _value {{ \

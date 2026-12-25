@@ -209,7 +209,7 @@ impl<'s> EtsMatchExpr<'s> {
                 for (key, value) in fields {
                     entries.insert(eval(key)?.into_owned(), eval(value)?.into_owned());
                 }
-                encoding.map(entries.into_iter().collect());
+                encoding.encode_map(entries.into_iter().collect());
             }
             Self::Call(function, args) => {
                 // A failed guard rejects the row. A failed body operation

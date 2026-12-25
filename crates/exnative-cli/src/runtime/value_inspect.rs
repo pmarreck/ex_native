@@ -208,7 +208,7 @@ impl ValueInspection {
 
     fn begin(&mut self, open: &str, style: SectionStyle) {
         let start = self.text.len();
-        self.colored_text(open, style.color());
+        self.colored_text(open, style.section_color());
         if let Some(layout) = &mut self.layout {
             layout.begin(style, start, self.text.len());
         }
@@ -216,7 +216,7 @@ impl ValueInspection {
 
     fn end(&mut self, close: &str, style: SectionStyle) {
         let start = self.text.len();
-        self.colored_text(close, style.color());
+        self.colored_text(close, style.section_color());
         if let Some(layout) = &mut self.layout {
             layout.end(start, self.text.len());
         }
@@ -288,7 +288,7 @@ impl ValueInspection {
             return;
         }
         self.begin(open, style);
-        self.items(items, style.color(), render);
+        self.items(items, style.section_color(), render);
         self.end(close, style);
     }
 

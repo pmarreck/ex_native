@@ -503,14 +503,14 @@ enum MonitorNotification<M, R> {
 }
 
 impl<M, R> Monitor<M, R> {
-    fn post(self, endpoint: &Pid<M>, reason: R) {
+    fn post_down(self, endpoint: &Pid<M>, reason: R) {
         match self.notification {
             MonitorNotification::Standard(notify) => {
-                endpoint.post(notify(self.reference, self.subject, reason));
+                endpoint.post_message(notify(self.reference, self.subject, reason));
             }
             #[cfg(feature = "actor-aliases")]
             MonitorNotification::Configured(configured) => {
-                configured.post(endpoint, self.reference, Some(self.subject), reason);
+                configured.post_configured(endpoint, self.reference, Some(self.subject), reason);
             }
         }
     }
@@ -590,7 +590,7 @@ impl<M, R: ExitReason> ProcessRecord<M, R> {
         let fatal = if explicit && reason.atom_name() == Some("kill") {
             Some(R::atom("killed"))
         } else if self.trap_exit {
-            self.endpoint.post(message(sender, reason));
+            self.endpoint.post_message(message(sender, reason));
             None
         } else if reason.atom_name() != Some("normal") || self_exit {
             Some(reason)
@@ -1070,7 +1070,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 kind,
             });
             if let Some(request) = request {
-                tasks.endpoints[&pid.process].endpoint.post(request);
+                tasks.endpoints[&pid.process].endpoint.post_message(request);
             }
         } else if request.is_some() {
             // No request was delivered. A stop requesting :noproc must
@@ -1078,7 +1078,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             return Ok(None);
         } else {
             self.endpoint
-                .post(message(reference, pid, R::atom("noproc")));
+                .post_message(message(reference, pid, R::atom("noproc")));
         }
         Ok(Some(reference))
     }
@@ -1149,7 +1149,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             .is_some_and(|monitor| monitor.observer == caller && monitor.kind == MonitorKind::Call)
         {
             tasks.remove_monitor(reference.value);
-            tasks.endpoints[&caller.process].endpoint.post(reply);
+            tasks.endpoints[&caller.process].endpoint.post_message(reply);
         }
     }
 
@@ -1225,7 +1225,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             .get(&recipient.process)
             .map(|record| record.endpoint.clone());
         if let Some(endpoint) = endpoint {
-            endpoint.post(value);
+            endpoint.post_message(value);
         }
     }
 
@@ -1310,7 +1310,7 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             {
                 // A demonitor that follows this registry update can flush the
                 // notification that has just been posted.
-                monitor.post(&observer.endpoint, reason.clone());
+                monitor.post_down(&observer.endpoint, reason.clone());
             }
         }
         if self.child {
@@ -1594,7 +1594,7 @@ impl<M> Pid<M> {
         self.id
     }
 
-    pub fn post(&self, value: M) {
+    pub fn post_message(&self, value: M) {
         self.enqueue(|accepted| Message::ordinary(accepted, value));
     }
 

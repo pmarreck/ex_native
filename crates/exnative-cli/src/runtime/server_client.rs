@@ -5,7 +5,7 @@ impl crate::RuntimeError {
         let mut text = match self.source_error() {
             Self::Exited(reason) => format!("** (stop) {}", reason.exit_text()),
             Self::Erlang(reason) => format!("** (stop) {reason}"),
-            Self::TypedErlang(reason) => format!("** (stop) {}", reason.exit_text()),
+            Self::TypedErlang(reason) => format!("** (stop) {}", reason.match_exit_text()),
             Self::ErlangAtom { reason, function } => match Self::normalize_atom(reason, function) {
                 Some(error) => error.to_string(),
                 None => format!("** (stop) {}", crate::exit_atom_text(reason)),
