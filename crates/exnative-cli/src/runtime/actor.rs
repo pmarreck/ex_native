@@ -796,7 +796,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
     }
 
-    pub fn dictionary(&self) -> &D {
+    pub fn own_dictionary(&self) -> &D {
         &self.dictionary
     }
 
@@ -962,7 +962,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
     }
 
-    pub(super) fn fail_application(&self, failure: &'static str, app: &'static str, reason: R) {
+    pub(super) fn report_application_failure(&self, failure: &'static str, app: &'static str, reason: R) {
         self.system
             .tasks
             .lock()
@@ -997,7 +997,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
     }
 
-    pub fn trap_exit(&self, enabled: bool) -> bool {
+    pub fn set_trap_exit(&self, enabled: bool) -> bool {
         let mut tasks = self.system.tasks.lock().unwrap();
         let actor = tasks
             .endpoints
@@ -1462,7 +1462,7 @@ enum SpawnMode<M, R> {
     },
 }
 
-pub async fn wait(milliseconds: Option<u64>) {
+pub async fn wait_milliseconds(milliseconds: Option<u64>) {
     match milliseconds {
         Some(0) => {}
         Some(value) => tokio::time::sleep(std::time::Duration::from_millis(value)).await,
@@ -1514,7 +1514,7 @@ impl ActorReference {
         Self { runtime, value }
     }
 
-    pub fn identity(self) -> [u64; 2] {
+    pub fn reference_identity(self) -> [u64; 2] {
         [self.runtime, self.value]
     }
 }
@@ -1586,14 +1586,6 @@ impl Deadline {
 impl<M> Pid<M> {
     pub fn id(&self) -> ActorId {
         self.id
-    }
-
-    pub fn send(&self, value: M) -> M
-    where
-        M: Clone,
-    {
-        self.enqueue(|accepted| Message::ordinary(accepted, value.clone()));
-        value
     }
 
     pub fn post(&self, value: M) {

@@ -363,7 +363,7 @@ pub async fn multi_call<M: Clone, V, R: ExitReason, D: Default>(
         {
             match caller.monitor_call(pid, protocol.down, &request) {
                 Ok(Some(reference)) => {
-                    pending.insert(reference.identity(), (reference, slots.len()));
+                    pending.insert(reference.reference_identity(), (reference, slots.len()));
                 }
                 Ok(None) => (),
                 Err(error) => {
@@ -377,11 +377,11 @@ pub async fn multi_call<M: Clone, V, R: ExitReason, D: Default>(
     while failed.is_none() && !pending.is_empty() {
         let outcome = caller.receive(deadline, |message| {
             let reference = tag(message)?;
-            let (_, index) = *pending.get(&reference.identity())?;
+            let (_, index) = *pending.get(&reference.reference_identity())?;
             Some((index, reference, (protocol.select)(message, reference)?))
         }).await;
         let Some((index, reference, response)) = outcome else { break };
-        pending.remove(&reference.identity());
+        pending.remove(&reference.reference_identity());
         caller.demonitor(reference);
         if let Call::Reply(value) = response {
             slots[index].1 = Some(value);
@@ -396,7 +396,7 @@ pub async fn multi_call<M: Clone, V, R: ExitReason, D: Default>(
         loop {
             let mut removed = false;
             caller.flush_monitor(|message| {
-                removed = tag(message).is_some_and(|r| pending.contains_key(&r.identity()));
+                removed = tag(message).is_some_and(|r| pending.contains_key(&r.reference_identity()));
                 removed
             });
             if !removed { break; }

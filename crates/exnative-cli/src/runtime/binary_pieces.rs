@@ -168,7 +168,7 @@ impl BinaryPieces {
 
 impl Binary {
     #[inline]
-    fn pieces(&self) -> Option<&BinaryPieces> {
+    fn shared_pieces(&self) -> Option<&BinaryPieces> {
         match self {
             Self::Slice(slice) => slice.pieces.as_ref(),
             _ => None,
@@ -201,7 +201,7 @@ impl Binary {
             slice.len = pieces.byte_length();
             return self;
         }
-        let mut pieces = match self.pieces() {
+        let mut pieces = match self.shared_pieces() {
             Some(old) if old.flat.get().is_none() => BinaryPieces {
                 pieces: old.pieces.clone(),
                 skipped: old.skipped,

@@ -4781,7 +4781,7 @@ fn expression<'a>(
                 representation.record_call(rust, "erlang", "process_flag", 2);
                 rust.push_str("; _value }");
             }
-            rust.push_str(" { \"true\" => true, \"false\" => false, _ => return Err(RuntimeError::InvalidTrapExit) }; if _actor.trap_exit(_trap) { \"true\" } else { \"false\" } }");
+            rust.push_str(" { \"true\" => true, \"false\" => false, _ => return Err(RuntimeError::InvalidTrapExit) }; if _actor.set_trap_exit(_trap) { \"true\" } else { \"false\" } }");
         }
         ExprKind::ActorExitSignal {
             pid,
@@ -4943,7 +4943,7 @@ fn expression<'a>(
             expression(timeout, indices, rust, line, mappings, representation);
             let delay = actor_delay("_timeout", timeout.ty, representation);
             let delay = actor_sourced_delay(&format!("({delay})"), expr, representation);
-            write!(rust, "; actor_runtime::wait({delay}?).await; ").unwrap();
+            write!(rust, "; actor_runtime::wait_milliseconds({delay}?).await; ").unwrap();
             if representation.record_calls {
                 rust.push_str("_actor.record_call(actor_runtime::SavedCall::Timeout); ");
             }
@@ -10596,7 +10596,7 @@ fn list_sequence(
                     "_seen.insert((item.runtime, item.process))".into()
                 }
                 _ if matches!(shapes.get(element), Some(Shape::ActorReference)) => {
-                    "_seen.insert(item.identity())".into()
+                    "_seen.insert(item.reference_identity())".into()
                 }
                 _ => format!("_seen.insert({})", map_keys::identity("&item", element, representation)),
             };

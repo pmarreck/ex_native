@@ -112,7 +112,7 @@ impl Binary {
             return Self::Literal(&bytes[start / 8..start / 8 + len]);
         }
         if start.is_multiple_of(8)
-            && let Some(pieces) = self.pieces()
+            && let Some(pieces) = self.shared_pieces()
         {
             return pieces.slice(start / 8, len);
         }
@@ -247,7 +247,7 @@ impl BitView<'_> {
         let len = (position % 8 + width).div_ceil(8);
         let pieces = self
             .backing
-            .pieces()
+            .shared_pieces()
             .expect("other values have all their bytes in the view");
         bytes[..len].copy_from_slice(&pieces.copy(position / 8, len));
         read(BitView {

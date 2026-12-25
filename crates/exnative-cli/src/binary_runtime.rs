@@ -40,7 +40,7 @@ fn append(value: Binary, more: &[u8]) -> Binary {
 /// A place in the value, often where one piece ends and the next one starts.
 fn place(value: &Binary, random: &mut Random) -> usize {
     let len = value.byte_length();
-    match value.pieces() {
+    match value.shared_pieces() {
         Some(pieces) if random.below(3) > 0 => {
             let piece = &pieces.pieces[random.below(pieces.pieces.len())];
             (piece.end - pieces.skipped)
@@ -54,13 +54,13 @@ fn place(value: &Binary, random: &mut Random) -> usize {
 /// Checks the rules of the representation, and all bytes without joining them.
 fn check(value: &Binary, wanted: &[u8]) {
     assert_eq!(value.byte_length(), wanted.len());
-    let Some(pieces) = value.pieces() else {
+    let Some(pieces) = value.shared_pieces() else {
         assert!(value.as_bytes() == wanted);
         return;
     };
     let mut end = pieces.skipped;
     for piece in &pieces.pieces {
-        assert!(piece.bytes.byte_length() > 0 && piece.bytes.pieces().is_none());
+        assert!(piece.bytes.byte_length() > 0 && piece.bytes.shared_pieces().is_none());
         end += piece.bytes.byte_length();
         assert_eq!(piece.end, end);
     }
@@ -163,7 +163,11 @@ fn values_in_pieces_agree_with_plain_vectors() {
                 continue;
             }
             check_reads(&value, &wanted, &mut random);
-            in_pieces += usize::from(value.pieces().is_some_and(|pieces| pieces.pieces.len() > 2));
+            in_pieces += usize::from(
+                value
+                    .shared_pieces()
+                    .is_some_and(|pieces| pieces.pieces.len() > 2),
+            );
             versions.push((value, wanted));
             if versions.len() > 12 {
                 versions.remove(0);
@@ -189,7 +193,9 @@ fn a_shared_value_grows_in_few_pieces() {
     for _ in 0..20_000 {
         let old = value.clone();
         value = append(value, &[2; 100]);
-        let pieces = value.pieces().map_or(&[][..], |pieces| &pieces.pieces);
+        let pieces = value
+            .shared_pieces()
+            .map_or(&[][..], |pieces| &pieces.pieces);
         assert!(pieces.len() <= 16, "{} pieces", pieces.len());
         new_bytes += pieces
             .last()

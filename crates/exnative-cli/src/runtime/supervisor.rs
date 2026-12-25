@@ -167,7 +167,7 @@ async fn run<M, R, D>(
     R: ExitReason,
     D: Default + Send + Sync + 'static,
 {
-    actor.trap_exit(true);
+    actor.set_trap_exit(true);
     if let Some(name) = name
         && let Err(error) = actor.register_server(name)
     {

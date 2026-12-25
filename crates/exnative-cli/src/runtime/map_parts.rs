@@ -171,7 +171,7 @@ impl<K, V> Parts<K, V> {
     }
 
     #[inline(never)]
-    fn get<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
+    fn part<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
     {

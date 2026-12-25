@@ -65,7 +65,7 @@ impl Binary {
         if let Some(view) = self.buffer_slice(offset, len) {
             return view;
         }
-        if let Some(pieces) = self.pieces() {
+        if let Some(pieces) = self.shared_pieces() {
             return pieces.slice(offset, len);
         }
         let (source, start) = match self {

@@ -291,7 +291,7 @@ impl<K, V> Map<K, V> {
                 return Some(value);
             }
         }
-        self.parts.as_ref()?.get(key)
+        self.parts.as_ref()?.part(key)
     }
 
     #[inline(never)]

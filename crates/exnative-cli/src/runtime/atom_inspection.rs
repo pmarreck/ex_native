@@ -1,7 +1,7 @@
 mod atom_inspection {
     use super::quoted_text;
 
-    pub(super) fn literal(atom: &str) -> String {
+    pub(super) fn inspect_atom(atom: &str) -> String {
         match atom {
             "false" | "nil" | "true" => atom.into(),
             _ => match spelling(atom) {
@@ -17,14 +17,14 @@ mod atom_inspection {
         }
     }
 
-    pub(super) fn key(atom: &str) -> String {
+    pub(super) fn atom_key(atom: &str) -> String {
         match spelling(atom) {
             Spelling::Alias | Spelling::Quoted | Spelling::QuotedOperator => quoted_text(atom),
             Spelling::Identifier | Spelling::Operator | Spelling::LiteralOnly => atom.into(),
         }
     }
 
-    pub(super) fn function(atom: &str) -> String {
+    pub(super) fn atom_function_name(atom: &str) -> String {
         match spelling(atom) {
             Spelling::Identifier | Spelling::Operator | Spelling::QuotedOperator => atom.into(),
             Spelling::Alias | Spelling::LiteralOnly | Spelling::Quoted => quoted_text(atom),
@@ -118,6 +118,6 @@ mod atom_inspection {
     }
 }
 
-use atom_inspection::function as atom_function_name;
-use atom_inspection::key as atom_key;
-use atom_inspection::literal as inspect_atom;
+use atom_inspection::atom_function_name;
+use atom_inspection::atom_key;
+use atom_inspection::inspect_atom;

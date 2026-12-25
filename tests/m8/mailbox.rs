@@ -9,7 +9,7 @@ mod ets;
 #[cfg(test)]
 mod tests {
     use super::actor::{
-        Actor, ActorId, ActorReference, Deadline, Inbox, run_actors, run_root, wait,
+        Actor, ActorId, ActorReference, Deadline, Inbox, run_actors, run_root, wait_milliseconds,
     };
     use std::future::{Future, poll_fn};
     use std::pin::pin;
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn unlink_racing_with_exit_delivers_at_most_one_signal() {
         run_actors(|root| async move {
-            assert!(!root.trap_exit(true));
+            assert!(!root.set_trap_exit(true));
             tokio::time::timeout(Duration::from_secs(10), async {
                 for _ in 0..64 {
                     let gate = Arc::new(tokio::sync::Barrier::new(2));
@@ -345,9 +345,9 @@ mod tests {
     #[test]
     fn actor_wait_uses_monotonic_time_and_keeps_an_infinite_wait_pending() {
         run(async {
-            let mut immediate = pin!(wait(Some(0)));
-            let mut finite = pin!(wait(Some(5)));
-            let mut infinite = pin!(wait(None));
+            let mut immediate = pin!(wait_milliseconds(Some(0)));
+            let mut finite = pin!(wait_milliseconds(Some(5)));
+            let mut infinite = pin!(wait_milliseconds(None));
             poll_fn(|cx| {
                 assert!(immediate.as_mut().poll(cx).is_ready());
                 assert!(finite.as_mut().poll(cx).is_pending());
@@ -379,7 +379,7 @@ mod tests {
                 process: 1,
             });
             for value in ["keep-first", "second-clause", "first-clause", "keep-last"] {
-                assert_eq!(pid.send(value), value);
+                pid.post(value);
             }
             assert_eq!(
                 inbox

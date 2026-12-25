@@ -256,7 +256,7 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
             id.name, id.arity
         ),
         Shape::ActorPid => "encoding.local_pid(value.runtime, value.process);".into(),
-        Shape::ActorReference => "encoding.actor_reference(value.identity());".into(),
+        Shape::ActorReference => "encoding.actor_reference(value.reference_identity());".into(),
         Shape::BinaryPatternReference => {
             "encoding.compiled_pattern_reference(value.identity());".into()
         }

@@ -113,12 +113,12 @@ fn missing_call_targets_do_not_publish_monitor_messages() {
 #[test]
 fn cancel_start_interrupts_a_trapping_child_outside_receive() {
     run_actors(|caller: Actor<&'static str>| async move {
-        caller.trap_exit(true);
+        caller.set_trap_exit(true);
         let (entered, started) = tokio::sync::oneshot::channel();
         let (pid, completed) = caller
             .spawn_confirmed(
                 move |child| async move {
-                    child.trap_exit(true);
+                    child.set_trap_exit(true);
                     assert!(child.register_server("initializing").is_ok());
                     entered.send(()).unwrap();
                     std::future::pending::<()>().await;

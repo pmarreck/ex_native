@@ -364,7 +364,7 @@ pub(super) fn dictionary<'a>(
             (DictAction::Read, _) => "clone()".into(),
             (DictAction::Store(_), None) => unreachable!("a dictionary write has a value"),
         };
-        write!(rust, "; let _env_old = _actor.dictionary().cell_{cell}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).{operation};").unwrap();
+        write!(rust, "; let _env_old = _actor.own_dictionary().cell_{cell}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).{operation};").unwrap();
     } else {
         write!(rust, "; let _env_old = exn_env_read_{cell}()?;").unwrap();
         if let Some(stored) = stored {

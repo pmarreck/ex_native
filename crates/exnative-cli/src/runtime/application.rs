@@ -375,7 +375,7 @@ impl<R: ExitReason> Applications<R> {
                 ApplicationMode::Permanent => true,
             };
             if fatal {
-                actor.fail_application("application_start_failure", app, error.reason.clone());
+                actor.report_application_failure("application_start_failure", app, error.reason.clone());
             }
         }
         Ok(Err(failure))
@@ -433,7 +433,7 @@ where
                 let _ = ready.send(Err(StartError::rejected(R::atom("noproc"))));
                 return;
             }
-            master.trap_exit(true);
+            master.set_trap_exit(true);
             let Started { root, prepare } = match (tree.start)(&master).await {
                 Ok(Some(started)) if started.root != master.pid() => started,
                 result => {
@@ -454,7 +454,7 @@ where
                     .await
                     .unwrap_or_else(|| R::atom("noproc"));
                 if mode.stops_runtime(&early) {
-                    master.fail_application("application_terminated", app, early);
+                    master.report_application_failure("application_terminated", app, early);
                 }
                 let _ = ready.send(Ok(root));
                 if let Some(prepare) = prepare
