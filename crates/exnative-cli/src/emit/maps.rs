@@ -272,7 +272,7 @@ pub(super) fn maps<'a>(
                             );
                             let remove = map_key_call(
                                 "crate::ExnShared::make_mut(&mut _layout)",
-                                "remove",
+                                "remove_key",
                                 "&_key",
                                 key,
                                 domain,
@@ -356,7 +356,7 @@ pub(super) fn maps<'a>(
                         map_key_call("_layout", "get", "&_key", key, domain, representation);
                     let remove = map_key_call(
                         "crate::ExnShared::make_mut(&mut _layout)",
-                        "remove",
+                        "remove_key",
                         "&_key",
                         key,
                         domain,

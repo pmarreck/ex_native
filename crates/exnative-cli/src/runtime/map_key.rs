@@ -363,8 +363,8 @@ impl<K: Clone, V: Clone> EncodedKeyMap<K, V> {
         self.entries.get(key).map(|(_, value)| value)
     }
 
-    fn get_mut(&mut self, key: &EncodedKey) -> Option<&mut V> {
-        self.entries.get_mut(key).map(|(_, value)| value)
+    fn value_mut(&mut self, key: &EncodedKey) -> Option<&mut V> {
+        self.entries.value_mut(key).map(|(_, value)| value)
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
@@ -374,7 +374,7 @@ impl<K: Clone, V: Clone> EncodedKeyMap<K, V> {
             .map(|(_, value)| value)
     }
 
-    fn remove(&mut self, key: &EncodedKey) -> Option<V> {
-        self.entries.remove(key).map(|(_, value)| value)
+    fn remove_key(&mut self, key: &EncodedKey) -> Option<V> {
+        self.entries.remove_key(key).map(|(_, value)| value)
     }
 }

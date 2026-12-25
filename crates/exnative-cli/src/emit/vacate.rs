@@ -32,7 +32,7 @@ fn code(vacated: &Vacated, representation: Representation<'_>) -> Option<String>
             let key = format!("&{name:?}");
             let entry = equality::map_key_call(
                 "_fields",
-                "get_mut",
+                "value_mut",
                 &key,
                 Type::ATOM,
                 domain,

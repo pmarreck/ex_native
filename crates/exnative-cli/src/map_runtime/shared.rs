@@ -77,7 +77,7 @@ fn change(
     let value = format!("value {}", random.below(1000));
     match random.below(10) {
         0 => {
-            let stored = map.get_mut(&key);
+            let stored = map.value_mut(&key);
             assert_eq!(stored.is_some(), held.is_some());
             if let (Some(stored), Some(at)) = (stored, held) {
                 stored.push('!');
@@ -96,7 +96,7 @@ fn change(
                 }
             }
         }
-        _ => assert_eq!(map.remove(&key), held.map(|at| wanted.remove(at).1)),
+        _ => assert_eq!(map.remove_key(&key), held.map(|at| wanted.remove(at).1)),
     }
 }
 
@@ -183,7 +183,7 @@ fn growth_or_removals_pay_for_another_whole_copy() {
     assert!(grown.clone().parts.is_some());
     let mut shrunk = large(1000).clone();
     for key in 0..501 {
-        shrunk.remove(&key);
+        shrunk.remove_key(&key);
     }
     assert!(shrunk.clone().parts.is_none());
     assert!(shrunk.clone().parts.is_some());
@@ -265,7 +265,7 @@ fn a_change_copies_a_logarithmic_number_of_nodes() {
             match change {
                 0 => assert!(new.insert(size, 0).is_none()),
                 1 => assert!(new.insert(size / 2, 0).is_some()),
-                _ => assert!(new.remove(&(size / 3)).is_some()),
+                _ => assert!(new.remove_key(&(size / 3)).is_some()),
             }
             let (Some(old), Some(new)) = (&old.parts, &new.parts) else {
                 panic!("both are in parts");
@@ -285,7 +285,7 @@ fn keys_that_are_gone_leave_no_nodes_behind() {
     let mut map = in_parts(200);
     for key in 200..20_000 {
         map.insert(key, key);
-        map.remove(&(key - 200));
+        map.remove_key(&(key - 200));
     }
     fn count(node: &Positions) -> usize {
         match node {

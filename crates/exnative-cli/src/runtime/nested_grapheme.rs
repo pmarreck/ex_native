@@ -22,7 +22,7 @@ impl<T: Clone> NestedGraphemeTail<T> {
         match self {
             Self::Proper(list) => match nested_codepoint(list.clone(), classify, integer, binary) {
                 NestedPoint::Proper(flat) => {
-                    let Some(RecursiveItem::Leaf(head)) = flat.first() else {
+                    let Some(RecursiveItem::Leaf(head)) = flat.first_item() else {
                         return Ok(None);
                     };
                     let point = decode(head).ok_or(NestedGraphemeFault::Integer {
@@ -45,7 +45,7 @@ impl<T: Clone> NestedGraphemeTail<T> {
                 }
             },
             Self::Dotted(heads, binary) => {
-                let head = heads.first().expect("dotted chardata has a head");
+                let head = heads.first_item().expect("dotted chardata has a head");
                 let point =
                     decode(head).ok_or(NestedGraphemeFault::Integer { continuation: true })?;
                 let tail = heads.drop_prefix(1).expect("read chardata head");
@@ -94,7 +94,7 @@ fn nested_latin1_tail<T: Clone>(
         pending: List::from_array([]),
     };
     loop {
-        match cursor.current.first().cloned() {
+        match cursor.current.first_item().cloned() {
             None if cursor.pending.len() == 0 => {
                 return Some(NestedGraphemeTail::Proper(cursor.current));
             }

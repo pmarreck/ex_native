@@ -45,7 +45,7 @@ fn replacing_a_value_keeps_the_key_position() {
     for size in [5usize, 40] {
         let mut map: Map<usize, usize> = (0..size).map(|n| (n, n)).collect();
         assert_eq!(map.insert(2, 99), Some(2));
-        *map.get_mut(&3).unwrap() = 77;
+        *map.value_mut(&3).unwrap() = 77;
         assert_eq!(keys(&map), (0..size).collect::<Vec<_>>());
         assert_eq!(map.get(&2), Some(&99));
         assert_eq!(map.get(&3), Some(&77));
@@ -57,9 +57,9 @@ fn replacing_a_value_keeps_the_key_position() {
 fn removal_keeps_the_order_of_the_rest_and_their_lookups() {
     for size in [5usize, 17, 40] {
         let mut map: Map<usize, usize> = (0..size).map(|n| (n, n * 10)).collect();
-        assert_eq!(map.remove(&1), Some(10));
-        assert_eq!(map.remove(&1), None);
-        assert_eq!(map.remove(&size), None);
+        assert_eq!(map.remove_key(&1), Some(10));
+        assert_eq!(map.remove_key(&1), None);
+        assert_eq!(map.remove_key(&size), None);
         let rest: Vec<_> = (0..size).filter(|&n| n != 1).collect();
         assert_eq!(keys(&map), rest);
         // Every later key moved down a position and is still found.
@@ -82,8 +82,8 @@ fn removal_from_an_indexed_map_keeps_the_array_and_index_until_compaction() {
     // Removing up to half the entries rebuilds nothing: the array keeps
     // its length and the index its table.
     for key in (0..size).step_by(2) {
-        assert_eq!(map.remove(&key), Some(key * 10));
-        assert_eq!(map.remove(&key), None);
+        assert_eq!(map.remove_key(&key), Some(key * 10));
+        assert_eq!(map.remove_key(&key), None);
     }
     assert_eq!(map.entries.len(), size);
     assert_eq!(map.index.as_ref().unwrap().index.slots.as_ptr(), slots);
@@ -100,10 +100,10 @@ fn removal_from_an_indexed_map_keeps_the_array_and_index_until_compaction() {
     assert_eq!(keys(&map).last(), Some(&4));
     assert_eq!(map.get(&4), Some(&44));
     // 32 tombstones and 33 live entries: one more removal compacts.
-    assert_eq!(map.remove(&1), Some(10));
+    assert_eq!(map.remove_key(&1), Some(10));
     assert_eq!(map.entries.len(), map.len());
     assert!(map.entries.iter().all(Option::is_some));
-    assert_eq!(map.remove(&4), Some(44));
+    assert_eq!(map.remove_key(&4), Some(44));
     assert_eq!(map.entries.len(), map.len() + 1);
     let rest: Vec<_> = (5..size).step_by(2).chain([3]).collect();
     let mut sorted = keys(&map);
@@ -123,7 +123,7 @@ fn tombstones_never_outnumber_live_entries() {
         // Scrambled removal order, so compactions happen at many shapes.
         let order: Vec<usize> = (0..size).map(|n| (n * 7919) % size).collect();
         for (removed, &key) in order.iter().enumerate() {
-            assert_eq!(map.remove(&key), Some(key), "size {size}");
+            assert_eq!(map.remove_key(&key), Some(key), "size {size}");
             assert_eq!(map.len(), size - removed - 1);
             let tombstones = map.entries.iter().filter(|entry| entry.is_none()).count();
             assert!(
@@ -208,7 +208,7 @@ fn exact_hash_collisions_do_not_replace_distinct_keys() {
     }
     let original = map.clone();
     assert_eq!(map.insert(Collision(20), 200), Some(20));
-    *map.get_mut(&Collision(25)).unwrap() = 250;
+    *map.value_mut(&Collision(25)).unwrap() = 250;
     assert_eq!(original.len(), 32);
     assert_eq!(map.len(), 32);
     assert_eq!(original.get(&Collision(20)), Some(&20));

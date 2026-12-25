@@ -55,7 +55,7 @@ impl Binary {
         {
             slice.len -= offset / 8;
             if let Some(pieces) = &mut slice.pieces {
-                pieces.skip(offset / 8);
+                pieces.skip_bytes(offset / 8);
                 return;
             }
             slice.start += offset;

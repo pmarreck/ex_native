@@ -3,7 +3,7 @@ fn list_titlecase<T>(
     decode: impl Fn(&T) -> Option<u32>,
     encode: impl Fn(char) -> T,
 ) -> Option<List<T>> {
-    let Some(first) = input.first() else {
+    let Some(first) = input.first_item() else {
         return Some(input.clone());
     };
     let point = decode(first).filter(|&point| point <= 0x10ffff)?;

@@ -91,7 +91,7 @@ impl Positions {
 
     // A branch that has one position left becomes that position, so the tree does not
     // keep nodes for keys that are gone.
-    fn remove(&mut self, hash: u32, position: u32, shift: u32) {
+    fn remove_position(&mut self, hash: u32, position: u32, shift: u32) {
         match self {
             Self::Empty | Self::One { .. } => *self = Self::Empty,
             Self::Same(positions) => {
@@ -103,7 +103,7 @@ impl Positions {
             }
             Self::Branch(nodes) => {
                 let nodes = ExnShared::make_mut(nodes);
-                nodes[digit(hash, shift)].remove(hash, position, shift + BITS);
+                nodes[digit(hash, shift)].remove_position(hash, position, shift + BITS);
                 let mut used = nodes.iter().filter(|node| !matches!(node, Self::Empty));
                 if let (Some(&Self::One { hash, position }), None) = (used.next(), used.next()) {
                     *self = Self::One { hash, position };
@@ -212,7 +212,7 @@ impl<K: Clone, V: Clone> Parts<K, V> {
     }
 
     #[inline(never)]
-    fn get_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    fn part_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
@@ -235,7 +235,7 @@ impl<K: Clone, V: Clone> Parts<K, V> {
     }
 
     #[inline(never)]
-    fn remove<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
+    fn remove_part<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
     {
@@ -243,7 +243,7 @@ impl<K: Clone, V: Clone> Parts<K, V> {
         let position = self.find(hash, key)?;
         let place = self.entries.place(position, self.levels);
         let removed = std::mem::replace(place, Entries::Empty);
-        self.positions.remove(hash, position as u32, 0);
+        self.positions.remove_position(hash, position as u32, 0);
         match removed {
             Entries::One((_, value)) => Some(value),
             _ => None,

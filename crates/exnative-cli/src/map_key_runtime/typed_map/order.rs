@@ -72,7 +72,7 @@ fn every_version_of_a_map_iterates_in_key_order() {
             if random.below(10) < if step / 700 % 2 == 0 { 8 } else { 3 } {
                 assert_eq!(map.insert(key.clone(), step), wanted.insert(key, step));
             } else {
-                assert_eq!(map.remove(&key), wanted.remove(&key));
+                assert_eq!(map.remove_key(&key), wanted.remove(&key));
             }
             // Iterating now and then leaves an order from before some of the changes.
             if random.below(8) == 0 {
@@ -119,9 +119,9 @@ fn a_new_key_is_merged_into_the_order_from_before() {
     assert_eq!(map.iter().count(), 10_000);
     // A second iteration, and one after a new value or a removal, compare nothing.
     let same = comparisons(|| {
-        *map.get_mut(&Key(8)).unwrap() = 1;
+        *map.value_mut(&Key(8)).unwrap() = 1;
         map.insert(Key(10), 1);
-        map.remove(&Key(12));
+        map.remove_key(&Key(12));
         assert_eq!(map.iter().count(), 9_999);
     });
     assert_eq!(same, 0);
@@ -155,7 +155,7 @@ fn changes_and_lookups_do_not_look_for_the_order() {
         for n in 500..1_000 {
             let old = map.clone();
             map.insert(Key(1_500 - n), n);
-            map.remove(&Key(n - 500));
+            map.remove_key(&Key(n - 500));
             assert!(old.get(&Key(n - 500)).is_some());
             assert_eq!(map.unordered().count(), 500);
         }

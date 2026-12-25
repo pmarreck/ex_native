@@ -23,7 +23,7 @@ fn flat_codepoint<T>(
     has_binary_tail: bool,
     classify: impl for<'a> Fn(&'a T) -> FlatCodepointInput<'a>,
 ) -> FlatCodepoint<T> {
-    while let Some(first) = input.first() {
+    while let Some(first) = input.first_item() {
         match classify(first) {
             FlatCodepointInput::Integer { valid: true } => return FlatCodepoint::Existing(input),
             FlatCodepointInput::Integer { valid: false } => {

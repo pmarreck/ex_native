@@ -467,34 +467,34 @@ impl<K: Clone + Eq + Hash + TermOrder, V: Clone> Map<K, V> {
         None
     }
 
-    pub fn get_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    pub fn value_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
         if self.index.is_some() {
-            return self.get_mut_indexed(key);
+            return self.value_mut_indexed(key);
         }
         let mut entries = self.entries.iter_mut().flatten();
         if let Some((_, value)) = entries.find(|(candidate, _)| candidate.borrow() == key) {
             return Some(value);
         }
-        self.parts.as_mut()?.get_mut(key)
+        self.parts.as_mut()?.part_mut(key)
     }
 
     #[inline(never)]
-    fn get_mut_indexed<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    fn value_mut_indexed<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
         if self.goes_on_in_parts() {
-            return self.get_mut(key);
+            return self.value_mut(key);
         }
         let index = &self.index.as_ref()?.index;
         let position = index.find(&self.entries, key_hash(key), key)?;
         self.entries[position].as_mut().map(|(_, value)| value)
     }
 
-    pub fn remove<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
+    pub fn remove_key<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
     {
@@ -521,7 +521,7 @@ impl<K: Clone + Eq + Hash + TermOrder, V: Clone> Map<K, V> {
         K: Borrow<Q>,
     {
         let parts = self.parts.as_mut()?;
-        let value = parts.remove(key)?;
+        let value = parts.remove_part(key)?;
         self.live -= 1;
         // Most positions are gaps: the live entries start again without them.
         if parts.used - self.live > self.live {

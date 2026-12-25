@@ -64,7 +64,7 @@ fn nested_codepoint<T: Clone>(
         pending: List::from_array([]),
     };
     loop {
-        match cursor.current.first().cloned() {
+        match cursor.current.first_item().cloned() {
             None if cursor.pending.len() == 0 => return NestedPoint::Proper(cursor.current),
             None => cursor.resume(),
             Some(RecursiveItem::Branch(branch)) => cursor.descend(branch),
@@ -124,7 +124,7 @@ fn collect_codepoint_prefix<T: Clone>(
     // Keep the remaining sublists intact after that bounded prefix.
     let mut prefix = Vec::with_capacity(4);
     let suffix = loop {
-        match cursor.current.first().cloned() {
+        match cursor.current.first_item().cloned() {
             None if cursor.pending.len() == 0 => break cursor.current,
             None => cursor.resume(),
             Some(RecursiveItem::Branch(branch)) => cursor.descend(branch),

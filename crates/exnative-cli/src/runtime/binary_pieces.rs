@@ -118,7 +118,7 @@ impl BinaryPieces {
     }
 
     // Takes bytes off the front of a value that nothing else uses.
-    fn skip(&mut self, count: usize) {
+    fn skip_bytes(&mut self, count: usize) {
         self.flat = crate::ExnOnceCell::new();
         let (first, from) = self.find(count);
         self.pieces.drain(..first);

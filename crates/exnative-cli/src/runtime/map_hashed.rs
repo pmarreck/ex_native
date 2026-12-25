@@ -104,7 +104,7 @@ impl<K, V> Map<K, V> {
         self.entries.get(&slot).map(|(_, value)| value)
     }
 
-    pub fn get_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    pub fn value_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
@@ -114,7 +114,7 @@ impl<K, V> Map<K, V> {
 
     // A lookup scans every entry with the key's hash, so removing one from the
     // middle of a collision chain leaves the others findable.
-    pub fn remove<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
+    pub fn remove_key<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
     {
@@ -204,7 +204,7 @@ mod tests {
         let before: Vec<_> = map.iter().map(|(key, _)| *key).collect();
         let original = map.clone();
         assert_eq!(map.insert(7, 70), Some(7));
-        *map.get_mut(&8).unwrap() = 80;
+        *map.value_mut(&8).unwrap() = 80;
         let after: Vec<_> = map.iter().map(|(key, _)| *key).collect();
         assert_eq!(before, after);
         assert_eq!(original.get(&7), Some(&7));

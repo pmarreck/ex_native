@@ -34,7 +34,7 @@ impl BinaryList {
         })
     }
 
-    fn first(&self) -> Option<&Binary> {
+    fn first_item(&self) -> Option<&Binary> {
         self.as_slice().first()
     }
 

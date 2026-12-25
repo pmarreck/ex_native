@@ -2607,11 +2607,11 @@ impl std::ops::Deref for Shape{id} {{
                 rust.push_str("} } }\n\n");
             }
             if representation.shapes.is_flattenable_list(ty) {
-                // Only length/1 of a union calls this. A name of its own lets
+                // Only length/1 of a union calls this. A name of its own for each lets
                 // the pass that leaves out unused code see when nothing does.
                 writeln!(
                     rust,
-                    "impl Shape{id} {{ fn union_len(&self) -> usize {{ match self {{"
+                    "impl Shape{id} {{ fn union_len{id}(&self) -> usize {{ match self {{"
                 )
                 .unwrap();
                 for index in 0..types.len() {
@@ -3141,7 +3141,7 @@ fn list_access(
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(source) {
         return match operation {
             ListAccess::Head => shapes.convert(
-                &format!("{value}.0.first().expect(\"nonempty improper list\").clone()"),
+                &format!("{value}.0.first_item().expect(\"nonempty improper list\").clone()"),
                 *item,
                 result,
             ),
@@ -3159,7 +3159,7 @@ fn list_access(
                 let first_leaf = shapes.convert("_leaf.clone()", *leaf, result);
                 let first_branch = shapes.convert("_branch.clone()", source, result);
                 format!(
-                    "match {value}.first().{nonempty} {{
+                    "match {value}.first_item().{nonempty} {{
                         RecursiveItem::Leaf(_leaf) => {first_leaf},
                         RecursiveItem::Branch(_branch) => {first_branch},
                     }}"
@@ -3176,7 +3176,7 @@ fn list_access(
         return format!("return Err({empty})");
     };
     let (read, ty) = match operation {
-        ListAccess::Head => (format!("{value}.first().cloned().{nonempty}"), element),
+        ListAccess::Head => (format!("{value}.first_item().cloned().{nonempty}"), element),
         ListAccess::Tail => (
             format!("{value}.match_prefix::<1>(false).{nonempty}.1"),
             source,
@@ -3225,7 +3225,7 @@ fn list_endpoint(
     {
         if end == ListEnd::First {
             let head_value = if matches!(shapes.get(source), Some(Shape::ImproperList { .. })) {
-                format!("{value}.0.first().expect(\"nonempty improper list\").clone()")
+                format!("{value}.0.first_item().expect(\"nonempty improper list\").clone()")
             } else {
                 format!("{value}.0.clone()")
             };
@@ -3251,7 +3251,7 @@ fn list_endpoint(
         Some(None) => fallback.into(),
         Some(Some(element)) => {
             let read = match end {
-                ListEnd::First => "first()",
+                ListEnd::First => "first_item()",
                 ListEnd::Last => "iter().last()",
             };
             let item = shapes.convert("(*item).clone()", element, result);
@@ -7958,13 +7958,13 @@ fn expression<'a>(
                 }
                 rust.push_str("; ");
             }
-            rust.push_str("if let Some(_update_slot) = crate::ExnShared::make_mut(&mut _update_map).get_mut(&_update_key");
+            rust.push_str("if let Some(_update_slot) = crate::ExnShared::make_mut(&mut _update_map).value_mut(&_update_key");
             if *path_len == 0 {
                 rust.push(')');
             } else {
                 rust.push_str(".0)");
                 for index in 1..*path_len {
-                    write!(rust, ".and_then(|map| crate::ExnShared::make_mut(map).get_mut(&_update_key.{index}))").unwrap();
+                    write!(rust, ".and_then(|map| crate::ExnShared::make_mut(map).value_mut(&_update_key.{index}))").unwrap();
                 }
             }
             rust.push_str(" { let _update_previous = _update_slot.clone(); *_update_slot = ");
@@ -8383,8 +8383,8 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let shapes = representation.shapes;
             let method = match shapes.layout(value.ty) {
-                (Repr::Shape(_), Some(Shape::Union(_))) => "union_len",
-                _ => "len",
+                (Repr::Shape(id), Some(Shape::Union(_))) => format!("union_len{id}"),
+                _ => "len".into(),
             };
             write!(rust, ").{method}() as i64").unwrap();
             if representation.bigint {
@@ -10155,7 +10155,7 @@ fn emit_map_insertion(
         if same_layout && shapes.same_repr(key, key_type) {
             let target = equality::map_key_call(
                 "crate::ExnShared::make_mut(&mut _map)",
-                "get_mut",
+                "value_mut",
                 "&_key",
                 key,
                 key_type,
