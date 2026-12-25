@@ -282,3 +282,19 @@ fn the_values_next_to_such_names_are_mentions() {
     let source = "enum Kind<T: Bound> { One(Item<T>), Two = LIMIT }\ntrait Bound {}\nstruct Item<T> { key: Box<Other>, more: [u8; SIZE], rest: T }\nstruct Other;\nconst LIMIT: isize = 1;\nconst SIZE: usize = 2;\nfn key() {}\nfn more() {}\nfn main() { let _: Kind<u8>; let more = 1; take(Item { key: key(), more }) }\nfn take<T>(_: T) {}";
     assert_eq!(kept(source), source.replace('\n', " "));
 }
+
+#[test]
+fn thread_local_variables_stay_only_while_something_uses_them() {
+    let block =
+        "thread_local! { static FIRST: Stock = const { Stock(SIZE) }; static SECOND: u8 = 1; }";
+    let rest = "struct Stock(u8);\nconst SIZE: u8 = 4;";
+    let unused = kept(&format!("{block}\n{rest}\nfn main() {{}}"));
+    assert_eq!(unused, "fn main() {}");
+    for name in ["FIRST", "SECOND"] {
+        let source = format!("{block}\n{rest}\nfn main() {{ {name}.with(|_| ()) }}");
+        assert_eq!(kept(&source), source.replace('\n', " "));
+    }
+    // Other macros can do anything with their contents.
+    let source = "lazy! { static FIRST: u8 = 1; }\nfn main() {}";
+    assert_eq!(kept(source), source.replace('\n', " "));
+}

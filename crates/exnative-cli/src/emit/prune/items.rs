@@ -9,14 +9,18 @@ use std::ops::Range;
 const LIBRARIES: [&str; 5] = ["std", "core", "alloc", "tokio", "socket2"];
 
 pub(super) enum Role<'a> {
-    /// Kept: `main`, macro calls, foreign blocks, and imports other than
-    /// a private one of a single name from a module of the program.
+    /// Kept: `main`, macro calls other than `thread_local`, foreign blocks,
+    /// and imports other than a private one of a single name from a module
+    /// of the program.
     Root,
     /// Compiled only for tests of the runtime itself.
     Test,
     /// Kept when a kept item refers to one of the names. A trait can be
     /// used through its methods alone, so their names count as well.
     Definition { names: Vec<&'a str>, layout: bool },
+    /// A `thread_local` block, kept when a kept item refers to one of its
+    /// variables.
+    Variables(Vec<&'a str>),
     /// Kept with the types and traits that its header names outside of
     /// bounds, each with the first name of its path.
     Impl { header: Vec<(&'a str, &'a str)> },
@@ -253,7 +257,16 @@ impl<'a> Reader<'a, '_> {
                     "generated Rust has an unknown item: {keyword}"
                 );
                 let next = self.group(open + 1);
-                (Role::Root, next + usize::from(self.text(next) == ";"))
+                let names = match keyword {
+                    "thread_local" => self.statics(open + 2, next - 1),
+                    _ => Vec::new(),
+                };
+                let role = if names.is_empty() {
+                    Role::Root
+                } else {
+                    Role::Variables(names)
+                };
+                (role, next + usize::from(self.text(next) == ";"))
             }
         };
         let role = match (test, pinned) {
@@ -307,6 +320,12 @@ impl<'a> Reader<'a, '_> {
                 };
             }
         }
+    }
+
+    /// The variables that a `thread_local` block defines.
+    fn statics(&self, start: usize, end: usize) -> Vec<&'a str> {
+        let defined = (start..end).filter(|&at| self.text(at) == "static");
+        defined.filter_map(|at| self.name(at + 1)).collect()
     }
 
     /// Names that code can use without naming the trait.

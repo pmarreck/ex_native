@@ -94,8 +94,15 @@ impl<'a> Definitions<'a> {
     fn read(items: &[Item<'a>], layouts: &HashSet<&'a str>) -> Self {
         let mut found = Self::default();
         for (index, item) in items.iter().enumerate() {
-            let Role::Definition { names, .. } = &item.role else {
-                continue;
+            let names = match &item.role {
+                Role::Definition { names, .. } => names,
+                Role::Variables(names) => {
+                    for name in names {
+                        found.free.entry(name).or_default().push(index);
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             let name = names[0];
             let Some(parent) = item.parent else {
@@ -224,7 +231,7 @@ fn unused(source: &str) -> Vec<Range<usize>> {
                     waiting.entry(name).or_default().push(index);
                 }
             }
-            Role::Root | Role::Definition { .. } | Role::Test => {}
+            Role::Root | Role::Definition { .. } | Role::Variables(_) | Role::Test => {}
         }
     }
     while let Some(index) = pending.pop() {
