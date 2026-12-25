@@ -66,6 +66,21 @@ pub(super) fn use_view(subject: usize) -> bool {
     })
 }
 
+/// Whether the code is the name of a view.
+pub(super) fn is_open(value: &str) -> bool {
+    let subject = value.strip_prefix("_case_view");
+    subject.is_some_and(|subject| subject.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The code for a view of a value, which can be one already.
+pub(super) fn open(value: &str) -> String {
+    if is_open(value) {
+        value.to_owned()
+    } else {
+        format!("({value}).bit_view()")
+    }
+}
+
 /// Like `use_view`, but only for a view that other reads already require.
 /// Some programs measure binaries without including the bit runtime, which
 /// has no views.

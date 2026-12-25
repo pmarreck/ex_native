@@ -8909,11 +8909,13 @@ fn expression<'a>(
             offset,
             bytes,
         } => {
-            rust.push_str("if (");
+            rust.push_str("if ");
+            let start = rust.len();
             borrow_bit_subject(value, true, indices, rust, line, mappings, representation);
+            let view = view::open(&rust.split_off(start));
             write!(
                 rust,
-                ").bit_view().matches({}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}",
+                "{view}.matches({}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}",
                 bit_position(*offset)
             )
             .unwrap();
@@ -12276,7 +12278,8 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                 let little = little_endian(*order);
                 let decode = if *wide { "wide_integer" } else { "integer" };
                 value = fused.unwrap_or_else(|| {
-                    format!("({value}).bit_view().{decode}({start}, {width}, {little}, {signed})")
+                    let view = view::open(&value);
+                    format!("{view}.{decode}({start}, {width}, {little}, {signed})")
                 });
                 if representation.bigint && !wide {
                     value = format!("Integer::Small({value})");
@@ -12285,10 +12288,11 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             MatchStep::Slice { start, end, ty } => {
                 let width = bit_width(*start, *end);
                 let start = bit_position(*start);
+                let view = view::open(&value);
                 value = match ty {
-                    Type::Binary => format!("({value}).bit_view().binary_slice({start}, {width})"),
+                    Type::Binary => format!("{view}.binary_slice({start}, {width})"),
                     Type::Bitstring => {
-                        format!("({value}).bit_view().bitstring_slice({start}, {width})")
+                        format!("{view}.bitstring_slice({start}, {width})")
                     }
                     Type::Shape(_) => {
                         let binary = representation.shapes.convert(
@@ -12301,8 +12305,13 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                             Type::Bitstring,
                             *ty,
                         );
+                        let source = if view::is_open(&value) {
+                            format!("let _view = {value};")
+                        } else {
+                            format!("let _source = &({value}); let _view = _source.bit_view();")
+                        };
                         format!(
-                            "{{ let _source = &({value}); let _view = _source.bit_view(); let _width: usize = {width}; if _width.is_multiple_of(8) {{ {binary} }} else {{ {bitstring} }} }}"
+                            "{{ {source} let _width: usize = {width}; if _width.is_multiple_of(8) {{ {binary} }} else {{ {bitstring} }} }}"
                         )
                     }
                     _ => unreachable!("segment view has a bit sequence type"),

@@ -110,16 +110,7 @@ fn emit_case<'a>(
     }
     let views = subjects
         .iter()
-        .map(|subject| {
-            subject.ty.is_binary()
-                && !matches!(
-                    subject.kind,
-                    ExprKind::ForItem {
-                        bit_frame: true,
-                        ..
-                    }
-                )
-        })
+        .map(|subject| subject.ty.is_binary() || is_bit_frame(subject))
         .collect();
     let views = super::view::Scope::enter(views);
     let view_at = rust.len();
@@ -443,9 +434,27 @@ fn emit_case<'a>(
         .into_iter()
         .enumerate()
         .filter(|(_, used)| *used)
-        .map(|(index, _)| format!("let _case_view{index} = _case_subject{index}.bit_view(); "))
+        .map(|(index, _)| {
+            if is_bit_frame(&subjects[index]) {
+                format!("let _case_view{index} = *_case_subject{index}; ")
+            } else {
+                format!("let _case_view{index} = _case_subject{index}.bit_view(); ")
+            }
+        })
         .collect();
     rust.insert_str(view_at, &declarations);
+}
+
+/// Whether a subject is a piece of the bits that a comprehension reads. It is
+/// a view already.
+fn is_bit_frame(subject: &TypedExpr) -> bool {
+    matches!(
+        subject.kind,
+        ExprKind::ForItem {
+            bit_frame: true,
+            ..
+        }
+    )
 }
 
 /// Takes the braces off a case that was written as an argument, if it has no
@@ -1485,7 +1494,12 @@ fn emit_match_check<'a>(
                 BitDecoder::Float { end, order } => {
                     let width = bit_width(*start, *end);
                     let little = little_endian(*order);
-                    write!(rust, "let Some(_decoded{id}) = ({value}).bit_view().float({position}, {width}, {little})").unwrap();
+                    let view = super::view::open(&value);
+                    write!(
+                        rust,
+                        "let Some(_decoded{id}) = {view}.float({position}, {width}, {little})"
+                    )
+                    .unwrap();
                 }
                 BitDecoder::Unicode { encoding, order } => {
                     let decode = match encoding {
@@ -1497,9 +1511,10 @@ fn emit_match_check<'a>(
                             format!("utf32({position}, {})", little_endian(*order))
                         }
                     };
+                    let view = super::view::open(&value);
                     write!(
                         rust,
-                        "let Some((_decoded{id}, _bit_end{id})) = ({value}).bit_view().{decode}"
+                        "let Some((_decoded{id}, _bit_end{id})) = {view}.{decode}"
                     )
                     .unwrap();
                 }

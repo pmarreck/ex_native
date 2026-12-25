@@ -208,10 +208,6 @@ impl BitView<'_> {
         self.bits
     }
 
-    fn bit_view(&self) -> Self {
-        *self
-    }
-
     // Whether `bytes` has all bits of a field. It does not if the value is in pieces
     // and the field goes beyond the first one.
     #[inline(always)]
