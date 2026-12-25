@@ -32,6 +32,8 @@ pub(super) struct Item<'a> {
 pub(super) struct Items<'a> {
     pub items: Vec<Item<'a>>,
     pub modules: Vec<&'a str>,
+    /// The names that imports give to what they rename.
+    pub renamed: Vec<&'a str>,
 }
 
 /// Splits the source: O(tokens), as modules are the only nesting.
@@ -43,6 +45,7 @@ pub(super) fn split<'a>(source: &'a str, read: &Tokens) -> Items<'a> {
         found: Items {
             items: Vec::new(),
             modules: Vec::new(),
+            renamed: Vec::new(),
         },
         parent: None,
         imports: Vec::new(),
@@ -204,6 +207,9 @@ impl<'a> Reader<'a, '_> {
             }
             "use" => {
                 let next = self.end(at, false);
+                let renamed = (at..next).filter(|&at| self.text(at) == "as");
+                let renamed: Vec<_> = renamed.filter_map(|at| self.name(at + 1)).collect();
+                self.found.renamed.extend(renamed);
                 if !public {
                     self.import(at + 1, next - 1);
                 }
@@ -358,7 +364,8 @@ pub(super) enum Way<'a> {
     Plain,
     /// `value.name`: a field, or a function of a type or trait.
     Member,
-    /// `root::name`, with an empty root after `>::`.
+    /// `root::name`, with an empty root after `>::` and for the argument of
+    /// a macro.
     Path(&'a str),
 }
 
@@ -388,7 +395,10 @@ pub(super) fn mentions<'a>(
                     Some((last, Kind::Mark(b'.'))) if !pair(last, b'.') => Way::Member,
                     Some((last, Kind::Mark(b':'))) if pair(last, b':') => {
                         let root = last.checked_sub(2);
-                        let root = root.filter(|&root| tokens[root].kind == Kind::Name);
+                        let root = root.filter(|&root| {
+                            let argument = root > 0 && tokens[root - 1].kind == Kind::Mark(b'$');
+                            tokens[root].kind == Kind::Name && !argument
+                        });
                         Way::Path(root.map_or("", name))
                     }
                     // This gives a function its name.

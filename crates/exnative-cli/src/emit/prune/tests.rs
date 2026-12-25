@@ -37,10 +37,13 @@ fn an_impl_needs_every_own_type_of_its_header() {
 
 #[test]
 fn an_own_type_does_not_hide_a_library_trait() {
-    // The path decides that the impl stays. The type with the same name
-    // stays as well, because names have no scopes here.
+    // The path decides that the impl stays, and that it does not mention
+    // the type with the same name.
     let source = "struct Used;\nstruct Error;\nimpl std::error::Error for Used {}\nfn main() { let _ = Used; }";
-    assert_eq!(kept(source), source.replace('\n', " "));
+    assert_eq!(
+        kept(source),
+        "struct Used; impl std::error::Error for Used {} fn main() { let _ = Used; }"
+    );
 }
 
 #[test]
@@ -159,7 +162,7 @@ fn a_plain_name_reaches_no_own_function_and_a_range_is_no_method_call() {
 #[test]
 fn a_path_that_may_name_several_things_keeps_them_all() {
     // An alias, `Self`, a type parameter and a module can each lead there.
-    let source = "struct Used;\ntype Alias = Used;\nimpl Used { fn one() { Self::two() } fn two() {} fn three() {} }\nmod inner { pub fn four() {} }\nfn main() { Alias::one(); inner::four(); go::<Used>() }\nfn go<T>() { T::three() }";
+    let source = "struct Used;\ntype Alias = Used;\nimpl Used { fn one() { Self::two() } fn two() {} fn five() {} }\ntrait Third { fn three(); }\nimpl Third for Used { fn three() {} }\nmod inner { pub fn four() {} }\nfn main() { Alias::one(); inner::four(); go::<Used>(); <Used>::five() }\nfn go<T: Third>() { T::three() }";
     assert_eq!(kept(source), source.replace('\n', " "));
 }
 
@@ -183,6 +186,24 @@ fn an_import_that_code_can_use_without_its_name_stays() {
     // A trait gives its methods, a library path is unknown here, and other
     // modules can read a public import or one of several names.
     let source = "mod runtime {\n    pub trait Named { fn name(&self); }\n    pub fn one() {}\n    pub fn two() {}\n    pub fn three() {}\n}\nuse runtime::Named;\nuse std::hash::Hash;\npub use runtime::one;\nuse runtime::{two, three};\nfn main() {}";
+    assert_eq!(
+        kept(source),
+        source.replace("\n    ", "     ").replace('\n', " ")
+    );
+}
+
+#[test]
+fn a_library_path_reaches_no_function_of_the_program() {
+    let source = "struct Used;\nimpl Used { fn new() {} fn spawn(&self) {} fn take() {} }\nfn new() {}\nfn main() { let _ = Used; Vec::new(); tokio::spawn(1); std::mem::take(2) }";
+    assert_eq!(
+        kept(source),
+        "struct Used; impl Used {    } fn main() { let _ = Used; Vec::new(); tokio::spawn(1); std::mem::take(2) }"
+    );
+}
+
+#[test]
+fn a_renamed_import_and_a_macro_argument_can_be_any_type() {
+    let source = "mod inner {\n    pub struct Used;\n    impl Used { pub fn one() {} pub fn two() {} }\n}\nuse inner::{Used as Other};\nmacro_rules! call { ($kind:ident) => { $kind::two() } }\nfn main() { Other::one(); call!(Other) }";
     assert_eq!(
         kept(source),
         source.replace("\n    ", "     ").replace('\n', " ")
