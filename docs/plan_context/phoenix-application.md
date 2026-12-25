@@ -545,11 +545,22 @@ the end:
    (including `Ecto.Schema`), `phoenix_ecto`, `expo`, `gettext`,
    `nimble_options`, `finch`, `phoenix_live_reload`, and `phoenix_live_view`
    (including `Phoenix.Component.Declarative` `attr`/`slot` and HEEx `~H`
-   compilation via `TagEngine`) now expand cleanly; `.#phoenix-rust-actor-probe`
-   runs in `40.06s` and reaches
-   `deps/phoenix_live_dashboard/lib/phoenix/live_dashboard/components/chart_component.ex: unsupported a call to the macro Kernel.def/2`.
-   This gives a fast ratchet to retire Phoenix expander, OTP, and type
-   blockers in order.
+   compilation via `TagEngine`) now expand cleanly. The actor probe then
+   stopped at `Kernel.def/2` in LiveDashboard's `chart_component.ex`.
+
+   The next frontend changes let `.#phoenix-rust-actor-probe` expand
+   `ChartComponent`, `LayoutView`, and `PageBuilder`. The probe reached
+   `phoenix_live_dashboard/lib/phoenix/live_dashboard.ex`, where the module
+   reads its documentation from a relative `README.md` path. Reading the
+   parent project's file leaves `Enum.fetch!/2` without the expected section.
+   Resolve the path from the dependency's package root and check the
+   application's exit status in the probe output.
+
+   The native and actor tests in `tests/project/builtin-stacktrace.ex`
+   compare the failing built-in, its arguments, and the caller's source line
+   with Elixir. The actor test in `tests/project/table-stacktrace.ex` covers
+   missing and private ETS tables. It calls `:ets.info/2` to check existence.
+   Phoenix's own `Config.cache/3` still needs `:ets.info/1`.
 3. **Unblock `:logger` + core OTP/Erlang prerequisites:**
    Land default-handler `Logger` startup and `:logger` application spec,
    application controller metadata (`:ets.lookup_element/4`, `:ets.match/2`),
