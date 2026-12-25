@@ -18,6 +18,7 @@ pub enum ProcessInfoField {
     #[cfg(feature = "actor-group-leader")]
     GroupLeader,
     MessageQueueLen,
+    Messages,
     #[cfg(feature = "actor-location")]
     CurrentFunction,
     #[cfg(feature = "actor-location")]
@@ -48,6 +49,7 @@ pub enum ProcessInfoValue {
     #[cfg(feature = "actor-group-leader")]
     GroupLeader(ActorId),
     MessageQueueLen(usize),
+    Messages(Box<dyn std::any::Any + Send>),
     #[cfg(feature = "actor-location")]
     CurrentFunction(Location),
     #[cfg(feature = "actor-location")]
@@ -104,17 +106,42 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         count
     }
 
-    pub fn process_info_snapshot(
-        &self,
-        pid: ActorId,
-        fields: &[ProcessInfoField],
-    ) -> Option<Vec<ProcessInfoValue>> {
+    /// The messages that `pid` has not received, in the order of its queue.
+    /// They stay there. O(messages), with one clone of each.
+    pub fn process_messages(&self, pid: ActorId) -> Option<Vec<M>>
+    where
+        M: Clone,
+    {
         if pid.runtime != self.system.identity {
             return None;
         }
         let mut rejected = Vec::new();
         let mut tasks = self.system.tasks.lock().unwrap();
-        let mailbox = if fields.contains(&ProcessInfoField::MessageQueueLen) {
+        let messages = self.waiting_messages_locked(pid, &mut tasks, &mut rejected);
+        drop(tasks);
+        drop(rejected);
+        messages
+    }
+
+    pub fn process_info_snapshot(
+        &self,
+        pid: ActorId,
+        fields: &[ProcessInfoField],
+    ) -> Option<Vec<ProcessInfoValue>>
+    where
+        M: Clone + Send + 'static,
+    {
+        if pid.runtime != self.system.identity {
+            return None;
+        }
+        let mut rejected = Vec::new();
+        let mut tasks = self.system.tasks.lock().unwrap();
+        let messages = if fields.contains(&ProcessInfoField::Messages) {
+            Some(self.waiting_messages_locked(pid, &mut tasks, &mut rejected)?)
+        } else {
+            None
+        };
+        let mut mailbox = if fields.contains(&ProcessInfoField::MessageQueueLen) {
             Some(self.mailbox_usage_locked(pid, &mut tasks, Some(&mut rejected))?)
         } else if fields.iter().any(|field| {
             matches!(field, ProcessInfoField::HeapSize | ProcessInfoField::TotalHeapSize)
@@ -125,6 +152,10 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         } else {
             None
         };
+        if let (Some(messages), Some((count, _))) = (&messages, &mut mailbox) {
+            // A message can arrive between the two readings.
+            *count = messages.len();
+        }
         let record = tasks.endpoints.get(&pid.process)?;
         #[cfg(feature = "actor-status")]
         let mut status = None;
@@ -178,6 +209,9 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 ProcessInfoField::MessageQueueLen => {
                     ProcessInfoValue::MessageQueueLen(mailbox.expect("requested queue length").0)
                 }
+                ProcessInfoField::Messages => ProcessInfoValue::Messages(Box::new(
+                    messages.clone().expect("requested messages"),
+                )),
                 #[cfg(feature = "actor-location")]
                 ProcessInfoField::CurrentFunction => ProcessInfoValue::CurrentFunction(
                     activity()
@@ -244,6 +278,27 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 }
             })
             .collect()
+    }
+
+    fn waiting_messages_locked(
+        &self,
+        pid: ActorId,
+        tasks: &mut ActorTasks<M, R>,
+        rejected: &mut Vec<Message<M>>,
+    ) -> Option<Vec<M>>
+    where
+        M: Clone,
+    {
+        // This delivers what waits for an alias or a monitor, as a receive does.
+        self.mailbox_usage_locked(pid, tasks, Some(rejected))?;
+        let mailbox = tasks.endpoints.get(&pid.process)?.endpoint.mailbox.upgrade()?;
+        let queue = mailbox.queue.lock().unwrap();
+        let waiting = queue.as_ref()?;
+        #[cfg(feature = "actor-aliases")]
+        let waiting = waiting.ready.iter().flatten();
+        #[cfg(not(feature = "actor-aliases"))]
+        let waiting = waiting.iter();
+        Some(waiting.map(|message| message.value.clone()).collect())
     }
 
     fn mailbox_usage_locked(

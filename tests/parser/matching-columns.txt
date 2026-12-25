@@ -2583,6 +2583,7 @@ tests/m9/map-key-argument.ex
 tests/m9/map-key.ex
 tests/m9/map-size.ex
 tests/m9/map-update-frames.ex
+tests/m9/messages.ex
 tests/m9/mixed-branch-closure.ex
 tests/m9/monitors.ex
 tests/m9/process-dictionary.ex

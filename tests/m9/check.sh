@@ -740,5 +740,8 @@ exact races races 'NativeActorRaces.main()' $'registration, monitor, and unlink 
 exact isolation isolation "${logger}NativeActorIsolation.main()" \
     $'worker failed\nworker failed\ntrue\noriginal\nfirst,second\ntrue\nsibling finished\ntrue\n' \
     $'** (RuntimeError) worker failed\n'
+pair messages messages 'NativeActorMessages.main()' 0
+expect_bytes beam.err ''
+expect_bytes "$stderr" ''
 
 printf 'Local actor references, name registration, monitors, and typed exit signals passed\n'

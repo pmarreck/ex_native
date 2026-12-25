@@ -9060,6 +9060,9 @@
           isolation = applicationTargetWith "actor" ./tests/m9 "isolation" "NativeActorIsolation.main/0" {
             inherit actorVendor;
           };
+          messages = applicationTargetWith "actor" ./tests/m9 "messages" "NativeActorMessages.main/0" {
+            inherit actorVendor;
+          };
           arithmetic-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.arithmetic/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;

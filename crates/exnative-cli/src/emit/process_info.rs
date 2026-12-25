@@ -161,6 +161,10 @@ pub(super) fn process_info(
                 "match _actor.process_last_calls(_process) {{ Some(value) => {}, None => {missing} }}",
                 tuple(&saved_calls(tuple_type, rep))
             ),
+            ProcessInfoItem::Messages => format!(
+                "match _actor.process_messages(_process) {{ Some(value) => {}, None => {missing} }}",
+                tuple(&waiting_messages(tuple_type, rep))
+            ),
             ProcessInfoItem::MessageQueueLen => {
                 let count = if rep.bigint {
                     "Integer::Small(count as i64)"
@@ -178,7 +182,7 @@ pub(super) fn process_info(
         };
         write!(branches, "Some({label:?}) => {branch}, ").unwrap();
     }
-    let unsupported = unsupported_items();
+    let unsupported = unsupported_items(&call.fields);
     format!(
         "let _process: actor_runtime::ActorId = {pid};
         match {item} {{ {branches}
@@ -195,7 +199,7 @@ fn snapshot(
     missing: &str,
     rep: Representation<'_>,
 ) -> String {
-    let unsupported = unsupported_items();
+    let unsupported = unsupported_items(&call.fields);
     let mut requested = String::new();
     for &(field, _) in &call.fields {
         write!(
@@ -277,6 +281,10 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
             ProcessInfoItem::InitialCall => current_function(false, false, rep),
             ProcessInfoItem::GroupLeader | ProcessInfoItem::Status => "value".into(),
             ProcessInfoItem::LastCalls => saved_calls(tuple, rep),
+            ProcessInfoItem::Messages => format!(
+                "{{ let value = value.downcast::<Vec<ActorMessage>>().expect(\"messages of the program\"); {} }}",
+                waiting_messages(tuple, rep)
+            ),
             ProcessInfoItem::MessageQueueLen if rep.bigint => "Integer::Small(value as i64)".into(),
             ProcessInfoItem::MessageQueueLen => "value as i64".into(),
         };
@@ -345,12 +353,27 @@ fn monitor_list(value: &str, result_pair: Type, rep: Representation<'_>) -> Stri
     )
 }
 
-fn unsupported_items() -> String {
+fn unsupported_items(fields: &[(ProcessInfoItem, Type)]) -> String {
     ProcessInfoItem::UNSUPPORTED
         .iter()
+        .filter(|name| fields.iter().all(|(field, _)| field.label() != **name))
         .map(|name| format!("{name:?}"))
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+/// The list that a program sees of the messages in `value`.
+fn waiting_messages(tuple: Type, rep: Representation<'_>) -> String {
+    let Some(Shape::Tuple(fields)) = rep.shapes.get(tuple) else {
+        unreachable!("process information pair")
+    };
+    let (Some(Some(item)), Some(message)) = (rep.shapes.list_element(fields[1]), rep.actor_message)
+    else {
+        // Nothing in the program sends a message.
+        return format!("{{ let _ = value; {EMPTY_LIST} }}");
+    };
+    let message = rep.shapes.convert("message.0", message, item);
+    format!("List::from_values(value.into_iter().map(|message| {message}))")
 }
 
 fn saved_calls(tuple: Type, rep: Representation<'_>) -> String {

@@ -13,6 +13,7 @@ pub enum ProcessInfoItem {
     Monitors,
     GroupLeader,
     MessageQueueLen,
+    Messages,
     LastCalls,
     Dictionary,
     Status,
@@ -50,6 +51,8 @@ impl ProcessInfoItem {
         Self::Suspending,
     ];
 
+    /// What an item known only at run time can ask for. The messages are not
+    /// among them: every such call would then return the type of all messages.
     fn all() -> impl Iterator<Item = Self> {
         Self::DEFAULTS
             .into_iter()
@@ -73,6 +76,7 @@ impl ProcessInfoItem {
             Self::Monitors => "monitors",
             Self::GroupLeader => "group_leader",
             Self::MessageQueueLen => "message_queue_len",
+            Self::Messages => "messages",
             Self::LastCalls => "last_calls",
             Self::Dictionary => "dictionary",
             Self::Status => "status",
@@ -81,6 +85,7 @@ impl ProcessInfoItem {
         }
     }
 
+    /// `messages` is supported where the program names it.
     pub const UNSUPPORTED: &[&str] = &[
         "async_dist",
         "backtrace",
@@ -247,6 +252,7 @@ impl Analyzer<'_> {
                     pid_type
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
+                ProcessInfoItem::Messages => self.shapes.list(self.actor_message),
                 ProcessInfoItem::CurrentFunction | ProcessInfoItem::InitialCall => {
                     self.record_capability("actor-location", adapter);
                     self.shapes
@@ -366,6 +372,9 @@ impl Analyzer<'_> {
         value: &TypedExpr,
     ) -> Result<Vec<ProcessInfoItem>, Diagnostic> {
         match &value.kind {
+            ExprKind::Atom(name) if name == ProcessInfoItem::Messages.label() => {
+                Ok(vec![ProcessInfoItem::Messages])
+            }
             ExprKind::Atom(name) if ProcessInfoItem::UNSUPPORTED.contains(&name.as_str()) => {
                 Err(self.reject(
                     "EXN-ACTOR-UNSUPPORTED",

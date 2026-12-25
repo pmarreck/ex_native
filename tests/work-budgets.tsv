@@ -2557,6 +2557,8 @@ local-processes	instructions	2396901845	2394792540	elixir -r m9/races.ex -e Nati
 local-processes	instructions	13675744	13769969	exnative-application-0.0.0
 local-processes	instructions	2233285207	2231071934	elixir -r m9/isolation.ex -e Logger.configure(level: :none); NativeActorIsolation.main() --
 local-processes	instructions	235787	262000	exnative-application-0.0.0
+local-processes	instructions	2259196924	2258468360	elixir -r m9/messages.ex -e NativeActorMessages.main() --
+local-processes	instructions	452996	465006	exnative-application-0.0.0
 local-processes	backstop	120	-	ten times the longest command, 4 s: exn check m9/tuple-element.ex --actor --entry NativeActorTupleElement.short_tuple/0 --diagnostics json
 math	instructions	2550209467	2550196700	elixir -r math/fixture.ex -e NativeMathFixture.main() -- values pi i:0 i:0 tau i:0 i:0 acos i:1 i:0 acos f:BFE0000000000000 i:0 acosh i:1 i:0 acosh i:2 i:0 acos...(1605 bytes)
 math	instructions	709943	709942	exnative-application-0.0.0 values pi i:0 i:0 tau i:0 i:0 acos i:1 i:0 acos f:BFE0000000000000 i:0 acosh i:1 i:0 acosh i:2 i:0 acosh f:3FF0000000000001 i:0 asin ...(1575 bytes)

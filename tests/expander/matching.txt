@@ -524,6 +524,7 @@ m9/map-key-argument.ex Elixir.NativeMapKeyArgument
 m9/map-key.ex Elixir.NativeMapKey
 m9/map-size.ex Elixir.NativeActorMapSize
 m9/map-update-frames.ex Elixir.NativeMapUpdateFrame
+m9/messages.ex Elixir.NativeActorMessages
 m9/mixed-branch-closure.ex Elixir.MixedBranchClosureProbe
 m9/monitors.ex Elixir.NativeActorMonitors
 m9/process-dictionary.ex Elixir.NativeActorDictionary
