@@ -189,6 +189,14 @@ impl Program {
                 args.len()
             ));
         };
+        // Elixir generates this export outside the payload's definitions.
+        // A dependency probe must still resolve the module before it succeeds.
+        if !local
+            && function == "__info__"
+            && matches!(args.as_slice(), [Value::Atom(key)] if key == "module")
+        {
+            return Ok(Value::atom(module));
+        }
         let origin = || Origin::Function {
             module: module.to_owned(),
             function: function.to_owned(),

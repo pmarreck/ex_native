@@ -53,6 +53,8 @@ end
 defmodule ExpanderCase.MacrosRunMore do
   require ExpanderCase.MacrosRunMore.Lib
   alias ExpanderCase.MacrosRunMore.Lib
+  @provider Lib.__info__(:module)
+  def provider, do: @provider
   @data Lib.values()
   def data, do: @data
   value = :before
