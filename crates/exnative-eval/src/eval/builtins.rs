@@ -272,7 +272,8 @@ impl Frame<'_> {
                 ])))
             }
             ("Elixir.Module", "split", [module]) => Some(module_split(module)),
-            ("Elixir.Enum", "__in__" | "member?", [needle, enumerable]) => Some(enum_in(
+            ("Elixir.Enum", "__in__", [needle, enumerable])
+            | ("Elixir.Enum", "member?", [enumerable, needle]) => Some(enum_in(
                 needle,
                 enumerable,
                 self.program.deterministic_map_order(),

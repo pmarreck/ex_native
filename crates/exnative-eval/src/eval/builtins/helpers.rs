@@ -138,14 +138,9 @@ pub(super) fn enum_intersperse(
 }
 
 pub(super) fn enum_in(needle: &Value, enumerable: &Value, allow_any_map: bool) -> Evaluated<Value> {
-    for item in elements_in(enumerable.clone(), allow_any_map)? {
-        if let Value::Atom(flag) = crate::erlang::call("==", vec![item, needle.clone()])?
-            && flag == "true"
-        {
-            return Ok(Value::boolean(true));
-        }
-    }
-    Ok(Value::boolean(false))
+    let found = elements_in(enumerable.clone(), allow_any_map)?
+        .any(|item| crate::order::exactly_equal(&item, needle));
+    Ok(Value::boolean(found))
 }
 
 pub(super) fn zip(left: &Value, right: &Value, allow_any_map: bool) -> Evaluated<Value> {

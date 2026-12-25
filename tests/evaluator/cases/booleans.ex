@@ -19,7 +19,15 @@ defmodule EvalCase.Booleans do
       if(nil, do: :then),
       unless(no, do: :unless),
       id(2) in [1, 2],
-      id(:c) in [:a, :b]
+      id(:c) in [:a, :b],
+      Enum.member?([1, 2], 2),
+      Enum.member?([[1]], [1]),
+      Enum.member?([1], [[1]]),
+      Enum.member?([1], 1.0),
+      Enum.member?(%{1 => 2}, {1, 2}),
+      Enum.member?(1..3, 4),
+      2 in id([1, 2]),
+      1.0 in id([1, 2])
     ]
   end
 
