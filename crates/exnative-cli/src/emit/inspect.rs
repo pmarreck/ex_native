@@ -485,20 +485,22 @@ pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<St
                 unreachable!()
             };
             let mut arms = String::new();
+            let mut covered = 0;
             for (index, &member) in members.iter().enumerate() {
                 if let Some(body) = keyword_item(member, shapes, render) {
                     write!(arms, "Shape{id}::V{index}(item) => {{ {body} }}, ").unwrap();
+                    covered += 1;
                 }
             }
             if arms.is_empty() {
                 return None;
             }
-            let other = if render {
-                "unreachable!(\"keyword item was checked\")"
-            } else {
-                "false"
+            let other = match render {
+                _ if covered == members.len() => "",
+                true => "_ => unreachable!(\"keyword item was checked\")",
+                false => "_ => false",
             };
-            Some(format!("match item {{ {arms} _ => {other} }}"))
+            Some(format!("match item {{ {arms} {other} }}"))
         }
         _ => None,
     }

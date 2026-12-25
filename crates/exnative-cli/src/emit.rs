@@ -1710,13 +1710,12 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 {
                     write!(rust, "let _client = actor_runtime::gen_server::waiting(_actor, None, actor_runtime::gen_server::CallApi::{api}, false); ").unwrap();
                 }
-                // A case whose clauses all leave the function has no value.
-                let (start, end) = match (looping, &function.body.kind) {
-                    (true, _) => ("return Ok(", "); }\n}\n\n"),
-                    (false, ExprKind::Case { .. }) if function.body.diverges() => {
-                        ("    ", "\n}\n\n")
-                    }
-                    (false, _) => ("    Ok(", ")\n}\n\n"),
+                // A body that always leaves the function has no value.
+                let (start, end) = match (looping, function.body.diverges()) {
+                    (true, true) => ("", "; }\n}\n\n"),
+                    (true, false) => ("return Ok(", "); }\n}\n\n"),
+                    (false, true) => ("    ", "\n}\n\n"),
+                    (false, false) => ("    Ok(", ")\n}\n\n"),
                 };
                 rust.push_str(start);
                 let value = rust.len();
@@ -7344,12 +7343,9 @@ fn expression<'a>(
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
-        ExprKind::EmptyEnumeration => write!(
-            rust,
-            "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
-            representation.rust_type(expr.ty)
-        )
-        .unwrap(),
+        ExprKind::EmptyEnumeration => {
+            rust.push_str("return Err(RuntimeError::EmptyEnumeration)");
+        }
         ExprKind::BifArgumentError { details, origin } => {
             use crate::analysis::BifArgumentDetails;
 
@@ -10986,11 +10982,16 @@ fn emit_protected<'a>(
         rust.push_str(") }).await");
         return;
     }
-    write!(rust, "(|| -> Result<{result}, RuntimeError> {{ Ok(").unwrap();
+    write!(rust, "(|| -> Result<{result}, RuntimeError> {{ ").unwrap();
+    // A body that always leaves the closure has no value.
+    let leaves = body.diverges();
+    if !leaves {
+        rust.push_str("Ok(");
+    }
     let start = rust.len();
     expression(body, indices, rust, line, mappings, representation);
     case::without_braces(body, rust, start);
-    rust.push_str(") })()");
+    rust.push_str(if leaves { " })()" } else { ") })()" });
 }
 
 fn actor_sourced_delay(
@@ -12048,6 +12049,8 @@ fn match_exception_value(ty: Type, representation: Representation<'_>) -> String
     let shapes = representation.shapes;
     let allowed = shapes.alternatives(&ty);
     let mut value = String::from("match _term.as_ref() { ");
+    // An enum without variants still needs an arm behind a reference.
+    let mut others = representation.match_exception_terms.is_empty();
     for (member, &source) in representation.match_exception_terms.iter().enumerate() {
         if shapes
             .alternatives(&source)
@@ -12056,9 +12059,14 @@ fn match_exception_value(ty: Type, representation: Representation<'_>) -> String
         {
             let term = shapes.convert(&owned("*_term", source, representation), source, ty);
             write!(value, "MatchExceptionTerm::V{member}(_term) => {term}, ").unwrap();
+        } else {
+            others = true;
         }
     }
-    value.push_str("_ => return Err(_try_error), }");
+    if others {
+        value.push_str("_ => return Err(_try_error), ");
+    }
+    value.push('}');
     value
 }
 

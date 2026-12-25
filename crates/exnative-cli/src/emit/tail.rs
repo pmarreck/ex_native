@@ -84,7 +84,8 @@ pub(super) fn dispatchers<'a>(
                 let mutability = super::moves::mutability(*version);
                 write!(rust, "{mutability}v{version}, ").unwrap();
             }
-            rust.push_str(") => return Ok(");
+            let leaves = function.body.diverges();
+            rust.push_str(if leaves { ") => " } else { ") => return Ok(" });
             if representation.track_function {
                 rust.push_str("{ ");
                 super::process_info::enter_function(rust, &function.origin, representation);
@@ -114,7 +115,7 @@ pub(super) fn dispatchers<'a>(
             if representation.track_function {
                 rust.push_str(" }");
             }
-            rust.push_str("),\n");
+            rust.push_str(if leaves { ",\n" } else { "),\n" });
         }
         rust.push_str("        }\n    }\n");
         if erase_future {
