@@ -202,7 +202,7 @@ pub(super) fn signals(
     };
     let matches_down = monitor_message_matches("&message.0", message, fields[1], shapes);
     format!(
-        "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, take_stop: {take_stop}, matches_down: |message, _reference| {matches_down}, is_shutdown: actor_runtime::ExitReason::is_shutdown }}"
+        "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, take_stop: {take_stop}, matches_down: |message, _reference| {matches_down}, is_shutdown: actor_runtime::ShutdownReason::is_shutdown }}"
     )
 }
 

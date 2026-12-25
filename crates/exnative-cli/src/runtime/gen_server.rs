@@ -1,7 +1,7 @@
 // The actor runtime side of GenServer. Compiler-generated callbacks
 // translate typed Elixir values to the runtime protocol.
 
-use super::{Actor, ActorId, ActorReference, Deadline, DownMessage, ExitMessage, ExitReason, RegisterError};
+use super::{Actor, ActorId, ActorReference, Deadline, DownMessage, ExitMessage, ExitReason, RegisterError, ShutdownReason};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -274,7 +274,7 @@ impl<S, C, R, M> Step<S, C, R, M> {
     // turn even a normal stop into a failure that must report that request.
     pub fn with_message(mut self, has_terminate: bool, from: Option<ActorId>, describe: impl FnOnce() -> String) -> Self
     where
-        R: ExitReason,
+        R: ShutdownReason,
     {
         if let Self::Stop { reason, last_message, .. } = &mut self
             && (has_terminate || !reason.is_shutdown())

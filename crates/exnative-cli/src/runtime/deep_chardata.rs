@@ -10,7 +10,7 @@ enum DeepUnicodeItem<T, End = Binary> {
 trait ChardataEnd<T>: Clone {
     fn binary(value: Binary) -> Self;
     /// An end holding an invalid term, when this end type can carry one.
-    fn invalid(value: T) -> Option<Self>;
+    fn invalid_term(value: T) -> Option<Self>;
     fn as_binary(&self) -> Option<&Binary>;
     fn into_leaf(self, binary: &impl Fn(Binary) -> T) -> T;
 }
@@ -20,7 +20,7 @@ impl<T> ChardataEnd<T> for Binary {
         value
     }
 
-    fn invalid(_value: T) -> Option<Self> {
+    fn invalid_term(_value: T) -> Option<Self> {
         None
     }
 
@@ -44,7 +44,7 @@ impl<T: Clone> ChardataEnd<T> for ChardataTerm<T> {
         Self::Binary(value)
     }
 
-    fn invalid(value: T) -> Option<Self> {
+    fn invalid_term(value: T) -> Option<Self> {
         Some(Self::Invalid(value))
     }
 

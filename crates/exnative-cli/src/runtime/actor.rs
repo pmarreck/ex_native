@@ -53,8 +53,12 @@ pub enum RootOutcome<T, R> {
 pub trait ExitReason: Clone + Send + Sync + 'static {
     fn atom(name: &'static str) -> Self;
     fn atom_name(&self) -> Option<&'static str>;
-    fn is_shutdown(&self) -> bool;
     fn diagnostic(&self) -> String;
+}
+
+/// Apart from the other questions, as only servers and supervisors ask.
+pub trait ShutdownReason {
+    fn is_shutdown(&self) -> bool;
 }
 
 impl ExitReason for &'static str {
@@ -66,12 +70,14 @@ impl ExitReason for &'static str {
         Some(*self)
     }
 
-    fn is_shutdown(&self) -> bool {
-        matches!(*self, "normal" | "shutdown")
-    }
-
     fn diagnostic(&self) -> String {
         (*self).to_owned()
+    }
+}
+
+impl ShutdownReason for &'static str {
+    fn is_shutdown(&self) -> bool {
+        matches!(*self, "normal" | "shutdown")
     }
 }
 
@@ -570,7 +576,7 @@ impl<M, R: ExitReason> ActorTasks<M, R> {
 }
 
 impl<M, R: ExitReason> ProcessRecord<M, R> {
-    fn exit_signal(
+    fn receive_exit(
         &self,
         sender: ActorId,
         reason: R,
@@ -981,7 +987,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }
         let actor = &tasks.endpoints[&self.pid().process];
         if actor.trap_exit {
-            actor.exit_signal(pid, R::atom("noproc"), false, false, message);
+            actor.receive_exit(pid, R::atom("noproc"), false, false, message);
         }
         actor.trap_exit
     }
@@ -1012,7 +1018,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             let tasks = self.system.tasks.lock().unwrap();
             pid.runtime == self.system.identity
                 && tasks.endpoints.get(&pid.process).is_some_and(|record| {
-                    record.exit_signal(self.pid(), reason, true, self_exit, message)
+                    record.receive_exit(self.pid(), reason, true, self_exit, message)
                 })
         };
         if self_exit && fatal {
@@ -1295,7 +1301,7 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         for (peer, message) in process.links {
             if let Some(record) = tasks.endpoints.get_mut(&peer) {
                 record.links.remove(&pid.process);
-                record.exit_signal(pid, reason.clone(), false, false, message);
+                record.receive_exit(pid, reason.clone(), false, false, message);
             }
         }
         for id in process.watched_by {

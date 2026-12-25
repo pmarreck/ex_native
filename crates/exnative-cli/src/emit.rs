@@ -11216,7 +11216,7 @@ fn emit_actor_exit_reason(rust: &mut String, representation: Representation<'_>)
     };
     let text = case::value_text("&self.0", ty, representation);
     let shutdown = supervisor::is_shutdown("&self.0", ty, representation);
-    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n    fn is_shutdown(&self) -> bool {{ {shutdown} }}\n    fn diagnostic(&self) -> String {{ self.atom_name().map(str::to_owned).unwrap_or_else(|| self.inspect()) }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason, ActorDictionary>;").unwrap();
+    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n    fn diagnostic(&self) -> String {{ self.atom_name().map(str::to_owned).unwrap_or_else(|| self.inspect()) }}\n}}\nimpl actor_runtime::ShutdownReason for ActorExitReason {{\n    fn is_shutdown(&self) -> bool {{ {shutdown} }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason, ActorDictionary>;").unwrap();
     if let Some(failures) = representation.actor_failures {
         emit_actor_failures(rust, failures, representation);
     }

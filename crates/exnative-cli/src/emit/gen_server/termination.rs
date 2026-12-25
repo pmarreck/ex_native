@@ -30,7 +30,7 @@ pub(super) fn emit<'a>(
     let name = crate::emit::case::value_text("&name", Type::ATOM, representation);
     write!(
         rust,
-        "if {failed}!actor_runtime::ExitReason::is_shutdown(&_reason) {{ "
+        "if {failed}!actor_runtime::ShutdownReason::is_shutdown(&_reason) {{ "
     )
     .unwrap();
     if let Some(policy) = &plan.report_policy {

@@ -115,7 +115,7 @@ impl<T: Clone, E: ChardataEnd<T>> ChardataTail<T, E> {
                     // Like a binary, an invalid term becomes the focused end, so a
                     // trailing singleton is unwrapped into the remainder's tail
                     // ([98, :invalid] continues as [98 | :invalid]) as on BEAM.
-                    NestedPointInput::Invalid => match E::invalid(value.clone()) {
+                    NestedPointInput::Invalid => match E::invalid_term(value.clone()) {
                         Some(end) => Self::End(end),
                         None => {
                             return ChardataFocus::Invalid {
