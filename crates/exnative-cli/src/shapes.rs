@@ -121,6 +121,9 @@ pub struct Shapes {
     recursive_actor_exit: Option<(Type, Type)>,
     recursive_source_stack: Option<(Type, Type)>,
     struct_inspections: BTreeMap<String, StructInspection>,
+    /// Structs with an Inspect implementation in the program, which may
+    /// leave out what must not be shown.
+    own_inspections: BTreeSet<String>,
     function_metadata: BTreeMap<TypeKey, FunctionMetadata>,
 }
 
@@ -526,6 +529,14 @@ impl Shapes {
         self.struct_inspections
             .entry(module.to_owned())
             .or_insert(inspection);
+    }
+
+    pub fn register_own_inspection(&mut self, module: String) {
+        self.own_inspections.insert(module);
+    }
+
+    pub fn has_own_inspection(&self, module: &str) -> bool {
+        self.own_inspections.contains(module)
     }
 
     pub fn struct_inspection(&self, module: &str) -> Option<&StructInspection> {

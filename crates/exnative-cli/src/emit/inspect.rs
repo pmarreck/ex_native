@@ -28,7 +28,6 @@ pub(super) fn emit<'a>(
 ) {
     rust.push_str(include_str!("../inspect_modes.rs"));
     rust.push_str(include_str!("../runtime/inspect_layout.rs"));
-    rust.push_str(include_str!("../runtime/value_inspect.rs"));
     let shapes = representation.shapes;
     let mut layouts = BTreeMap::new();
     let mut custom_layouts = BTreeMap::<_, BTreeMap<_, _>>::new();
@@ -66,6 +65,23 @@ pub(super) fn emit<'a>(
             }
         });
     }
+    // An inspector of the program is called with the actor that prints.
+    let actor = representation.actor_context && !custom_layouts.is_empty();
+    super::emit_runtime_template(
+        rust,
+        include_str!("../runtime/value_inspect.rs"),
+        &[
+            (
+                "actor field",
+                if actor {
+                    "actor: Option<&'a ActorContext>,"
+                } else {
+                    ""
+                },
+            ),
+            ("no actor", if actor { "actor: None," } else { "" }),
+        ],
+    );
     let explicit_radix = program
         .reachability
         .capabilities
@@ -87,7 +103,7 @@ pub(super) fn emit<'a>(
         let rust_type = representation.rust_type(ty);
         if let Some(dispatch) = custom_layouts.get(&repr) {
             let line = rust.lines().count() + 1;
-            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ match out.custom_site {{ ").unwrap();
+            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ {}match out.custom_site {{ ", if actor { "let _actor = out.actor.expect(\"printing actor\"); " } else { "" }).unwrap();
             for (site, call) in dispatch {
                 write!(rust, "Some({site}) => {{ ").unwrap();
                 if let ExprKind::FlattenInspectionDocument { value, layout, .. } = &call.kind {

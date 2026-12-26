@@ -5939,6 +5939,11 @@ pub fn analyze(
         })?;
     let mut analyzer = lower_functions(&functions, project, &entry, &function.span, target)?;
     analyzer.validate_recursive_maps()?;
+    for module in functions.keys().filter_map(inspection::own_inspection) {
+        analyzer
+            .shapes
+            .register_own_inspection(format!("Elixir.{module}"));
+    }
     if analyzer.reachability.adapters.contains_key("rand.seed/2") {
         for function in analyzer.lowered.values() {
             let mut discarded = BTreeSet::new();

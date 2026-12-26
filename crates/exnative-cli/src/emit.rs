@@ -9591,7 +9591,12 @@ fn expression<'a>(
                 .collect::<Vec<_>>()
                 .join(", ");
             let site = custom.as_ref().map(|dispatch| dispatch.site);
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}, {site:?}); _out.sort_maps = {sorted_maps}; {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
+            let actor = if site.is_some() && representation.actor_context {
+                "_out.actor = Some(_actor); "
+            } else {
+                ""
+            };
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}, {site:?}); _out.sort_maps = {sorted_maps}; {actor}{name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
         }
         ExprKind::ExceptionMessage { exception, call } => {
             rust.push_str("{ let _exception = ");

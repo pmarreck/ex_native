@@ -1,6 +1,6 @@
 use super::{
     Adapter, Analyzer, CaseClause, ChardataMode, ExprKind, FunctionId, InspectionDispatch,
-    MatchFailure, OutputChannel, Projection, Target, Type, TypedExpr,
+    MatchFailure, OutputChannel, Projection, Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
 use crate::inspect_modes::{
@@ -96,6 +96,35 @@ impl Default for InspectionOptions {
             protocol_fields: BTreeMap::new(),
         }
     }
+}
+
+/// The structs of Elixir with their own Inspect implementation. None of
+/// their fields is secret.
+const LIBRARY_INSPECTIONS: [&str; 17] = [
+    "Date",
+    "Date.Range",
+    "DateTime",
+    "Duration",
+    "HashDict",
+    "HashSet",
+    "Inspect.Error",
+    "Macro.Env",
+    "MapSet",
+    "NaiveDateTime",
+    "Range",
+    "Regex",
+    "Stream",
+    "Time",
+    "URI",
+    "Version",
+    "Version.Requirement",
+];
+
+/// The struct that `id` inspects, if the program implements it.
+pub(super) fn own_inspection(id: &FunctionId) -> Option<&str> {
+    let module = id.module.strip_prefix("Inspect.")?;
+    ((id.name.as_str(), id.arity) == ("inspect", 2) && !LIBRARY_INSPECTIONS.contains(&module))
+        .then_some(module)
 }
 
 impl Analyzer<'_> {
@@ -350,9 +379,6 @@ impl Analyzer<'_> {
         let Shape::Struct { module, .. } = self.shapes.get(ty)? else {
             return None;
         };
-        if self.target != Target::Native {
-            return None;
-        }
         let module = module.strip_prefix("Elixir.").unwrap_or(module);
         let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
         self.definitions

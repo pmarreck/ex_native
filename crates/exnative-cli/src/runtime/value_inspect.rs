@@ -8,7 +8,7 @@ impl InspectionText for Vec<u8> {
     }
 }
 
-struct ValueInspection {
+struct ValueInspection<'a> {
     sort_maps: bool,
     text: Vec<u8>,
     remaining: usize,
@@ -17,20 +17,21 @@ struct ValueInspection {
     layout: Option<InspectionLayout>,
     #[allow(dead_code, reason = "only programs that print numbers, binaries or charlists read it")]
     modes: InspectModes,
-    colors: &'static [(InspectColor, &'static str)],
+    colors: &'a [(InspectColor, &'static str)],
     reset_color: &'static str,
     #[allow(dead_code, reason = "only programs with their own Inspect implementation read it")]
     custom_site: Option<usize>,
+    /*exn:actor field*/
     colored: Vec<ColoredSection>,
 }
 
-impl ValueInspection {
+impl<'a> ValueInspection<'a> {
     fn new(
         remaining: usize,
         printable_limit: usize,
         width: Option<usize>,
         modes: InspectModes,
-        colors: &'static [(InspectColor, &'static str)],
+        colors: &'a [(InspectColor, &'static str)],
         reset_color: &'static str,
         custom_site: Option<usize>,
     ) -> Self {
@@ -44,6 +45,7 @@ impl ValueInspection {
             colors,
             reset_color,
             custom_site,
+            /*exn:no actor*/
             colored: Vec::new(),
         }
     }

@@ -1327,6 +1327,8 @@
         "recursive-catch-actor ${./tests/project/recursive-catch.ex} actor RecursiveCatch.run"
         "recursive-prefix-native ${./tests/project/recursive-prefix.ex} native RecursivePrefix.run"
         "recursive-prefix-actor ${./tests/project/recursive-prefix.ex} actor RecursivePrefix.run"
+        "inspect-own-native ${./tests/project/inspect-own.ex} native InspectOwn.run"
+        "inspect-own-actor ${./tests/project/inspect-own.ex} actor InspectOwn.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
         "mixed-rescue-actor ${./tests/project/mixed-rescue.ex} actor MixedRescue.run"
         "boolean-rescue-native ${./tests/project/boolean-rescue.ex} native BooleanRescue.run"

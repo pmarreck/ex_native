@@ -1,4 +1,4 @@
-impl ValueInspection {
+impl ValueInspection<'_> {
     fn raw_file_descriptor(&mut self, binary: bool, owner: &str, id: u64, read_ahead: usize) {
         self.sequence(
             "{",

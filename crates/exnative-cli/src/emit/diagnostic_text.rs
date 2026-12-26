@@ -101,6 +101,12 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             }
             Shape::Map(Some((key, item)), _) => map_text(value, *key, *item, representation),
             Shape::Map(None, _) => "\"%{}\".to_owned()".into(),
+            // Its own inspector decides which fields may be shown. A
+            // message cannot call it, so it shows none.
+            Shape::Struct { module, .. } if representation.shapes.has_own_inspection(module) => {
+                let name = module.strip_prefix("Elixir.").unwrap_or(module);
+                format!("{:?}.to_owned()", format!("#{name}<...>"))
+            }
             Shape::Struct {
                 module,
                 fields,
