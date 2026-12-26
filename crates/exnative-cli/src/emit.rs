@@ -2225,6 +2225,7 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
             ("arithmetic report", &report),
         ],
     );
+    rust.push_str(include_str!("runtime/float_message.rs"));
 }
 
 fn emit_integer_runtime(rust: &mut String, representation: Representation<'_>) {

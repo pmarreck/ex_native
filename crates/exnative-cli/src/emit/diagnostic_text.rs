@@ -1,5 +1,6 @@
-use super::{Representation, default_value};
+use super::{Representation, default_value, scalar_order};
 use crate::analysis::Type;
+use crate::compare::Comparison;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
 use crate::wire::StructInspection;
@@ -41,7 +42,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match representation.shapes.repr(ty) {
         Repr::Atom => format!("inspect_atom(*({value}))"),
         Repr::Integer => format!("({value}).to_string()"),
-        Repr::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
+        Repr::Float => format!("float_message(f64::from_bits(({value}).0))"),
         Repr::Bitstring => format!("({value}).bit_view().inspect_segments()"),
         Repr::Binary => {
             let bytes = if representation.owned_binary {
@@ -119,6 +120,11 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             {
                 derived_text(value, inspection, fields, declaration_order, representation)
             }
+            Shape::Struct { module, fields, .. }
+                if module == "Elixir.Range" && fields.iter().all(|(_, ty)| ty.is_integer()) =>
+            {
+                range_text(value, representation)
+            }
             Shape::Struct {
                 module,
                 fields,
@@ -192,6 +198,26 @@ fn derived_text(
     let fields = shown.chain(rest).collect::<Vec<_>>().join(", ");
     format!(
         "inspect_sequence({open:?}, {close:?}, Vec::<Option<String>>::from([{fields}]).into_iter().flatten())"
+    )
+}
+
+/// `first..last`, with the step if a reader could not tell it.
+fn range_text(value: &str, representation: Representation<'_>) -> String {
+    let order = scalar_order(
+        Comparison::LessEqual,
+        Type::Integer,
+        Type::Integer,
+        representation,
+    );
+    let one = if representation.bigint {
+        "Integer::Small(1)"
+    } else {
+        "1"
+    };
+    format!(
+        "{{ let (_left, _right, _step) = (&({value}).0, &({value}).1, &({value}).2); \
+         let _plain = *_step == {one} && ({order}).is_le(); \
+         if _plain {{ format!(\"{{_left}}..{{_right}}\") }} else {{ format!(\"{{_left}}..{{_right}}//{{_step}}\") }} }}"
     )
 }
 

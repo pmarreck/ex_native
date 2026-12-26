@@ -1331,6 +1331,8 @@
         "inspect-own-actor ${./tests/project/inspect-own.ex} actor InspectOwn.run"
         "inspect-derived-native ${./tests/project/inspect-derived.ex} native InspectDerived.run"
         "inspect-derived-actor ${./tests/project/inspect-derived.ex} actor InspectDerived.run"
+        "message-values-native ${./tests/project/message-values.ex} native MessageValues.run"
+        "message-values-actor ${./tests/project/message-values.ex} actor MessageValues.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
         "mixed-rescue-actor ${./tests/project/mixed-rescue.ex} actor MixedRescue.run"
         "boolean-rescue-native ${./tests/project/boolean-rescue.ex} native BooleanRescue.run"
