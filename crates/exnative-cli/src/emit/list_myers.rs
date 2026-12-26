@@ -118,7 +118,10 @@ fn nested_callback<'a>(
             .pattern_for("script", computation.ty, member)
             .expect("valid callback result");
         if member.is_atom() {
-            write!(rust, "{pattern} if matches!(script, \"nil\" | \"false\") => None, {pattern} => return Err(RuntimeError::BifArgument(\"\")), ").unwrap();
+            let other = shapes
+                .pattern_for("_", computation.ty, member)
+                .expect("valid callback result");
+            write!(rust, "{pattern} if matches!(script, \"nil\" | \"false\") => None, {other} => return Err(RuntimeError::BifArgument(\"\")), ").unwrap();
         } else {
             let value = shapes.convert("script", member, result.expect("nested script layout"));
             write!(rust, "{pattern} => Some({value}), ").unwrap();

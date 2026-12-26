@@ -61,8 +61,10 @@ pub(super) fn configured(
             (target, object)
         };
         let notification = down_message_value("tag", &object, message, rep);
+        let [reference, pid, reason] = ["reference", "pid", "reason"]
+            .map(|name| super::unread::or_wildcard(name, &notification));
         format!(
-            "_actor.monitor_configured({target}, alias, priority, move |reference, pid, reason| {notification})?"
+            "_actor.monitor_configured({target}, alias, priority, move |{reference}, {pid}, {reason}| {notification})?"
         )
     })
 }

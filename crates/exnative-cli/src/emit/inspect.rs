@@ -89,12 +89,15 @@ pub(super) fn emit<'a>(
             let line = rust.lines().count() + 1;
             write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ match out.custom_site {{ ").unwrap();
             for (site, call) in dispatch {
-                write!(rust, "Some({site}) => {{ let document = &(").unwrap();
+                write!(rust, "Some({site}) => {{ ").unwrap();
                 if let ExprKind::FlattenInspectionDocument { value, layout, .. } = &call.kind {
+                    let text = document_text(layout, "out.text");
+                    let document = unread::or_wildcard("document", &text);
+                    write!(rust, "let {document} = &(").unwrap();
                     expression(value, indices, rust, line, mappings, representation);
-                    rust.push_str("); ");
-                    append_document(rust, layout, "out.text");
+                    write!(rust, "); {text}").unwrap();
                 } else {
+                    rust.push_str("let document = &(");
                     expression(call, indices, rust, line, mappings, representation);
                     rust.push_str("); out.text.extend_from_slice(document.as_bytes()); ");
                 }
@@ -111,6 +114,13 @@ pub(super) fn emit<'a>(
             .unwrap();
         }
     }
+}
+
+/// The code of `append_document`.
+fn document_text(layout: &InspectionDocumentLayout, output: &str) -> String {
+    let mut text = String::new();
+    append_document(&mut text, layout, output);
+    text
 }
 
 pub(super) fn append_document(rust: &mut String, layout: &InspectionDocumentLayout, output: &str) {
@@ -135,9 +145,9 @@ pub(super) fn append_document(rust: &mut String, layout: &InspectionDocumentLayo
         Document::Union { id, members } => {
             rust.push_str("match document { ");
             for (index, member) in members.iter().enumerate() {
-                write!(rust, "Shape{id}::V{index}(document) => {{ ").unwrap();
-                append_document(rust, member, output);
-                rust.push_str("}, ");
+                let text = document_text(member, output);
+                let document = unread::or_wildcard("document", &text);
+                write!(rust, "Shape{id}::V{index}({document}) => {{ {text}}}, ").unwrap();
             }
             rust.push_str("} ");
         }
@@ -342,11 +352,12 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             }
             Shape::ImproperList { item, terminal } => {
                 let ascii = char_code(*item, "item", representation).unwrap_or_else(|| "None".into());
+                let code = unread::or_wildcard("item", &ascii);
                 let item = function(representation.shapes.repr(*item));
                 let terminal = function(representation.shapes.repr(*terminal));
                 format!(r#"let heads = value.0.len();
                     if out.printable_limit <= heads
-                        && out.list_text(value.0.iter(), heads.saturating_add(1), |item| {ascii}) {{ return; }}
+                        && out.list_text(value.0.iter(), heads.saturating_add(1), |{code}| {ascii}) {{ return; }}
                     let mut _items = value.0.iter();
                     out.cons(heads, |out, _| {item}(out, _items.next().expect("cons cell index")), |out| {terminal}(out, &value.1));"#)
             }
@@ -386,8 +397,9 @@ fn map(key: Type, item: Type, representation: Representation<'_>) -> String {
 }
 
 fn tuple(fields: &[Type], shapes: &Shapes) -> String {
+    let out = if fields.is_empty() { "_" } else { "out" };
     let mut body = format!(
-        "out.sequence(\"{{\", \"}}\", SectionStyle::Flexible, 0..{}, |out, index| match index {{ ",
+        "out.sequence(\"{{\", \"}}\", SectionStyle::Flexible, 0..{}, |{out}, index| match index {{ ",
         fields.len()
     );
     for (index, &ty) in fields.iter().enumerate() {

@@ -255,10 +255,11 @@ fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> Stri
         || format!("return Err({LOOKUP_POSITION_ERROR})"),
         |(element, list)| lookup_found_elements(call, element, list, result, rep),
     );
+    let kind = unread::or_wildcard("kind", &found);
     format!(
         "let position: i64 = {index};
         if position <= 0 {{ return Err({RANGE}); }}
-        let (kind, rows) = {lookup};
+        let ({kind}, rows) = {lookup};
         if rows.is_empty() {{ {missing} }} else {{ {found} }}"
     )
 }
@@ -334,10 +335,12 @@ fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     }
     let missing = rep.shapes.convert("\"undefined\"", Type::ATOM, result);
     let item = rep.project_operand("_ets_arg1", call.args[1].ty, Type::ATOM);
+    let [owner, size, keypos] =
+        ["owner", "size", "keypos"].map(|name| unread::or_wildcard(name, &fields));
     format!(
         "match _actor.table_info(table) {{
             None => {missing},
-            Some((owner, size, keypos)) => match {item} {{
+            Some(({owner}, {size}, {keypos})) => match {item} {{
                 {fields}
                 _ => return Err(RuntimeError::BifArgument(\"  * 2nd argument: invalid ETS information item\\n\")),
             }},

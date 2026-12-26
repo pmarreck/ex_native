@@ -1703,7 +1703,8 @@ fn emit_match_check<'a>(
                 write!(rust, "; match &({subject}) {{ ").unwrap();
                 for (member, access) in members {
                     let found = field_lookup(access, "member", key.ty, *output, representation);
-                    write!(rust, "Shape{shape}::V{member}(member) => {found}, ").unwrap();
+                    let name = super::unread::or_wildcard("member", &found);
+                    write!(rust, "Shape{shape}::V{member}({name}) => {found}, ").unwrap();
                 }
                 rust.push_str(uncovered(value.ty, members.len(), representation));
                 rust.push_str("} }");

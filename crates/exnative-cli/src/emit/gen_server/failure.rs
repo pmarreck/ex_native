@@ -97,7 +97,8 @@ pub(super) fn emit(
             || "return Err(RuntimeError::BifArgument(\"\"))".into(),
             |pair| shapes.convert("crate::ExnShared::new((\"nodedown\", host))", pair, reason),
         );
-        format!("if let Some(host) = _disconnected {{ {disconnected} }} else {{ {missing} }}")
+        let host = crate::emit::unread::or_wildcard("host", &disconnected);
+        format!("if let Some({host}) = _disconnected {{ {disconnected} }} else {{ {missing} }}")
     } else {
         missing
     };

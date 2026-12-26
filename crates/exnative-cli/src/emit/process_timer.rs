@@ -22,6 +22,7 @@ pub(super) fn operation(call: &TimerCall, rep: Representation<'_>) -> String {
                 "_timer_arg2"
             };
             let payload = actor_message(value, message, rep);
+            let reference = super::unread::or_wildcard("reference", &payload);
             let range = argument(1, "out of range");
             let max = argument(1, "exceeds the maximum supported time value");
             format!(
@@ -41,7 +42,7 @@ pub(super) fn operation(call: &TimerCall, rep: Representation<'_>) -> String {
                 let Some(deadline) = deadline else {{ {max}; }};
                 let recipient = {recipient};
                 _actor.start_process_timer(recipient, tokio::time::Instant::from_std(deadline),
-                    move |reference| {payload})?"
+                    move |{reference}| {payload})?"
             )
         }
         TimerOperation::Query { cancel, options } => {

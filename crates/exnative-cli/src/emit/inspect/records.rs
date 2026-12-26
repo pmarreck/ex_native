@@ -19,8 +19,9 @@ pub(super) fn struct_fields<'a>(
     } else {
         format!("(0..{field_count}){filter}")
     };
+    let out = if arms.is_empty() { "_" } else { "out" };
     format!(
-        r#"out.sequence({open:?}, "}}", SectionStyle::Strict, {indices}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#
+        r#"out.sequence({open:?}, "}}", SectionStyle::Strict, {indices}, |{out}, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#
     )
 }
 

@@ -80,12 +80,14 @@ pub(super) fn ready<'a>(
         init.error,
         repr.actor_exit,
     );
+    let [kind, detail, value] =
+        ["kind", "detail", "value"].map(|name| crate::emit::unread::or_wildcard(name, &reason));
     let atom = |value: &str| repr.shapes.convert(value, Type::ATOM, init.field);
     let invalid_strategy = atom("value");
     let invalid_shutdown = atom("shutdown");
     write!(
         rust,
-        r#"let failure = |kind, detail, value| ActorExitReason({reason}); "#
+        r#"let failure = |{kind}, {detail}, {value}| ActorExitReason({reason}); "#
     )
     .unwrap();
     write!(

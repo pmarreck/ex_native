@@ -155,7 +155,16 @@ pub(super) fn start<'a>(
     } else {
         rust.push_str("move |_| Box::pin(async move { Ok(Some((_children, _settings))) })");
     }
-    write!(rust, ", {timeout}, _signals).await? {{ Ok(pid) => {success}, Err(supervisor::StartFailure::Ignore) => {ignored}, Err(supervisor::StartFailure::Init(reason)) => {rejected}, Err(supervisor::StartFailure::Child {{ id, reason }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted({owner})) => {taken} }} }}").unwrap();
+    let [id, reason] = ["id", "reason"].map(|name| {
+        if super::unread::or_wildcard(name, &failure) == name {
+            name.to_owned()
+        } else {
+            format!("{name}: _")
+        }
+    });
+    let init_reason = super::unread::or_wildcard("reason", &rejected);
+    let pid = super::unread::or_wildcard("pid", &success);
+    write!(rust, ", {timeout}, _signals).await? {{ Ok({pid}) => {success}, Err(supervisor::StartFailure::Ignore) => {ignored}, Err(supervisor::StartFailure::Init({init_reason})) => {rejected}, Err(supervisor::StartFailure::Child {{ {id}, {reason} }}) => {failure}, Err(supervisor::StartFailure::Timeout) => {rollback}, Err(supervisor::StartFailure::AlreadyStarted({owner})) => {taken} }} }}").unwrap();
 }
 
 fn already_started(
