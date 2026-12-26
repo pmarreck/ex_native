@@ -24,9 +24,12 @@ compiled_cases() {
 source_cases() {
   sed -nE 's/^ *def +([a-z_][A-Za-z0-9_]*[?!]?) *(\( *\))?( +do|,|$).*/\1/p' "$1"
 }
-# Only an actor program can start the process of `child` and `raised`.
+# Only an actor program can start the process of these.
+watching='child|raised|watched|chosen'
+# Only a process of an actor program has an identity.
+identified='own_process|own_process_kept'
 target_cases() {
-  if [[ $1 == native ]]; then grep -vxE 'run|child|raised'; else grep -vx run; fi | LC_ALL=C sort
+  if [[ $1 == native ]]; then grep -vxE "run|$watching|$identified"; else grep -vx run; fi | LC_ALL=C sort
 }
 while (( $# )); do
   name=$1 file=$2 target=$3 entry=$4
@@ -66,12 +69,6 @@ while (( $# )); do
           if grep -q '^    Attempted function clauses' "$out/$name-$function.err"; then
             # Elixir pads the lines of this report with spaces.
             sed -i 's/ *$//' "$out/$name-$function.err"
-            if [[ $target == actor ]]; then
-              # An actor program does not list the clauses. Its report has
-              # the arguments, the place and the callers.
-              sed -i '/^    Attempted function clauses/,/^$/d; /^        def only_[a-z]*(-1-/,/^$/d' \
-                "$out/$name-$function.err"
-            fi
           fi
         done
       fi
@@ -291,7 +288,7 @@ BANNER
             >"$out/$name-$function.out" 2>"$name-$function/stderr" || rc=$?
           test "$rc" = 1
           skipped=0
-          if [[ $function == child || $function == raised ]]; then
+          if [[ $function =~ ^($watching)$ ]]; then
             # The report of a process has no frames.
             printf '%s\n' '** (KeyError) key :child not found in:' '' \
               '    %{id: 1, name: 2}' '' >child-report

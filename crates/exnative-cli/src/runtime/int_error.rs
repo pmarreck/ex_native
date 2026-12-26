@@ -59,6 +59,7 @@ enum RuntimeError {
     TypedFunctionClause {
         function: &'static FunctionClauseInfo,
         arguments: Box<MatchExceptionTerm>,
+        report: ArgumentsReport,
     },
     BadFunction(String),
     BadArity(Box<BadArityFailure>),
@@ -175,6 +176,9 @@ struct FunctionClauseInfo {
 // only for a report. Most of these errors are rescued and never printed.
 struct ClauseReport(Box<dyn Fn() -> NativeClauseReport/*exn:clause thread*/>);
 
+// Writes the report from the arguments that the error keeps for its stack.
+/*exn:arguments report*/
+
 impl std::fmt::Debug for ClauseReport {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("ClauseReport")
@@ -240,6 +244,17 @@ impl RuntimeError {
             Self::BifArgument(TABLE_KEY) => "badkey",
             _ => return None,
         })
+    }
+
+    // For a handler that still reads the stack, which does not have the
+    // arguments of this call.
+    fn without_report(mut self) -> Self {
+        if let Self::Source(failure) = &mut self
+            && let Self::SourceFunctionClause(_, report) = &mut failure.cause
+        {
+            *report = None;
+        }
+        self
     }
 
     fn source_error(&self) -> &Self {
@@ -486,8 +501,12 @@ impl RuntimeError {
         }
         // The report of the main program shows the supplied arguments.
         // Spawned processes use the terse report.
-        if blame && let Self::SourceFunctionClause(function, Some(report)) = self.source_error() {
-            report_function_attempts(function, &(report.0)());
+        if blame {
+            match self.source_error() {
+                Self::SourceFunctionClause(function, Some(report)) => report_function_attempts(function, &(report.0)()),
+                Self::TypedFunctionClause { function, arguments, report } => report_function_attempts(function, &/*exn:arguments call*/),
+                _ => {}
+            }
         }
         if include_source && let Self::Source(failure) = self {
             if let Self::MapLookup { key, map, map_get: true, .. } = &failure.cause {

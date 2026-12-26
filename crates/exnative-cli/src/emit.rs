@@ -216,6 +216,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
+    keeps_process: bool,
     client_frames: &'a actor_frames::Frames<'a>,
     compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
     /// The frontend's directory, whose files a frame names relative to it.
@@ -707,6 +708,7 @@ pub fn package(
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
+        keeps_process: clause_report::keeps_process(program),
         client_frames: &client_frames,
         compiled_frame_files: &compiled_frame_files,
         frontend_directory: program.frontend_directory.as_deref(),
@@ -2214,6 +2216,7 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
         ]
         .concat()
     };
+    let (arguments_report, arguments_call) = clause_report::runtime(representation);
     emit_runtime_template(
         rust,
         include_str!("runtime/int_error.rs"),
@@ -2243,6 +2246,8 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
                 ),
             ),
             ("arithmetic report", &report),
+            ("arguments report", arguments_report),
+            ("arguments call", arguments_call),
             (
                 "clause thread",
                 if representation.actor_context {
@@ -9457,10 +9462,10 @@ fn expression<'a>(
                         }
                     }
                 }
-                let release = clause_report::is_kept(rescue.classes.as_deref(), representation);
+                let release = clause_report::is_kept(rescue.classes.as_deref());
                 if release {
                     rust.push_str("{ ");
-                    rust.push_str(clause_report::DROP);
+                    rust.push_str(clause_report::release(&rescue.body));
                 }
                 emit_rescue_result(
                     &rescue.body,

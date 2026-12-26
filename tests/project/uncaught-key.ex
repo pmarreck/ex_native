@@ -76,6 +76,28 @@ defmodule UncaughtKey do
 
   def only_first(1, _value), do: :one
 
+  # A guard asks for the process, which has ended when the report is written.
+  def own_process do
+    first = data().id
+    {:done, only_here(first + 1, first)}
+  end
+
+  # The same in a program that reads a stack, whose errors keep the arguments.
+  def own_process_kept do
+    first = data().id
+
+    try do
+      only_here(first + 2, first)
+    rescue
+      FunctionClauseError -> IO.inspect(__STACKTRACE__ != [])
+    end
+
+    {:done, only_here(first + 1, first)}
+  end
+
+  def only_here(n, first) when n == first and self() != first, do: :first
+  def only_here(n, first) when n > first and self() == first, do: :second
+
   # A process reports its error without a stack. Then the main one fails.
   def child do
     crash()
@@ -88,6 +110,28 @@ defmodule UncaughtKey do
     crash()
     raise ArgumentError, "after the process"
   end
+
+  # The same report as `hidden`, in a program that watches a process.
+  def watched do
+    crash()
+    token = %UncaughtKey.Token{name: "shown", secret: "hidden"}
+    value = only_first(data().id + 1, token)
+    {:done, value}
+  end
+
+  # An argument that can have one of several types.
+  def chosen do
+    crash()
+    value = only_pair(choose(data().id), data().name)
+    {:done, value}
+  end
+
+  def choose(1), do: {:ok, 5}
+  def choose(2), do: "text"
+  def choose(_), do: :none
+
+  def only_pair({:ok, 1}, _value), do: :one
+  def only_pair(_choice, 3), do: :three
 
   defp crash do
     {pid, reference} = spawn_monitor(fn -> read(data(), :child) end)

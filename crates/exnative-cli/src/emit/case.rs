@@ -171,10 +171,8 @@ fn emit_case<'a>(
             rust.push_str("{ ");
         }
         // Until here, a `catch` may have to raise the same error again.
-        if matches!(failure, MatchFailure::TryCatch)
-            && super::clause_report::is_kept(None, representation)
-        {
-            rust.push_str(super::clause_report::DROP);
+        if matches!(failure, MatchFailure::TryCatch) {
+            rust.push_str(super::clause_report::release(&clause.body));
         }
         if movable {
             for index in super::moves::released(clause) {
@@ -333,26 +331,37 @@ fn emit_case<'a>(
                         )
                     }));
                 }
+                let report = super::clause_report::from_arguments(
+                    subjects,
+                    clauses,
+                    mfa.as_deref()
+                        .expect("typed named clause failure has source metadata"),
+                    *ty,
+                    indices,
+                    line,
+                    representation,
+                );
                 format!(
-                    "TypedFunctionClause {{ function: {}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{}]))) }}",
+                    "TypedFunctionClause {{ function: {}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{}]))), report: {report} }}",
                     function
                         .as_ref()
                         .expect("typed named clause failure has source metadata"),
                     items.join(", ")
                 )
             } else if let (Some(function), Some(mfa)) = (function, mfa) {
-                if report_source {
-                    let report = super::clause_report::emit(
+                let report = origin.map(|_| {
+                    super::clause_report::emit(
                         subjects,
                         clauses,
                         mfa,
                         indices,
                         line,
                         representation,
-                    );
-                    format!("SourceFunctionClause({function}, Some({report}))")
-                } else {
-                    format!("SourceFunctionClause({function}, None)")
+                    )
+                });
+                match report {
+                    Some(report) => format!("SourceFunctionClause({function}, Some({report}))"),
+                    None => format!("SourceFunctionClause({function}, None)"),
                 }
             } else {
                 format!("FunctionClause({:?})", id.to_string())
