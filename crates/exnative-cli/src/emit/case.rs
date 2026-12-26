@@ -265,11 +265,12 @@ fn emit_case<'a>(
             rust.push_str("} ");
         }
     }
-    if *exhaustive
-        && clauses
-            .last()
-            .is_some_and(|clause| !clause.checks.is_empty() || !clause.guards.is_empty())
-    {
+    // A clause without a condition always leaves, so nothing can follow it.
+    let covered = clauses
+        .iter()
+        .any(|clause| clause.checks.is_empty() && clause.guards.is_empty());
+    let exhaustive = *exhaustive || covered;
+    if exhaustive && !covered && !clauses.is_empty() {
         rust.push_str("unreachable!(\"all native variants handled\"); ");
     } else if select {
         if !exhaustive {
