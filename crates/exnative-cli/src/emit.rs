@@ -2851,9 +2851,8 @@ fn match_term_error(
     representation: Representation<'_>,
 ) -> String {
     if let Ok(member) = representation.exception_member(&term) {
-        let value = representation
-            .shapes
-            .convert(&format!("(*({value})).clone()"), ty, term);
+        let value = owned(&format!("*({value})"), ty, representation);
+        let value = representation.shapes.convert(&value, ty, term);
         let class = exception.class();
         let description = exception.description();
         format!(
@@ -3028,7 +3027,8 @@ fn collect_list_items(
         }
         Some(None) => {}
         None => {
-            let item = shapes.convert(&format!("(*({value})).clone()"), source, element);
+            let item = owned(&format!("*({value})"), source, representation);
+            let item = shapes.convert(&item, source, element);
             write!(rust, "_items.push({item}); ").unwrap();
         }
     }
@@ -7687,11 +7687,32 @@ fn expression<'a>(
                 rust.push_str("for _for_item in ");
             }
             match domain {
-                ForDomain::List(list) => list_iteration(rust, source.ty, list, representation.shapes),
-                ForDomain::ListOrRange { members, element } => mixed_iteration(rust, source.ty, members, *element, representation),
-                ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| crate::ExnShared::new((key.clone(), value.clone())))"),
+                ForDomain::List(list) => {
+                    list_iteration(rust, source.ty, list, representation.shapes)
+                }
+                ForDomain::ListOrRange { members, element } => {
+                    mixed_iteration(rust, source.ty, members, *element, representation)
+                }
+                ForDomain::Map => {
+                    let [key, value] = match representation.shapes.get(source.ty) {
+                        Some(Shape::Map(Some((key, value)), _)) => {
+                            [("*key", *key), ("*value", *value)]
+                                .map(|(place, ty)| owned(place, ty, representation))
+                        }
+                        _ => ["key.clone()".to_owned(), "value.clone()".to_owned()],
+                    };
+                    write!(
+                        rust,
+                        "_source.iter().map(|(key, value)| crate::ExnShared::new(({key}, {value})))"
+                    )
+                    .unwrap();
+                }
                 ForDomain::Range { first, last, step } => {
-                    rust.push_str(&range_iteration("_source", [*first, *last, *step], representation.bigint));
+                    rust.push_str(&range_iteration(
+                        "_source",
+                        [*first, *last, *step],
+                        representation.bigint,
+                    ));
                 }
                 ForDomain::Bits { width } => {
                     write!(rust, "{{ let _view = _source.bit_view(); (0..(_view.bits / {width})).map(move |index| _view.frame(index * {width}, {width})) }}").unwrap();
@@ -7704,7 +7725,12 @@ fn expression<'a>(
                     } else {
                         rust.push_str("; ");
                     }
-                    write!(rust, "if _width < 0 {{ break {}; }} ", loop_label::current()).unwrap();
+                    write!(
+                        rust,
+                        "if _width < 0 {{ break {}; }} ",
+                        loop_label::current()
+                    )
+                    .unwrap();
                     rust.push_str("if _width == 0 { return Err(RuntimeError::ZeroWidthGenerator); } let _width = _width as usize; let _for_item = _remaining.frame(0, _width); _remaining = _remaining.frame(_width, _remaining.bits - _width); ");
                 }
             }
@@ -7806,7 +7832,11 @@ fn expression<'a>(
         }
         ExprKind::ListMyersInput(input) => match input {
             crate::analysis::list_myers::Input::Callback => rust.push_str("_diff_callback.clone()"),
-            _ => write!(rust, "(*{}).clone()", input.name()).unwrap(),
+            _ => rust.push_str(&owned(
+                &format!("*{}", input.name()),
+                expr.ty,
+                representation,
+            )),
         },
         ExprKind::ListDedup {
             value,
@@ -8338,7 +8368,8 @@ fn expression<'a>(
                         list_element(arguments, shapes).expect("BIF arguments have an element");
                     let key =
                         shapes.convert(&owned("_key", key.ty, representation), key.ty, element);
-                    let bad_value = shapes.convert(&format!("(*({value})).clone()"), ty, element);
+                    let bad_value = owned(&format!("*({value})"), ty, representation);
+                    let bad_value = shapes.convert(&bad_value, ty, element);
                     let member = representation
                         .exception_member(&arguments)
                         .expect("actor BIF arguments retained");
@@ -8375,9 +8406,8 @@ fn expression<'a>(
                     error,
                     *actor_arguments,
                     |_| {
-                        representation
-                            .shapes
-                            .convert(&format!("(*({value})).clone()"), ty, term)
+                        let value = owned(&format!("*({value})"), ty, representation);
+                        representation.shapes.convert(&value, ty, term)
                     },
                     representation,
                 )
@@ -12398,7 +12428,14 @@ fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
         || match representation.shapes.get(ty) {
             // Rust copies these: a unit value or two numbers.
             Some(Shape::Function { .. } | Shape::ActorPid | Shape::ActorReference) => false,
-            Some(Shape::Closure { captures, .. }) => !captures.is_empty(),
+            Some(Shape::Closure { captures, .. }) => match captures.as_slice() {
+                [] => false,
+                // The environment is the captured value itself.
+                [capture] if inline_closure(captures, representation.shapes) => {
+                    needs_clone(*capture, representation)
+                }
+                _ => true,
+            },
             Some(_) => true,
             None => false,
         }

@@ -1575,7 +1575,11 @@ fn emit_match_check<'a>(
                         continue;
                     }
                     if let Some(leaf) = recursive {
-                        let leaf = shapes.convert("_leaf.clone()", leaf, target);
+                        let leaf = shapes.convert(
+                            &super::owned("*_leaf", leaf, representation),
+                            leaf,
+                            target,
+                        );
                         let branch = shapes.convert("_branch.clone()", member.layout, target);
                         write!(
                             rust,
@@ -1585,10 +1589,11 @@ fn emit_match_check<'a>(
                         continue;
                     }
                     let field = if list {
-                        format!("(*_items[{index}]).clone()")
+                        format!("*_items[{index}]")
                     } else {
-                        format!("_list{}.0.clone()", ".1".repeat(index))
+                        format!("_list{}.0", ".1".repeat(index))
                     };
+                    let field = super::owned(&field, head, representation);
                     write!(
                         rust,
                         "{}, ",
