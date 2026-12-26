@@ -2,7 +2,7 @@ fn integer_low_byte(value: Integer) -> u8 {
     match value {
         Integer::Small(value) => value as u8,
         Integer::Big(value) => {
-            let low = value.as_ref().unsigned_abs().to_le_bytes()[0];
+            let low = integer_magnitude(value.as_ref()).to_le_bytes()[0];
             if value.as_ref() < &IBig::from(0) {
                 low.wrapping_neg()
             } else {
@@ -46,7 +46,7 @@ impl BitWriter {
         little: bool,
     ) -> Result<(), RuntimeError> {
         let negative = value.as_ref() < &IBig::from(0);
-        let mut bytes = value.as_ref().unsigned_abs().to_le_bytes();
+        let mut bytes = integer_magnitude(value.as_ref()).to_le_bytes();
         let fill = if negative {
             let mut carry = true;
             for byte in &mut bytes {

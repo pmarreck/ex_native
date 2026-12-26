@@ -1,5 +1,4 @@
 use ibig::IBig;
-use ibig::ops::UnsignedAbs;
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -141,6 +140,12 @@ fn integer_binary_promoted(
     Ok(Integer::normalize(result))
 }
 
+// The import is in here so that both go when nothing calls this.
+fn integer_magnitude(value: &IBig) -> ibig::UBig {
+    use ibig::ops::UnsignedAbs;
+    value.unsigned_abs()
+}
+
 fn integer_shift(operation: BinaryOp, value: &IBig, shift: &IBig) -> Result<Integer, RuntimeError> {
     // OTP 28 on the qualified 64-bit target admits at most 65,535 64-bit
     // words in a shifted result. Check before allocating a promoted value.
@@ -154,7 +159,7 @@ fn integer_shift(operation: BinaryOp, value: &IBig, shift: &IBig) -> Result<Inte
         .and_then(|signed| usize::try_from(signed.unsigned_abs()).ok())
         .unwrap_or(usize::MAX);
     let result = if operation.shifts_left(shift < &zero) {
-        let magnitude = value.unsigned_abs();
+        let magnitude = integer_magnitude(value);
         if magnitude.bit_len().saturating_add(count) > SHIFT_RESULT_BITS {
             return Err(RuntimeError::SystemLimit);
         }

@@ -3,7 +3,7 @@ fn integer_float(value: &Integer) -> Result<f64, RuntimeError> {
         Integer::Small(value) => return Ok(*value as f64),
         Integer::Big(value) => value,
     };
-    let bytes = value.as_ref().unsigned_abs().to_le_bytes();
+    let bytes = integer_magnitude(value.as_ref()).to_le_bytes();
     if bytes.len() > 128 {
         return Err(RuntimeError::Arithmetic);
     }

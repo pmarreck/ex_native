@@ -50,7 +50,7 @@ pub(super) fn encode(rust: &mut String, value: &str, ty: Type, representation: R
     } else {
         match shapes.layout(ty) {
             (Repr::Integer, _) if representation.bigint => {
-                write!(rust, "match {value} {{ Integer::Small(value) => etf_runtime::append_integer(_etf_reply, *value), Integer::Big(value) => {{ let negative = value.as_ref() < &IBig::from(0); etf_runtime::append_big_integer(_etf_reply, &value.as_ref().unsigned_abs().to_le_bytes(), negative)?; }} }} ").unwrap();
+                write!(rust, "match {value} {{ Integer::Small(value) => etf_runtime::append_integer(_etf_reply, *value), Integer::Big(value) => {{ let negative = value.as_ref() < &IBig::from(0); etf_runtime::append_big_integer(_etf_reply, &integer_magnitude(value.as_ref()).to_le_bytes(), negative)?; }} }} ").unwrap();
             }
             (Repr::Integer, _) => write!(
                 rust,

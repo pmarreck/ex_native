@@ -4142,7 +4142,7 @@ fn expression<'a>(
                     rust.push_str("; match _etf_output { Integer::Small(value) => Ok(value), Integer::Big(value) => i64::try_from(value.as_ref()).map_err(|_| std::io::Error::other(\"ETF: result outside i64\").into()), } ");
                 }
                 EtfPayload::Int64 | EtfPayload::Atom => rust.push_str("; Ok(_etf_output) "),
-                EtfPayload::Integer => rust.push_str("; match _etf_output { Integer::Small(value) => etf_runtime::append_integer(_etf_reply, value), Integer::Big(value) => { let negative = value.as_ref() < &IBig::from(0); etf_runtime::append_big_integer(_etf_reply, &value.as_ref().unsigned_abs().to_le_bytes(), negative)?; } } Ok(()) "),
+                EtfPayload::Integer => rust.push_str("; match _etf_output { Integer::Small(value) => etf_runtime::append_integer(_etf_reply, value), Integer::Big(value) => { let negative = value.as_ref() < &IBig::from(0); etf_runtime::append_big_integer(_etf_reply, &integer_magnitude(value.as_ref()).to_le_bytes(), negative)?; } } Ok(()) "),
                 EtfPayload::Binary => rust.push_str(
                     "; etf_runtime::append_binary(_etf_reply, _etf_output.as_bytes())?; Ok(()) ",
                 ),
@@ -10255,7 +10255,7 @@ fn random_seed_component(
         (
             format!("(number.unsigned_abs() % {modulus}u64) as u32 + 1"),
             format!(
-                "u32::try_from(number.as_ref().unsigned_abs() % ibig::UBig::from({modulus}u32)).expect(\"seed reduced to u32\") + 1"
+                "u32::try_from(integer_magnitude(number.as_ref()) % ibig::UBig::from({modulus}u32)).expect(\"seed reduced to u32\") + 1"
             ),
         )
     } else {
@@ -10317,7 +10317,7 @@ fn integer_option(value: &str, primitive: &str, representation: Representation<'
 
 fn signed_offset(bigint: bool) -> &'static str {
     if bigint {
-        "; let (_negative, _offset) = match _number { Integer::Small(value) => (value < 0, usize::try_from(value.unsigned_abs()).map_err(|_| ())), Integer::Big(value) => (value.as_ref() < &IBig::from(0), usize::try_from(value.as_ref().unsigned_abs()).map_err(|_| ())), }; "
+        "; let (_negative, _offset) = match _number { Integer::Small(value) => (value < 0, usize::try_from(value.unsigned_abs()).map_err(|_| ())), Integer::Big(value) => (value.as_ref() < &IBig::from(0), usize::try_from(integer_magnitude(value.as_ref())).map_err(|_| ())), }; "
     } else {
         "; let (_negative, _offset) = (_number < 0, usize::try_from(_number.unsigned_abs())); "
     }
@@ -12042,7 +12042,7 @@ fn tuple_exit_status(
             "Some(if *({value}) >= 0 {{ Ok(*({value}) as u8) }} else {{ Err(({value}).to_string()) }})"
         ),
         (Type::Integer, true) => format!(
-            "Some(match {value} {{ Integer::Small(number) if *number >= 0 => Ok(*number as u8), Integer::Big(number) if number.as_ref() >= &IBig::from(0) => Ok(number.as_ref().unsigned_abs().to_le_bytes()[0]), number => Err(number.to_string()), }})"
+            "Some(match {value} {{ Integer::Small(number) if *number >= 0 => Ok(*number as u8), Integer::Big(number) if number.as_ref() >= &IBig::from(0) => Ok(integer_magnitude(number.as_ref()).to_le_bytes()[0]), number => Err(number.to_string()), }})"
         ),
         _ => "Some(Ok(0))".into(),
     }

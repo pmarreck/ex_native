@@ -165,7 +165,7 @@ fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match representation.shapes.repr(ty) {
         Repr::Atom => format!("encoding.atom({value});"),
         Repr::Integer if representation.bigint => format!(
-            "match {value} {{ Integer::Small(number) => encoding.encode_integer(*number), Integer::Big(number) => {{ let number = number.as_ref(); if let Ok(small) = i64::try_from(number) {{ encoding.encode_integer(small); }} else {{ let negative = number < &IBig::from(0); encoding.encode_big_integer(negative, &number.unsigned_abs().to_le_bytes()); }} }} }}"
+            "match {value} {{ Integer::Small(number) => encoding.encode_integer(*number), Integer::Big(number) => {{ let number = number.as_ref(); if let Ok(small) = i64::try_from(number) {{ encoding.encode_integer(small); }} else {{ let negative = number < &IBig::from(0); encoding.encode_big_integer(negative, &integer_magnitude(number).to_le_bytes()); }} }} }}"
         ),
         Repr::Integer => format!("encoding.encode_integer(*({value}));"),
         Repr::Float => format!("encoding.float(({value}).0);"),
