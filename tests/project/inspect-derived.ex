@@ -103,6 +103,9 @@ defmodule InspectDerived do
     for limit <- [1, 2, 3], do: IO.puts(limited(limit))
     IO.inspect(%Account{}, label: "account")
     IO.puts("interpolated: #{inspect(%Account{ok?: false})}")
+    # The library derives this one, with an optional field.
+    show(%URI{scheme: "https", host: "example.org", path: "/a"})
+    show([%URI{authority: "example.org"}])
     changed(%Account{})
   end
 

@@ -478,7 +478,7 @@ defmodule ExNative.Frontend.Exchange do
   defp struct_requirements(_body), do: :unavailable
 
   defp default_struct_inspection(module, declared) do
-    derived = Map.get(Process.get(@derived_inspect, %{}), module)
+    derived = Map.get(Process.get(@derived_inspect, %{}), module) || DerivedInspect.library(module)
 
     if derived || Inspect.impl_for(%{__struct__: module}) == Inspect.Any do
       labels = Map.new(declared, &{Atom.to_string(&1), Macro.inspect_atom(:key, &1)})

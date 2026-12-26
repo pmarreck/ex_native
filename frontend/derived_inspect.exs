@@ -19,6 +19,15 @@ defmodule ExNative.Frontend.DerivedInspect do
     {Map.new(structs, fn {module, {_, shown}} -> {module, shown} end), Map.drop(modules, replaced)}
   end
 
+  # The one struct of Elixir's library that the compiler prints by what it
+  # derives.
+  def library(URI) do
+    {:ok, shown} = shown(Inspect.URI, URI)
+    shown
+  end
+
+  def library(_module), do: nil
+
   # Kernel's derive defines inspect/2 in the context of Inspect.
   defp derived(implementation, %{definitions: definitions}) do
     with {_, :def, meta, [{_, _, [], {:__block__, _, body}}]} <-

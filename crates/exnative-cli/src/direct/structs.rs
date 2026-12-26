@@ -69,7 +69,8 @@ pub(super) fn literal(
         // Only Inspect.Any uses the declaration's labels. Preserve the
         // specialized printers for dates, ranges, exceptions and so on.
         let implementation = format!("Elixir.Inspect.{}", super::module_name(module));
-        let default_inspect = exnative_expander::kernel::exports(&implementation).is_none();
+        let default_inspect =
+            module == URI || exnative_expander::kernel::exports(&implementation).is_none();
         (
             known.iter().map(|(key, _, _)| (*key).into()).collect(),
             default_inspect,
@@ -217,11 +218,23 @@ fn inspection(
     })
 }
 
+/// The one struct of Elixir's library that the compiler prints by what it
+/// derives: `@derive {Inspect, optional: [:authority]}`.
+const URI: &str = "Elixir.URI";
+
 fn derived_inspection(
     module: &str,
     name: &str,
     refs: &Lowering,
 ) -> Result<Option<Box<DerivedInspection>>, String> {
+    if module == URI && !refs.declared.contains_key(module) {
+        let fields = exnative_expander::structs::fields(module).ok_or("missing URI fields")?;
+        return Ok(Some(Box::new(DerivedInspection {
+            shown: fields.iter().map(|(field, ..)| (*field).into()).collect(),
+            optional: [("authority".into(), DefaultValue::Atom("nil".into()))].into(),
+            partial: false,
+        })));
+    }
     let Some(derived) = refs.derived_inspect.get(module) else {
         return Ok(None);
     };
