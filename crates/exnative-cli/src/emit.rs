@@ -1981,8 +1981,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if runtime_errors {
         writeln!(
             rust,
-            "fn main() -> std::process::ExitCode {{\n{startup}    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report({}, true),\n    }}\n}}",
-            !actors,
+            "fn main() -> std::process::ExitCode {{\n{startup}    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report(true, true),\n    }}\n}}",
         ).unwrap();
     } else {
         writeln!(
@@ -11434,8 +11433,8 @@ fn sourced_error(
     }
 }
 
-/// The error with its place, also for the report of a native program that
-/// handles no error.
+/// The error with its place, also for the report of a program that handles no
+/// error.
 fn reported_error(
     error: String,
     origin: Option<&FunctionId>,
@@ -11443,10 +11442,8 @@ fn reported_error(
     representation: Representation<'_>,
 ) -> String {
     match origin {
-        Some(origin) if !representation.actor_context => {
-            located_error(error, origin, span, representation)
-        }
-        origin => sourced_error(error, origin, span, representation),
+        Some(origin) => located_error(error, origin, span, representation),
+        None => error,
     }
 }
 

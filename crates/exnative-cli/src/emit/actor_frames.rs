@@ -27,11 +27,10 @@ pub(super) fn collect(
     let mut frames = BTreeMap::new();
     let mut float_multiply = BTreeSet::new();
     let native = program.target == crate::analysis::Target::Native;
-    let (native_frames, native_arithmetic) = if native {
-        native_failures(program)
-    } else {
-        (false, false)
-    };
+    let (reported_frames, arithmetic) = reported_failures(program);
+    // Only a native report blames the operands of arithmetic.
+    let native_arithmetic = native && arithmetic;
+    let reported_frames = reported_frames || native_arithmetic;
     if native {
         for function in program.functions.values() {
             match function.direct_float_frame {
@@ -45,29 +44,13 @@ pub(super) fn collect(
         }
     }
     let native_float_frames = !frames.is_empty();
-    // Without monitored exits an actor still reports an uncaught named
-    // clause error at the root. Collect only those sites, so the emitter
-    // can retain their arguments without enabling general caller tracing.
-    if !native && program.actor_failures.is_none() {
-        for function in program.functions.values() {
-            function.body.walk(&mut |expr| {
-                if matches!(
-                    expr.kind,
-                    ExprKind::Case {
-                        exhaustive: false,
-                        failure: MatchFailure::Function(_, _, Some(_)),
-                        ..
-                    }
-                ) {
-                    frames.insert(site(expr), &function.origin);
-                }
-            });
-        }
-    }
-    if program.actor_failures.is_some() || native_frames || native_float_frames {
-        // A native program has these failures when a handler reads a stack.
+    if program.actor_failures.is_some() || reported_frames || native_float_frames {
+        // The report of an uncaught error names its place and its callers, in
+        // a native program and in the root process of an actor program. A
+        // program has `actor_failures` when a handler reads a stack.
         let selected = |expr: &TypedExpr, _: bool| {
-            (native && native_failure(expr))
+            reported_failure(expr)
+                || (native && actor_division_name(&expr.kind).is_some())
                 || (program.actor_failures.is_some() && actor_failure(expr))
         };
         for function in program.functions.values() {
@@ -104,23 +87,19 @@ pub(super) fn collect(
     (frames, native_arithmetic, float_multiply, blame)
 }
 
-fn native_failures(program: &Program) -> (bool, bool) {
+fn reported_failures(program: &Program) -> (bool, bool) {
     let mut has_failure = false;
     let mut has_arithmetic = false;
     for function in program.functions.values() {
         function.body.walk(&mut |expression| {
             has_arithmetic |= actor_division_name(&expression.kind).is_some();
-            has_failure |= native_match_failure(expression);
+            has_failure |= reported_failure(expression);
         });
     }
-    (has_failure || has_arithmetic, has_arithmetic)
+    (has_failure, has_arithmetic)
 }
 
-fn native_failure(expression: &TypedExpr) -> bool {
-    actor_division_name(&expression.kind).is_some() || native_match_failure(expression)
-}
-
-fn native_match_failure(expression: &TypedExpr) -> bool {
+fn reported_failure(expression: &TypedExpr) -> bool {
     if let ExprKind::MapReplace(replacement) = &expression.kind {
         return replacement.origin == ReplacementOrigin::Syntax
             && (replacement.missing.is_some() || replacement.bad_map.is_some());

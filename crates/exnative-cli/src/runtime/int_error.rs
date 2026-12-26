@@ -476,8 +476,8 @@ impl RuntimeError {
         } else {
             /*exn:arithmetic report*/
         }
-        // A root actor reports the supplied arguments, even when it
-        // omits stack frames. Spawned processes use the terse report.
+        // The report of the main program shows the supplied arguments.
+        // Spawned processes use the terse report.
         if blame && let Self::SourceFunctionClause(function, Some(report)) = self.source_error() {
             report_function_attempts(function, report);
         }

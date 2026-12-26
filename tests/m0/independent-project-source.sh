@@ -39,17 +39,16 @@ while (( $# )); do
       fi
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
       if [[ $name == uncaught-key-* ]]; then
-        # Leave out the frames of the evaluator. An actor program reports
-        # no frames of its root process.
-        frames='^    \((elixir|stdlib) '
-        if [[ $target == actor ]]; then
-          frames='^    (\((elixir|stdlib) |:erlang\.|[^ ]+\.ex:[0-9]+: )'
-        fi
-        for function in fetch own field update known matched clause; do
+        # Leave out the frames of the evaluator, and the log entry of a
+        # process, which has a time and a process ID.
+        functions=(fetch own field update known matched clause)
+        if [[ $target == actor ]]; then functions+=(child raised); fi
+        for function in "${functions[@]}"; do
           rc=0
-          elixir -pa "$name" -e "UncaughtKey.$function()" 2>"$name.report" || rc=$?
+          elixir -pa "$name" -e "Logger.configure(level: :none); UncaughtKey.$function()" \
+            >"$out/$name-$function.out" 2>"$name.report" || rc=$?
           test "$rc" = 1
-          grep -vE "$frames" "$name.report" >"$out/$name-$function.err"
+          grep -vE '^    \((elixir|stdlib) ' "$name.report" >"$out/$name-$function.err"
         done
       fi
       ;;
@@ -258,13 +257,24 @@ EX
 BANNER
       fi
       if [[ $name == uncaught-key-* ]]; then
-        for function in fetch own field update known matched clause; do
+        functions=(fetch own field update known matched clause)
+        if [[ $target == actor ]]; then functions+=(child raised); fi
+        for function in "${functions[@]}"; do
           exn emit-rust "$file" "--$target" --entry "UncaughtKey.$function/0" --out-dir "$name-$function"
           cargo build --offline --frozen --manifest-path "$name-$function/Cargo.toml"
           rc=0
           env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-$function/target/debug/exnative-application" \
-            2>"$out/$name-$function.err" || rc=$?
+            >"$out/$name-$function.out" 2>"$name-$function/stderr" || rc=$?
           test "$rc" = 1
+          skipped=0
+          if [[ $function == child || $function == raised ]]; then
+            # The report of a process has no frames.
+            printf '%s\n' '** (KeyError) key :child not found in:' '' \
+              '    %{id: 1, name: 2}' '' >child-report
+            skipped=4
+            head -n "$skipped" "$name-$function/stderr" | diff -u child-report -
+          fi
+          tail -n "+$((skipped + 1))" "$name-$function/stderr" >"$out/$name-$function.err"
         done
       fi
       if [[ $name == inspect-derived-* ]]; then

@@ -47,6 +47,34 @@ defmodule UncaughtKey do
     {:error, token, Enum.to_list(1..20)}
   end
 
+  def function do
+    value = only_one(data().id + 1)
+    {:done, value}
+  end
+
+  def only_one(1), do: :one
+
+  # A process reports its error without a stack. Then the main one fails.
+  def child do
+    crash()
+    value = outer(data(), :root)
+    {:done, value}
+  end
+
+  # A program that watches a process keeps the place of `raise` too.
+  def raised do
+    crash()
+    raise ArgumentError, "after the process"
+  end
+
+  def crash do
+    {pid, reference} = spawn_monitor(fn -> read(data(), :child) end)
+
+    receive do
+      {:DOWN, ^reference, :process, ^pid, {reason, _stack}} -> IO.inspect(reason)
+    end
+  end
+
   # The compiler knows that this map lacks the key.
   def known do
     value = dotted(%{id: 1})

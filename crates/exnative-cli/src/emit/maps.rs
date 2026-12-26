@@ -74,7 +74,7 @@ pub(super) fn get_required<'a>(
         );
         format!("return Err({error})")
     };
-    // A native program that handles no error still reports the place.
+    // A program that handles no error still reports the place.
     let place = |error| {
         let origin = representation
             .actor_frames
