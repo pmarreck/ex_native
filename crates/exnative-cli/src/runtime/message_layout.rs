@@ -4,7 +4,7 @@
 fn message_term(text: &str) -> String {
     // What fits into the width has no line break, and too few items to hide
     // one.
-    if text.len() <= 80 {
+    if text.len() <= 80 /*exn:unmarked*/ {
         return text.to_owned();
     }
     let mut term = MessageTerm {
@@ -59,6 +59,7 @@ impl MessageTerm<'_> {
             let rest = &self.text[self.next..];
             match byte {
                 b'"' => self.quoted(),
+                /*exn:own text*/
                 b',' => return,
                 b'|' if rest.starts_with(b"| ") && close == b']' => return,
                 b'>' if close == b'>' => return,
@@ -193,7 +194,7 @@ impl MessageTerm<'_> {
                 _ if quoted => {}
                 b':' if index > 0 => return rest.get(index + 1) == Some(&b' '),
                 b'{' if rest.get(index + 1) == Some(&b'}') => {}
-                b':' | b',' | b'[' | b']' | b'{' | b'#' | b' ' => return false,
+                b':' | b',' | b'[' | b']' | b'{' | b'#' | b' ' | b'\x01' => return false,
                 _ => {}
             }
         }

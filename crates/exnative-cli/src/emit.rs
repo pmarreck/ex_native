@@ -40,6 +40,7 @@ mod map_keys;
 mod map_replacement;
 mod maps;
 mod math;
+mod message_inspection;
 mod moves;
 mod nested_codepoint;
 mod nested_grapheme;
@@ -179,6 +180,10 @@ struct Representation<'a> {
     diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
     /// Whether an error of this program shows a value on lines of its own.
     lays_out_terms: &'a std::cell::Cell<bool>,
+    /// The struct layouts whose own inspector an error message calls.
+    message_inspections: &'a BTreeMap<usize, TypedExpr>,
+    /// Inside of what such an inspector calls (emit/message_inspection.rs).
+    in_message: bool,
     map_order: MapOrder,
     owned_binary: bool,
     chardata: bool,
@@ -555,6 +560,8 @@ pub fn package(
     let representation = Representation {
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         lays_out_terms: &std::cell::Cell::new(false),
+        message_inspections: &program.message_inspections,
+        in_message: false,
         map_order,
         owned_binary: chardata
             || nested_graphemes
@@ -1598,6 +1605,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         runtime_errors,
     );
     for (id, function) in &program.functions {
+        if program.message_functions.contains(id) {
+            continue;
+        }
         let looping = matches!(function.tail, FunctionTail::Loop);
         // A dispatcher has the body of its functions, and what moves in them.
         let _moves = (!matches!(function.tail, FunctionTail::Dispatch(_))).then(|| {
@@ -1981,7 +1991,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         )
         .unwrap();
     }
-    let declarations = reachable_declarations(&rust, representation, filename_chardata);
+    let inspectors =
+        message_inspection::Inspectors::collect(program, indices, representation, runtime_errors);
+    let declarations =
+        reachable_declarations(&rust, representation, filename_chardata, &inspectors);
     let added_lines = declarations.lines().count();
     rust.insert_str(declarations_at, &declarations);
     for mapping in &mut mappings {
@@ -2235,7 +2248,35 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
     rust.push_str(include_str!("runtime/float_message.rs"));
     rust.push_str(include_str!("inspect_modes.rs"));
     rust.push_str(include_str!("runtime/inspect_layout.rs"));
-    rust.push_str(include_str!("runtime/message_layout.rs"));
+    // Only a struct's own inspector writes marks into the text of a value.
+    let own = !representation.message_inspections.is_empty();
+    emit_runtime_template(
+        rust,
+        include_str!("runtime/message_layout.rs"),
+        &[
+            (
+                "unmarked",
+                if own {
+                    "&& !text.contains('\\u{1}')"
+                } else {
+                    ""
+                },
+            ),
+            (
+                "own text",
+                if own {
+                    "b'\\x01' => self.own(rest),"
+                } else {
+                    ""
+                },
+            ),
+        ],
+    );
+    rust.push_str(if own {
+        include_str!("runtime/own_text.rs")
+    } else {
+        "fn plain_text(text: &str) -> &str {\n    text\n}\n"
+    });
 }
 
 fn emit_integer_runtime(rust: &mut String, representation: Representation<'_>) {
@@ -2443,6 +2484,7 @@ fn reachable_declarations(
     source: &str,
     representation: Representation<'_>,
     filename_chardata: bool,
+    inspectors: &message_inspection::Inspectors,
 ) -> String {
     let shapes: Vec<_> = representation
         .shapes
@@ -2459,6 +2501,7 @@ fn reachable_declarations(
         .collect();
     let mut emitted = BTreeMap::<usize, String>::new();
     let mut diagnostics = BTreeMap::new();
+    let mut message_functions = BTreeSet::new();
     loop {
         // Shape declarations can request inspection of recursive stacks,
         // and a diagnostic can itself refer to more layouts.
@@ -2466,7 +2509,8 @@ fn reachable_declarations(
             let next = representation.diagnostic_shapes.borrow_mut().pop_first();
             let Some(id) = next else { break };
             diagnostics.entry(id).or_insert_with(|| {
-                let text = diagnostic_text::declaration(id, representation);
+                let mut text = diagnostic_text::declaration(id, representation);
+                text.push_str(&inspectors.declaration(id, &mut message_functions));
                 pending.extend(shape_references(&text));
                 text
             });
@@ -9489,7 +9533,9 @@ fn expression<'a>(
             if boxed {
                 rust.push_str("Box::pin(");
             }
-            let prefix = if caller.is_some() {
+            let prefix = if representation.in_message {
+                message_inspection::FUNCTION_PREFIX
+            } else if caller.is_some() {
                 "exn_with_caller"
             } else {
                 "exn"

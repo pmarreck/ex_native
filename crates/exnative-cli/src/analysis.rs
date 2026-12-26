@@ -3228,6 +3228,10 @@ pub struct Program {
     /// Runs before the entry: the config/runtime.exs loader.
     pub prelude: Option<FunctionId>,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
+    /// The text of a struct's own inspector in an error message, by layout.
+    pub message_inspections: BTreeMap<usize, TypedExpr>,
+    /// The functions that only `message_inspections` call.
+    pub message_functions: BTreeSet<FunctionId>,
     pub reachability: Reachability,
     pub shapes: Shapes,
     pub dispatchers: Vec<Dispatcher>,
@@ -5944,6 +5948,7 @@ pub fn analyze(
             .shapes
             .register_own_inspection(format!("Elixir.{module}"));
     }
+    let (message_inspections, message_functions) = analyzer.message_inspections(&function.span);
     if analyzer.reachability.adapters.contains_key("rand.seed/2") {
         for function in analyzer.lowered.values() {
             let mut discarded = BTreeSet::new();
@@ -6039,6 +6044,8 @@ pub fn analyze(
         entry,
         prelude,
         functions: analyzer.lowered,
+        message_inspections,
+        message_functions,
         reachability: analyzer.reachability,
         actor_message: analyzer.actor_message,
         ets_row: analyzer.ets_row,

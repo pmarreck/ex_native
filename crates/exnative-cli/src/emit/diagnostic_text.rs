@@ -6,16 +6,29 @@ use crate::shapes::Shape;
 use crate::wire::StructInspection;
 use std::fmt::Write as _;
 
+/// The text of a value in a message, on one line.
+pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    let text = marked_text(value, ty, representation);
+    let shape = matches!(representation.shapes.repr(ty), Repr::Shape(_));
+    if shape && !representation.message_inspections.is_empty() {
+        format!("plain_text(&{text})")
+    } else {
+        text
+    }
+}
+
 /// The text of a value that `message_term` lays out over several lines.
 pub(super) fn term_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
     representation.lays_out_terms.set(true);
-    value_text(value, ty, representation)
+    marked_text(value, ty, representation)
 }
 
+/// The text of a value, with marks around what the program's own inspectors
+/// wrote.
 // A value layout may appear at many failure sites and along many paths
 // through a union. Expand its diagnostic code once, even for recursive
 // maps. Scalars stay inline.
-pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+fn marked_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
     if representation
         .shapes
         .recursive_source_stack_body(ty)
@@ -62,7 +75,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             Shape::Union(members) => {
                 let mut text = format!("match {value} {{ ");
                 for (index, ty) in members.iter().enumerate() {
-                    let text_for_type = value_text("_member", *ty, representation);
+                    let text_for_type = marked_text("_member", *ty, representation);
                     write!(text, "Shape{id}::V{index}(_member) => {text_for_type}, ").unwrap();
                 }
                 text.push('}');
@@ -73,7 +86,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
                     .iter()
                     .enumerate()
                     .map(|(index, ty)| {
-                        value_text(&format!("&({value}).{index}"), *ty, representation)
+                        marked_text(&format!("&({value}).{index}"), *ty, representation)
                     })
                     .collect();
                 format!("inspect_sequence(\"{{\", \"}}\", [{}])", fields.join(", "))
@@ -84,33 +97,36 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             Shape::ImproperCons { .. } => {
                 let (heads, tail) = representation.shapes.cons_prefix(ty);
                 let tail_ref = format!("&({value}){}", ".1".repeat(heads.len()));
-                let tail = value_text(&tail_ref, tail, representation);
+                let tail = marked_text(&tail_ref, tail, representation);
                 let fields = heads
                     .iter()
                     .enumerate()
                     .map(|(index, &head)| {
                         let field = format!("&({value}){}.0", ".1".repeat(index));
-                        value_text(&field, head, representation)
+                        marked_text(&field, head, representation)
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(r#"format!("[{{}} | {{}}]", [{fields}].join(", "), {tail})"#)
             }
             Shape::RecursiveList(leaf) => {
-                let leaf = value_text("_leaf", *leaf, representation);
+                let leaf = marked_text("_leaf", *leaf, representation);
                 format!("inspect_recursive_list({value}, &|_leaf| {leaf})")
             }
             Shape::ImproperList { item, terminal } => {
-                let head = value_text("_head", *item, representation);
-                let terminal = value_text(&format!("&({value}).1"), *terminal, representation);
+                let head = marked_text("_head", *item, representation);
+                let terminal = marked_text(&format!("&({value}).1"), *terminal, representation);
                 format!(
                     r#"format!("[{{}} | {{}}]", ({value}).0.iter().map(|_head| {head}).collect::<Vec<_>>().join(", "), {terminal})"#
                 )
             }
             Shape::Map(Some((key, item)), _) => map_text(value, *key, *item, representation),
             Shape::Map(None, _) => "\"%{}\".to_owned()".into(),
-            // Its own inspector decides which fields may be shown. A
-            // message cannot call it, so it shows none.
+            // Its own inspector decides which fields may be shown.
+            Shape::Struct { .. } if representation.message_inspections.contains_key(&id) => {
+                format!("inspect_own_{id}({value})")
+            }
+            // A message that cannot call the inspector shows no field.
             Shape::Struct { module, .. } if representation.shapes.has_own_inspection(module) => {
                 let name = module.strip_prefix("Elixir.").unwrap_or(module);
                 format!("{:?}.to_owned()", format!("#{name}<...>"))
@@ -141,7 +157,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
                     .filter(|&&index| fields[index].0 != "__exception__")
                     .map(|&index| {
                         let (field, ty) = &fields[index];
-                        let text = value_text(&format!("&({value}).{index}"), *ty, representation);
+                        let text = marked_text(&format!("&({value}).{index}"), *ty, representation);
                         format!("format!(\"{{}}: {{}}\", atom_key({field:?}), {text})")
                     })
                     .collect();
@@ -182,7 +198,7 @@ fn derived_text(
             return None;
         }
         let place = format!("&({value}).{index}");
-        let text = value_text(&place, *ty, representation);
+        let text = marked_text(&place, *ty, representation);
         let text = format!(
             "format!(\"{{}} {{}}\", {:?}, {text})",
             inspection.labels[field]
@@ -228,7 +244,7 @@ fn range_text(value: &str, representation: Representation<'_>) -> String {
 }
 
 fn list_text(value: &str, element: Type, representation: Representation<'_>) -> String {
-    let item = value_text("_item", element, representation);
+    let item = marked_text("_item", element, representation);
     let list = format!("inspect_sequence(\"[\", \"]\", ({value}).iter().map(|_item| {item}))");
     if let Some(keyword) = keyword_item_text("_item", element, representation) {
         // Inspect.List shows a list as a keyword list when every item is a
@@ -265,7 +281,7 @@ fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) 
                 }
                 _ => return None,
             };
-            let item = value_text(&format!("&({value}).1"), fields[1], representation);
+            let item = marked_text(&format!("&({value}).1"), fields[1], representation);
             Some(format!(
                 "({key}).and_then(keyword_label).map(|_key| format!(\"{{}}: {{}}\", atom_key(_key), {item}))"
             ))
@@ -301,8 +317,8 @@ fn map_text(value: &str, key: Type, item: Type, representation: Representation<'
             }),
         _ => "None".into(),
     };
-    let key = value_text("_key", key, representation);
-    let item = value_text("_item", item, representation);
+    let key = marked_text("_key", key, representation);
+    let item = marked_text("_item", item, representation);
     format!("inspect_map(({value}).iter(), |_key| {label}, |_key| {key}, |_item| {item})")
 }
 

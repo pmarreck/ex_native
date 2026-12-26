@@ -813,7 +813,7 @@ impl std::fmt::Display for RuntimeError {
 }
 
 fn key_error_message(key: &str) -> String {
-    format!("key {key} not found")
+    format!("key {} not found", plain_text(key))
 }
 
 fn key_error_message_in(key: &str, term: &str) -> String {
@@ -825,7 +825,7 @@ fn key_error_message_in(key: &str, term: &str) -> String {
 }
 
 fn bad_function_message(term: &str) -> String {
-    format!("expected a function, got: {term}")
+    format!("expected a function, got: {}", plain_text(term))
 }
 
 fn bad_map_message(term: &str) -> String {

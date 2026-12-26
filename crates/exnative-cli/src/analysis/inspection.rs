@@ -2,7 +2,7 @@ use super::{
     Adapter, Analyzer, CaseClause, ChardataMode, ExprKind, FunctionId, InspectionDispatch,
     MatchFailure, OutputChannel, Projection, Type, TypedExpr,
 };
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Span};
 use crate::inspect_modes::{
     DEFAULT_INSPECT_LIMIT, DEFAULT_INSPECT_PRINTABLE_LIMIT, InspectBinaries, InspectCharlists,
     InspectColor, InspectModes, InspectRadix,
@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 mod algebra;
+mod messages;
 mod options;
 
 #[derive(PartialEq, Eq)]
