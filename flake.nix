@@ -8312,6 +8312,7 @@
         cond-scope = applicationFor patternFixtures "conditionals" "NativeCondScope.main/0" null;
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
+        caught-calls = applicationFor patternFixtures "caught-calls" "NativeCaughtCalls.main/0" bigintVendor;
         function-clause-rescue = applicationFor patternFixtures "function-clause" "NativeFunctionClauseRescue.main/0" bigintVendor;
         direct-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.main/0" null;
         map-dot-main = applicationFor patternFixtures "map-dot" "NativeMapDot.main/0" null;

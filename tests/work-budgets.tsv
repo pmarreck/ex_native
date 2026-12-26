@@ -200,11 +200,11 @@ bit-segments	instructions	232308	257781	exnative-application-0.0.0
 bit-segments	instructions	2171881782	2172153419	elixir -r m5/decoded-segments.ex -e NativeDecodedSegments.main() --
 bit-segments	instructions	56427	56427	exnative-application-0.0.0
 bit-segments	instructions	2518354089	2517441682	elixir -r m5/construction.ex -e NativeBitConstruction.main() --
-bit-segments	instructions	912494	918667	exnative-application-0.0.0
+bit-segments	instructions	709201	731772	exnative-application-0.0.0
 bit-segments	instructions	2516181260	2518162703	elixir -r m5/construction.ex -e NativeBitConstruction.main() -- A
-bit-segments	instructions	911986	917751	exnative-application-0.0.0 A
+bit-segments	instructions	709938	730853	exnative-application-0.0.0 A
 bit-segments	instructions	2515965041	2516488536	elixir -r m5/construction.ex -e NativeBitConstruction.main() -- 
-bit-segments	instructions	908130	913867	exnative-application-0.0.0 
+bit-segments	instructions	706032	726961	exnative-application-0.0.0 
 bit-segments	instructions	2568131308	2571136924	elixir -r m5/construction.ex -e NativeBitConstruction.negative() --
 bit-segments	instructions	43450	43450	exnative-application-0.0.0
 bit-segments	instructions	2567034544	2568926870	elixir -r m5/construction.ex -e NativeBitConstruction.short() --
@@ -816,6 +816,8 @@ case	instructions	2414094268	2414212129	elixir -r m3/bound-rescue-division.ex -e
 case	instructions	63173	63177	exnative-application-0.0.0 123456789012345678901 3
 case	instructions	2414662735	2413522246	elixir -r m3/bound-rescue-division.ex -e NativeBoundRescueDivision.quotient_at_limit() --
 case	instructions	44203	44234	exnative-application-0.0.0
+case	instructions	2196024044	2195218690	elixir -r m3/caught-calls.ex -e NativeCaughtCalls.main() --
+case	instructions	4459387	4390739	exnative-application-0.0.0
 case	instructions	2188462225	2188414428	elixir -r m3/arithmetic-blame.ex -e NativeArithmeticBlame.small() -- div zero
 case	instructions	62148	62148	exnative-application-0.0.0 div zero
 case	instructions	2188767163	2188207090	elixir -r m3/arithmetic-blame.ex -e NativeArithmeticBlame.wide() -- div 123456789012345678901 0
@@ -4698,7 +4700,7 @@ snippets	instructions	49662	49661	exnative-application-0.0.0 empty
 snippets	instructions	2417650697	2417739464	elixir -r snippets/myers-diff-apply.ex -e NativeMyersApply.main() -- short-input
 snippets	instructions	56940	57879	exnative-application-0.0.0 short-input
 snippets	instructions	2418511947	2417302891	elixir -r snippets/myers-diff-apply.ex -e NativeMyersApply.main() -- short-script
-snippets	instructions	88832	90559	exnative-application-0.0.0 short-script
+snippets	instructions	63707	65482	exnative-application-0.0.0 short-script
 snippets	instructions	53248599783	53250472414	elixir -r snippets/myers-diff-apply.ex -e NativeStringMyers.main() --    a  b  aa  ab  ba  bb  aaa  aab  aba  abb  baa  bab  bba  bbb  aaaa  aaab  aaba  aabb  a...(14205 bytes)
 snippets	instructions	44953719	46902395	exnative-application-0.0.0    a  b  aa  ab  ba  bb  aaa  aab  aba  abb  baa  bab  bba  bbb  aaaa  aaab  aaba  aabb  abaa  abab  abba  abbb  baaa  baab  baba  ba...(14162 bytes)
 snippets	instructions	2207165500	2212716072	elixir -r snippets/do-block.ex -e OriginalDoWhat.main() --

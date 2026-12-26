@@ -335,6 +335,7 @@ m3/bound-rescue-structural.ex Elixir.NativeBoundRescueStructural
 m3/captures.ex Elixir.NativeCaptures
 m3/case.ex Elixir.NativeCase
 m3/case.ex Elixir.NativeDetail
+m3/caught-calls.ex Elixir.NativeCaughtCalls
 m3/cleanup.ex Elixir.NativeCleanup
 m3/conditionals.ex Elixir.NativeCondScope
 m3/conditionals.ex Elixir.NativeConditionals

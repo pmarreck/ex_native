@@ -449,5 +449,9 @@ check bound-rescue-div-big bound-rescue-division NativeBoundRescueDivision.big $
 check bound-rescue-div-promoted bound-rescue-division NativeBoundRescueDivision.quotient_at_limit $'9223372036854775808\n'
 expect_bytes "$stderr" ''
 
+# An error that is caught must not write its report. That took over 30 times
+# the instructions of this row.
+check_clean caught-calls caught-calls NativeCaughtCalls.main $'2000 caught, 2001000\n'
+
 # shellcheck source=tests/m3/check-runtime.sh
 source "$4"
