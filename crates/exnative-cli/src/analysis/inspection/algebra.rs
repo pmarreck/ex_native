@@ -1,5 +1,7 @@
 //! Inspect.Algebra documents, nesting and safe rendering.
 use super::*;
+use crate::analysis::MatchCheck;
+use crate::compare::Comparison;
 fn literal_nesting(value: &TypedExpr) -> Option<u32> {
     let ExprKind::Integer(level) = value.kind else {
         return None;
@@ -12,6 +14,46 @@ fn literal_nesting_mode(value: &TypedExpr) -> Option<&str> {
         return None;
     };
     matches!(mode.as_str(), "always" | "break").then_some(mode.as_str())
+}
+
+/// Whether the clauses take `true` and `false`, and the only subject is
+/// always one of them, as in an `if` with a comparison.
+fn takes_both_booleans(subjects: &[TypedExpr], clauses: &[CaseClause]) -> bool {
+    let [subject] = subjects else {
+        return false;
+    };
+    let mut answer = subject;
+    while let ExprKind::BooleanNot(value) = &answer.kind {
+        answer = value;
+    }
+    if !matches!(
+        answer.kind,
+        ExprKind::Compare(..) | ExprKind::TypePredicate(..)
+    ) {
+        return false;
+    }
+    let taken: BTreeSet<_> = clauses
+        .iter()
+        .filter(|clause| clause.guards.is_empty())
+        .filter_map(|clause| match clause.checks.as_slice() {
+            [MatchCheck::Predicate(check)] => Some(&check.kind),
+            _ => None,
+        })
+        .filter_map(|check| match check {
+            ExprKind::Compare(Comparison::ExactEqual, left, right) => {
+                match (&left.kind, &right.kind) {
+                    (ExprKind::CaseValue { subject: 0, steps }, ExprKind::Atom(atom))
+                        if steps.is_empty() =>
+                    {
+                        Some(atom.as_str())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    taken.is_superset(&BTreeSet::from(["true", "false"]))
 }
 
 impl Analyzer<'_> {
@@ -266,7 +308,19 @@ impl Analyzer<'_> {
                     )
                 ) && part.value.ty.is_binary()
             }),
-            ExprKind::Case { exhaustive, .. } => *exhaustive || may_raise,
+            ExprKind::Case {
+                exhaustive,
+                subjects,
+                clauses,
+                ..
+            } => *exhaustive || may_raise || takes_both_booleans(subjects, clauses),
+            // `not` raises for a value that is no boolean.
+            ExprKind::BooleanNot(value) => matches!(
+                value.kind,
+                ExprKind::Compare(..) | ExprKind::TypePredicate(..) | ExprKind::BooleanNot(_)
+            ),
+            // A number, an atom or a binary always has a text.
+            ExprKind::StringChars(value) => self.shapes.is_scalar(value.ty),
             ExprKind::Project {
                 projection: Projection::StructField(_),
                 ..
