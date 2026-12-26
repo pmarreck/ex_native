@@ -128,6 +128,32 @@ defmodule UncaughtKey do
   def only_here(n, first) when n == first and self() != first, do: :first
   def only_here(n, first) when n > first and self() == first, do: :second
 
+  # The guard compares the process with one in a field that no report shows.
+  # The marks tell whether it was the same.
+  def same_process, do: {:done, held(data().name, self())}
+  def another_process, do: {:done, held(data().name, spawned())}
+  def same_process_kept, do: held_twice(self())
+  def another_process_kept, do: held_twice(spawned())
+
+  def held_twice(pid) do
+    try do
+      held(data().name + 2, pid)
+    rescue
+      FunctionClauseError -> IO.inspect(__STACKTRACE__ != [])
+    end
+
+    {:done, held(data().name, pid)}
+  end
+
+  defp spawned, do: spawn(fn -> :ok end)
+
+  def held(n, pid) do
+    compared(n, %UncaughtKey.Token{name: "held", secret: pid})
+  end
+
+  def compared(1, token) when self() == token.secret, do: {:own, token.name}
+  def compared(3, token) when self() != token.secret, do: {:other, token.name}
+
   def through(n, value), do: {:through, only_first(n, value)}
 
   # The handler fails in the same way.

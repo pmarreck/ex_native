@@ -27,7 +27,7 @@ source_cases() {
 # Only an actor program can start the process of these.
 watching='child|raised|watched|chosen'
 # Only a process of an actor program has an identity.
-identified='own_process|own_process_kept'
+identified='own_process|own_process_kept|same_process|another_process|same_process_kept|another_process_kept'
 target_cases() {
   if [[ $1 == native ]]; then grep -vxE "run|$watching|$identified"; else grep -vx run; fi | LC_ALL=C sort
 }
