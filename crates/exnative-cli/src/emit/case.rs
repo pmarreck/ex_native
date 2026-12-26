@@ -711,7 +711,7 @@ pub(super) fn emit_attempts(
         let mut guard_parts = String::new();
         let mut guard_checks = Vec::new();
         for (index, guard_head) in head.guards.iter().enumerate() {
-            guard_parts.push_str("NativeGuardPart::Text(\" when \"), ");
+            guard_parts.push_str("(\" when \", None), ");
             emit_guard_parts(
                 guard_head,
                 lowered_guards.map(|guards| &guards[index]),
@@ -1097,11 +1097,7 @@ fn emit_guard_parts<'a>(
     match head {
         GuardHead::Check { text } => {
             let index = checks.len();
-            write!(
-                parts,
-                "NativeGuardPart::Check({text:?}, _guards[{index}]), "
-            )
-            .unwrap();
+            write!(parts, "({text:?}, Some(_guards[{index}])), ").unwrap();
             checks.push(guard);
         }
         GuardHead::Boolean {
@@ -1121,14 +1117,14 @@ fn emit_guard_parts<'a>(
                 _ => (None, None),
             };
             if *parenthesized {
-                parts.push_str("NativeGuardPart::Text(\"(\"), ");
+                parts.push_str("(\"(\", None), ");
             }
             emit_guard_parts(left, left_guard, parts, checks);
             let separator = format!(" {} ", operation.name());
-            write!(parts, "NativeGuardPart::Text({separator:?}), ").unwrap();
+            write!(parts, "({separator:?}, None), ").unwrap();
             emit_guard_parts(right, right_guard, parts, checks);
             if *parenthesized {
-                parts.push_str("NativeGuardPart::Text(\")\"), ");
+                parts.push_str("(\")\", None), ");
             }
         }
     }

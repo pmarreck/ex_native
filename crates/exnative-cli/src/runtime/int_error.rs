@@ -590,10 +590,8 @@ fn report_function_attempts(function: &FunctionClauseInfo, report: &NativeClause
     }
 }
 
-enum NativeGuardPart {
-    Text(&'static str),
-    Check(&'static str, Option<bool>),
-}
+// A piece of the text of a guard, and for a check its result, if it has one.
+type NativeGuardPart = (&'static str, Option<Option<bool>>);
 
 fn format_function_attempt(
     definition: &str,
@@ -622,13 +620,12 @@ fn format_function_attempt(
     }
     line.push(')');
     let mut unexamined = pattern_matches.contains(&None);
-    for part in guard_parts {
-        match part {
-            NativeGuardPart::Text(text) => line.push_str(text),
-            NativeGuardPart::Check(text, matched) => {
-                mark(&mut line, text, *matched);
-                unexamined |= matched.is_none();
-            }
+    for &(text, check) in guard_parts {
+        if let Some(matched) = check {
+            mark(&mut line, text, matched);
+            unexamined |= matched.is_none();
+        } else {
+            line.push_str(text);
         }
     }
     NativeClauseAttempt {
