@@ -11,7 +11,8 @@
 //
 // A flat map is faster to build and to iterate, so maps have parts only after a change
 // to a large one that has another owner.
-use crate::{ExnOnceCell, ExnShared};
+use crate::ExnOnceCell;
+use crate::ExnShared;
 
 // Copying a shorter map costs about as much as copying the nodes of a path.
 const LONGEST_COPIED: usize = 32;

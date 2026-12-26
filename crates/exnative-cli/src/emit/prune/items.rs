@@ -2,15 +2,17 @@
 //! each defines and refers to.
 
 use super::tokens::{Kind, Token, Tokens};
-use std::collections::HashSet;
+use imports::Import;
 use std::ops::Range;
+
+mod imports;
 
 /// Where imports take the names of libraries from.
 const LIBRARIES: [&str; 5] = ["std", "core", "alloc", "tokio", "socket2"];
 
 pub(super) enum Role<'a> {
     /// Kept: `main`, macro calls other than `thread_local`, and imports other
-    /// than a private one of a single name from a module of the program.
+    /// than a private one of a single name that cannot be a trait.
     Root,
     /// Compiled only for tests of the runtime itself.
     Test,
@@ -62,7 +64,7 @@ pub(super) fn split<'a>(source: &'a str, read: &Tokens) -> Items<'a> {
         imports: Vec::new(),
     };
     reader.items(0, read.tokens.len());
-    reader.imports();
+    imports::settle(&mut reader.found, &reader.imports);
     reader.found
 }
 
@@ -74,15 +76,6 @@ struct Reader<'a, 't> {
     parent: Option<usize>,
     /// The private imports of a single name.
     imports: Vec<Import<'a>>,
-}
-
-struct Import<'a> {
-    item: usize,
-    /// The first name of the path.
-    root: &'a str,
-    /// The last name of the path, and the name that the import gives it.
-    target: &'a str,
-    name: &'a str,
 }
 
 impl<'a> Reader<'a, '_> {
@@ -298,33 +291,6 @@ impl<'a> Reader<'a, '_> {
             target,
             name,
         });
-    }
-
-    /// An import from a module of the program stays only when something
-    /// mentions its name. That of a trait can be used through the methods
-    /// alone. All modules and traits are known only after the whole source.
-    fn imports(&mut self) {
-        let modules: HashSet<_> = self.found.modules.iter().copied().collect();
-        let traits: HashSet<_> = self
-            .found
-            .items
-            .iter()
-            .filter_map(|item| match &item.role {
-                Role::Definition { names, .. } if names.len() > 1 => Some(names[0]),
-                _ => None,
-            })
-            .collect();
-        for import in &self.imports {
-            if modules.contains(import.root)
-                && !traits.contains(import.target)
-                && import.name != "_"
-            {
-                self.found.items[import.item].role = Role::Definition {
-                    names: vec![import.name],
-                    layout: false,
-                };
-            }
-        }
     }
 
     /// The variables that a `thread_local` block defines.

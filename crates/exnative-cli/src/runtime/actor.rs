@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use tokio::task::AbortHandle;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
+use tokio::time::timeout_at;
 
 pub fn run_root<T>(entry: impl Future<Output = T>) -> io::Result<T> {
     root_result(run_actor_runtime(

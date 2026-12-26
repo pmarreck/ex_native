@@ -276,6 +276,25 @@ fn an_import_from_an_own_module_needs_a_mention() {
 }
 
 #[test]
+fn a_library_type_or_function_needs_a_mention_too() {
+    // Only a trait can be used without its name, and none of these is one.
+    let source = "mod runtime {\n    use std::collections::BTreeMap;\n    use std::ops::Range;\n    use std::time::Duration as Span;\n    use tokio::time::timeout_at;\n    use std::mem;\n    use std::fmt::Write as _;\n    pub fn one(_: Range<u8>) { mem::take(1) }\n    fn two() -> BTreeMap<Span, u8> { timeout_at(1) }\n}\nfn main() { runtime::one(1..2) }";
+    assert_eq!(
+        kept(source),
+        "mod runtime {     use std::ops::Range;     use std::mem;     use std::fmt::Write as _;     pub fn one(_: Range<u8>) { mem::take(1) } } fn main() { runtime::one(1..2) }"
+    );
+}
+
+#[test]
+fn an_import_from_the_module_above_needs_a_mention_unless_it_may_be_a_trait() {
+    let source = "use std::hash::Hasher;\nstruct Used;\nstruct Other;\ntrait Named { fn name(&self); }\nmod runtime {\n    use crate::Used;\n    use super::Other;\n    use crate::Named;\n    use super::Hasher;\n    pub fn one(_: Used) {}\n}\nfn main() { runtime::one(Used) }";
+    assert_eq!(
+        kept(source),
+        "use std::hash::Hasher; struct Used; trait Named { fn name(&self); } mod runtime {     use crate::Used;     use crate::Named;     use super::Hasher;     pub fn one(_: Used) {} } fn main() { runtime::one(Used) }"
+    );
+}
+
+#[test]
 fn an_import_that_code_can_use_without_its_name_stays() {
     // A trait gives its methods, a library path is unknown here, and other
     // modules can read a public import or one of several names.

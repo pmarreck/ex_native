@@ -1,7 +1,15 @@
 // The actor runtime side of GenServer. Compiler-generated callbacks
 // translate typed Elixir values to the runtime protocol.
 
-use super::{Actor, ActorId, ActorReference, Deadline, DownMessage, ExitMessage, ExitReason, RegisterError, ShutdownReason};
+use super::Actor;
+use super::ActorId;
+use super::ActorReference;
+use super::Deadline;
+use super::DownMessage;
+use super::ExitMessage;
+use super::ExitReason;
+use super::RegisterError;
+use super::ShutdownReason;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
