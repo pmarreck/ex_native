@@ -6136,14 +6136,17 @@ fn expression<'a>(
                 }
                 None | Some(UnitSource::Parts(NATIVE_TIME_PARTS)) => rust.push_str(native),
                 Some(UnitSource::Parts(parts)) => {
-                    let converted =
-                        format!("exn_convert_time({native}, {NATIVE_TIME_PARTS}, {parts})");
+                    let units = format!("({native}, {NATIVE_TIME_PARTS}, {parts})");
                     if representation.bigint {
-                        write!(rust, "Integer::normalize(ibig::IBig::from({converted}))").unwrap();
+                        write!(
+                            rust,
+                            "Integer::normalize(ibig::IBig::from(exn_convert_time{units}))"
+                        )
+                        .unwrap();
                     } else {
                         // Analysis selects bigints for a unit finer than
                         // the native one, so a coarser result fits.
-                        write!(rust, "({converted} as i64)").unwrap();
+                        write!(rust, "exn_coarser_time{units}").unwrap();
                     }
                 }
                 Some(UnitSource::Operand(index)) => {
@@ -6239,7 +6242,7 @@ fn expression<'a>(
                 } else {
                     // Analysis selects bigints when converting to a finer
                     // unit.
-                    write!(rust, "; exn_convert_time(_time, {from}, {to}) as i64 }}").unwrap();
+                    write!(rust, "; exn_coarser_time(_time, {from}, {to}) }}").unwrap();
                 }
             } else {
                 // Arguments keep their evaluated layouts until validation, so
@@ -12267,6 +12270,7 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                 signed,
                 wide,
             } => {
+                let integer = representation.bigint && !wide;
                 let fused = match (start, end, order, wide) {
                     (
                         BitPosition::Constant(from),
@@ -12274,7 +12278,8 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                         BitOrder::Big,
                         false,
                     ) if steps.len() == 1 && value == format!("_case_view{subject}") => {
-                        window::read(subject, *from, *to, *signed)
+                        let read = window::read(subject, *from, *to, *signed);
+                        read.map(|cast| if integer { cast } else { format!("({cast})") })
                     }
                     _ => None,
                 };
@@ -12286,7 +12291,7 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                     let view = view::open(&value);
                     format!("{view}.{decode}({start}, {width}, {little}, {signed})")
                 });
-                if representation.bigint && !wide {
+                if integer {
                     value = format!("Integer::Small({value})");
                 }
             }

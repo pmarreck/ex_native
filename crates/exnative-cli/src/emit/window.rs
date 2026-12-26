@@ -113,7 +113,8 @@ pub(super) fn finish() {
     MEMBERS.with(|table| table.borrow_mut().clear());
 }
 
-/// The extraction of the field at `start..end` of `subject`, if planned.
+/// The extraction of the field at `start..end` of `subject`, if planned. It
+/// is a cast or a shift, so more than an argument has to group it.
 pub(super) fn read(subject: usize, start: usize, end: usize, signed: bool) -> Option<String> {
     MEMBERS.with(|table| {
         let table = table.borrow();
@@ -135,9 +136,9 @@ pub(super) fn read(subject: usize, start: usize, end: usize, signed: bool) -> Op
             }
         );
         Some(if signed {
-            format!("(((({raw}) << {}) as i64) >> {})", 64 - width, 64 - width)
+            format!("(({raw} << {}) as i64) >> {}", 64 - width, 64 - width)
         } else {
-            format!("({raw} as i64)")
+            format!("{raw} as i64")
         })
     })
 }

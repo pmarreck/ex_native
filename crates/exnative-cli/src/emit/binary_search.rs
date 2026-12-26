@@ -119,8 +119,7 @@ fn match_patterns(value: &str, ty: Type, all: bool, representation: Representati
     match representation.shapes.list_element(ty) {
         Some(None) => missing.into(),
         Some(Some(Type::Binary)) => format!(
-            "{{ \
-                if {value}.len() == 1 {{ \
+            "if {value}.len() == 1 {{ \
                     let _needle = {value}.iter().next().expect(\"checked single pattern\"); \
                     {search_single}(_subject, {bytes}, _start, _finish) \
                 }} else {{ \
@@ -136,8 +135,7 @@ fn match_patterns(value: &str, ty: Type, all: bool, representation: Representati
                         let _needles: Vec<&[u8]> = {value}.iter().map(|_needle| {bytes}).collect(); \
                         {search}(_subject, &_needles, _start, _finish) \
                     }} \
-                }} \
-            }}"
+                }}"
         ),
         Some(Some(element))
             if representation

@@ -24,6 +24,11 @@ fn exn_convert_time(time: i64, from: i64, to: i64) -> i128 {
     (i128::from(time) * i128::from(to)).div_euclid(i128::from(from))
 }
 
+// For a unit that is no finer than `from`, whose result fits.
+fn exn_coarser_time(time: i64, from: i64, to: i64) -> i64 {
+    exn_convert_time(time, from, to) as i64
+}
+
 // The parts per second of a time unit that erlang's time functions name.
 fn exn_time_unit_atom(unit: &str) -> Option<i64> {
     match unit {

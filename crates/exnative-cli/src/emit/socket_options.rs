@@ -242,7 +242,7 @@ fn value(
             | SocketOption::ShowReset
                 if ty.is_atom() =>
             {
-                format!("{}.map(socket_runtime::OptionValue::Flag)", flag(value))
+                format!("({}).map(socket_runtime::OptionValue::Flag)", flag(value))
             }
             _ => none.into(),
         }
@@ -285,7 +285,7 @@ fn linger(value: &str, ty: Type, representation: Representation<'_>) -> Option<S
 
 /// A referenced atom as a boolean, or None for another one.
 fn flag(value: &str) -> String {
-    format!("(match *({value}) {{ \"true\" => Some(true), \"false\" => Some(false), _ => None }})")
+    format!("match *({value}) {{ \"true\" => Some(true), \"false\" => Some(false), _ => None }}")
 }
 
 fn is_negative(value: &str, representation: Representation<'_>) -> String {
