@@ -4,8 +4,9 @@
 
 use super::equality::map_key_call;
 use super::{
-    Mapping, Representation, case, exception, expression, list_element, list_iteration,
-    located_bif_error, map_keys, match_term_error, needs_clone, owned,
+    Mapping, Representation, actor_frames, case, exception, expression, list_element,
+    list_iteration, located_bif_error, map_keys, match_term_error, needs_clone, owned,
+    reported_error,
 };
 use crate::analysis::{
     ExprKind, FunctionId, ListDomain, MapFieldAccess, MapPart, MapsOperation, MatchException, Type,
@@ -73,6 +74,18 @@ pub(super) fn get_required<'a>(
         );
         format!("return Err({error})")
     };
+    // A native program that handles no error still reports the place.
+    let place = |error| {
+        let origin = representation
+            .actor_frames
+            .get(&actor_frames::site(lookup))
+            .copied();
+        if representation.actor_failures.is_none() {
+            reported_error(error, origin, &lookup.span, representation)
+        } else {
+            error
+        }
+    };
     let visit = |member: Type, borrowed: &str, access: &Option<MapFieldAccess>| {
         if !matches!(
             shapes.get(member),
@@ -87,14 +100,15 @@ pub(super) fn get_required<'a>(
             ));
         }
         let pair = missing.expect("missing key layout recorded");
-        let absent = raise(missing_key(
+        let absent = raise(place(missing_key(
             key.ty,
             map.ty,
             (borrowed, member),
             "_map",
             pair,
+            true,
             representation,
-        ));
+        )));
         if let Some(access) = access {
             let candidate = case::field_lookup(
                 access,
@@ -127,6 +141,7 @@ pub(super) fn missing_key(
     (borrowed, member): (&str, Type),
     original: &str,
     pair: Type,
+    map_get: bool,
     representation: Representation<'_>,
 ) -> String {
     let payload = representation.exception_member(&pair)
@@ -144,7 +159,7 @@ pub(super) fn missing_key(
     let key_text = case::value_text("&_key", key, representation);
     let map_text = case::term_text(&format!("&({original})"), map, representation);
     format!(
-        "RuntimeError::MapLookup {{ key: {key_text}, map: {map_text}, map_is_valid: true, explicit: false, payload: {payload}, hint: {hint} }}"
+        "RuntimeError::MapLookup {{ key: {key_text}, map: {map_text}, map_is_valid: true, explicit: false, map_get: {map_get}, payload: {payload}, hint: {hint} }}"
     )
 }
 

@@ -81,6 +81,8 @@ enum RuntimeError {
         map: String,
         map_is_valid: bool,
         explicit: bool,
+        /// Raised by `:erlang.map_get/2`, which has its own stack frame.
+        map_get: bool,
         payload: Option<Box<MatchExceptionTerm>>,
         hint: Option<(&'static str, Box<[&'static str]>)>,
     },
@@ -213,7 +215,7 @@ impl RuntimeError {
         if let Self::Source(failure) = &mut self
             && failure.callers.len()
                 + 1
-                + usize::from(failure.builtin.is_some() /*exn:arithmetic frame*/)
+                + usize::from(failure.builtin.is_some() || matches!(failure.cause, Self::MapLookup { map_get: true, .. }) /*exn:arithmetic frame*/)
                 < DEFAULT_BACKTRACE_DEPTH
             && failure.callers.last().unwrap_or(&failure.origin) != &frame
         {
@@ -480,6 +482,9 @@ impl RuntimeError {
             report_function_attempts(function, report);
         }
         if include_source && let Self::Source(failure) = self {
+            if let Self::MapLookup { key, map, map_get: true, .. } = &failure.cause {
+                eprintln!("    :erlang.map_get({}, {})", plain_text(key), plain_text(map));
+            }
             if let Self::SourceFunctionClause(function, Some(_)) = &failure.cause {
                 eprintln!(
                     "    {}:{}: {}",

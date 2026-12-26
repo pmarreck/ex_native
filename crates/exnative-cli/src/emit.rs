@@ -2973,7 +2973,7 @@ fn dot_field_read(
         );
         format!(
             "return Err({})",
-            sourced_error(error, origin, span, representation)
+            reported_error(error, origin, span, representation)
         )
     };
     match access {
@@ -3005,7 +3005,7 @@ fn dot_field_read(
             );
             format!(
                 "return Err({})",
-                sourced_error(error, origin, span, representation)
+                reported_error(error, origin, span, representation)
             )
         }
     }
@@ -11418,6 +11418,22 @@ fn sourced_error(
     }
 }
 
+/// The error with its place, also for the report of a native program that
+/// handles no error.
+fn reported_error(
+    error: String,
+    origin: Option<&FunctionId>,
+    span: &Span,
+    representation: Representation<'_>,
+) -> String {
+    match origin {
+        Some(origin) if !representation.actor_context => {
+            located_error(error, origin, span, representation)
+        }
+        origin => sourced_error(error, origin, span, representation),
+    }
+}
+
 fn located_error(
     error: String,
     origin: &FunctionId,
@@ -12542,20 +12558,20 @@ fn missing_key_error(
     key: &TypedExpr,
     representation: Representation<'_>,
 ) -> String {
-    if let Ok(member) = representation.exception_member(&key.ty) {
+    let error = if let Ok(member) = representation.exception_member(&key.ty) {
         let term = owned("_key", key.ty, representation);
-        let error = format!(
+        format!(
             "RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}({term})) }}"
-        );
-        let origin = representation
-            .actor_frames
-            .get(&actor_frames::site(expr))
-            .copied();
-        sourced_error(error, origin, &expr.span, representation)
+        )
     } else {
         let inspected = case::value_text("&_key", key.ty, representation);
         format!("RuntimeError::Key({inspected})")
-    }
+    };
+    let origin = representation
+        .actor_frames
+        .get(&actor_frames::site(expr))
+        .copied();
+    reported_error(error, origin, &expr.span, representation)
 }
 
 /// The UndefinedFunctionError message, which says whether the missing

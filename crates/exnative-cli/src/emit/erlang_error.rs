@@ -22,7 +22,7 @@ pub(super) fn bad_key(ty: Type, rep: Representation<'_>) -> String {
     });
     let payload = retained(ty, rep);
     format!(
-        "RuntimeError::MapLookup {{ key: {key}, map: {map}, map_is_valid: {is_map}, explicit: true, payload: {payload}, hint: None }}"
+        "RuntimeError::MapLookup {{ key: {key}, map: {map}, map_is_valid: {is_map}, explicit: true, map_get: false, payload: {payload}, hint: None }}"
     )
 }
 

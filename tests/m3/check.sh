@@ -46,7 +46,8 @@ check_failure_messages() {
     actual=$(cat beam.err; printf '.') || exit
     [[ ${actual%.} == *"$reference"* ]] || { cat beam.err >&2; die "wrong reference error for $entry"; }
     if [[ $error == '** (CaseClauseError)'* || $error == '** (TryClauseError)'* ||
-        $error == '** (MatchError)'* || $error == '** (WithClauseError)'* ]]; then
+        $error == '** (MatchError)'* || $error == '** (WithClauseError)'* ||
+        $error == '** (KeyError)'* || $error == '** (BadMapError)'* ]]; then
         prefix="    $sources/$fixture.ex:"
         frames=$(awk -v prefix="$prefix" 'index($0, prefix) == 1 {print}' beam.err) || exit
         [[ -n $frames ]] || die "missing reference source frames for $entry"

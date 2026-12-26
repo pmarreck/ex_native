@@ -1,7 +1,7 @@
 use super::{
     Mapping, Representation, actor_frames, emit_map_insertion, expression, list_element,
     located_bif_error_in, map_fields, map_keys, maps, match_term_error, missing_key_error, owned,
-    sourced_error,
+    reported_error,
 };
 use crate::analysis::map_replacement::{
     MapReplacement, Replacement, ReplacementOrigin, StructFields,
@@ -78,7 +78,7 @@ pub(super) fn replace<'a>(
                     .actor_frames
                     .get(&actor_frames::site(expr))
                     .copied();
-                sourced_error(error, origin, &expr.span, representation)
+                reported_error(error, origin, &expr.span, representation)
             } else {
                 raise(error)
             };
@@ -98,6 +98,7 @@ pub(super) fn replace<'a>(
                 ("&_map", member),
                 &original,
                 pair,
+                false,
                 representation,
             ))
         };

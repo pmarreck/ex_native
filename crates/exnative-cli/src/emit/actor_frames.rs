@@ -1,6 +1,6 @@
 use super::failure_site::{FailureSite, failure_site};
 use crate::analysis::{
-    ExprKind, FunctionId, MatchFailure, Program, TypedExpr, actor_division_name,
+    ExprKind, FunctionId, MatchFailure, Program, ReplacementOrigin, TypedExpr, actor_division_name,
 };
 use crate::wire::DirectFloatFrame;
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,9 +121,22 @@ fn native_failure(expression: &TypedExpr) -> bool {
 }
 
 fn native_match_failure(expression: &TypedExpr) -> bool {
+    if let ExprKind::MapReplace(replacement) = &expression.kind {
+        return replacement.origin == ReplacementOrigin::Syntax
+            && (replacement.missing.is_some() || replacement.bad_map.is_some());
+    }
     matches!(
         expression.kind,
-        ExprKind::Case {
+        ExprKind::MapPut {
+            require_present: true,
+            ..
+        } | ExprKind::MapGetRequired {
+            missing: Some(_),
+            ..
+        } | ExprKind::MapField {
+            missing: Some(_),
+            ..
+        } | ExprKind::Case {
             exhaustive: false,
             failure: MatchFailure::Function(_, _, Some(_))
                 | MatchFailure::SourceCase

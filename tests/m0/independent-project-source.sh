@@ -38,6 +38,20 @@ while (( $# )); do
           $command"
       fi
       elixir -pa "$name" -e "$command" >"$out/$name.out" 2>"$out/$name.err"
+      if [[ $name == uncaught-key-* ]]; then
+        # Leave out the frames of the evaluator. An actor program reports
+        # no frames of its root process.
+        frames='^    \((elixir|stdlib) '
+        if [[ $target == actor ]]; then
+          frames='^    (\((elixir|stdlib) |:erlang\.|[^ ]+\.ex:[0-9]+: )'
+        fi
+        for function in fetch own field update; do
+          rc=0
+          elixir -pa "$name" -e "UncaughtKey.$function()" 2>"$name.report" || rc=$?
+          test "$rc" = 1
+          grep -vE "$frames" "$name.report" >"$out/$name-$function.err"
+        done
+      fi
       ;;
     rust)
       if [[ $name == selected-exception-* ]]; then
@@ -242,6 +256,16 @@ EX
       * Api.echo/1
 
 BANNER
+      fi
+      if [[ $name == uncaught-key-* ]]; then
+        for function in fetch own field update; do
+          exn emit-rust "$file" "--$target" --entry "UncaughtKey.$function/0" --out-dir "$name-$function"
+          cargo build --offline --frozen --manifest-path "$name-$function/Cargo.toml"
+          rc=0
+          env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-$function/target/debug/exnative-application" \
+            2>"$out/$name-$function.err" || rc=$?
+          test "$rc" = 1
+        done
       fi
       if [[ $name == inspect-derived-* ]]; then
         # The report of an uncaught error shows the public fields only.
