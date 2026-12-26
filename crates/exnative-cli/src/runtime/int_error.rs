@@ -844,7 +844,7 @@ fn match_exception_message(description: &str, term: &str) -> String {
 }
 
 fn inspect_sequence(open: &str, close: &str, values: impl IntoIterator<Item = String>) -> String {
-    inspect_sequence_with_limit(open, close, values, 50)
+    inspect_sequence_with_limit(open, close, values, 200)
 }
 
 fn inspect_sequence_with_limit(

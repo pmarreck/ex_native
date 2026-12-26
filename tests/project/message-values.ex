@@ -14,6 +14,9 @@ defmodule MessageValues do
     for float <- floats, do: IO.puts(float(float))
     for range <- [1..3, 3..1//-1, 3..1//1, 1..9//4, -2..2, 5..5], do: IO.puts(range(range))
     IO.puts(nested({1..2, [1.0e20, 2.5]}))
+
+    # A value ends with "..." after 200 items.
+    for size <- [51, 200, 201], do: IO.puts(missing_key(Enum.to_list(1001..(1000 + size))))
     :ok
   end
 
@@ -29,6 +32,13 @@ defmodule MessageValues do
     "none"
   rescue
     e in MatchError -> Exception.message(e)
+  end
+
+  defp missing_key(key) do
+    Map.fetch!(%{[0] => 1}, key)
+    "none"
+  rescue
+    e in KeyError -> Exception.message(e)
   end
 
   defp nested(value) do
