@@ -48,6 +48,93 @@ pub(super) fn raised(
     representation: Representation<'_>,
 ) -> String {
     let message = match message {
+        #[cfg(feature = "independent")]
+        RaisedMessage::Predicate {
+            message,
+            code,
+            argument,
+        } => {
+            let bytes = builtin_message(
+                BuiltinMessage::Assertion(*message),
+                "_raised",
+                representation,
+            );
+            let line = format!("code: assert {code}\n");
+            let mut render =
+                format!("let mut _bytes = {bytes}; _bytes.extend_from_slice({line:?}.as_bytes());");
+            if let Some((args, ty)) = argument {
+                let text = case::value_text("_item", *ty, representation);
+                write!(render, r#"
+                    _bytes.extend_from_slice(b"arguments:\n");
+                    for (_i, _item) in _raised.{args}.iter().enumerate() {{
+                        _bytes.extend_from_slice(format!("\n         # {{}}\n         {{}}\n", _i + 1, {text}).as_bytes());
+                    }}
+                    _bytes.push(b'\n');"#).unwrap();
+            }
+            format!(
+                "{{ let _raised = _exception.clone(); Box::new(move || {{ {render} Ok(_bytes) }}) }}"
+            )
+        }
+        #[cfg(feature = "independent")]
+        RaisedMessage::Comparison {
+            message,
+            code,
+            left,
+            right,
+        } => {
+            let bytes = builtin_message(
+                BuiltinMessage::Assertion(*message),
+                "_raised",
+                representation,
+            );
+            let text = |(i, ty)| case::value_text(&format!("&_raised.{i}"), ty, representation);
+            let line = format!("code:  assert {code}\n");
+            let (a, b) = (text(*left), text(*right));
+            format!(
+                r#"{{ let _raised = _exception.clone(); Box::new(move || {{
+                let mut _bytes = {bytes};
+                _bytes.extend_from_slice({line:?}.as_bytes());
+                _bytes.extend_from_slice(format!("left:  {{}}\nright: {{}}\n", {a}, {b}).as_bytes());
+                Ok(_bytes)
+            }}) }}"#
+            )
+        }
+        #[cfg(feature = "independent")]
+        RaisedMessage::Mailbox {
+            assertion,
+            message,
+            context,
+            item,
+            pattern,
+        } => {
+            let bytes = builtin_message(
+                BuiltinMessage::Assertion(*message),
+                "_raised",
+                representation,
+            );
+            let code = format!("code: {assertion} {pattern}\n");
+            let mut render =
+                format!("let mut _bytes = {bytes}; _bytes.extend_from_slice({code:?}.as_bytes());");
+            if let Some(ty) = item {
+                let text = case::value_text("_item", *ty, representation);
+                let prefix = format!("       pattern: {pattern}\n       value:   ");
+                write!(
+                    render,
+                    r#"
+                    for (_i, _item) in _raised.{context}.2.iter().enumerate() {{
+                        if _i == 0 {{ _bytes.extend_from_slice(b"mailbox:\n"); }}
+                        else {{ _bytes.push(b'\n'); }}
+                        _bytes.extend_from_slice({prefix:?}.as_bytes());
+                        _bytes.extend_from_slice({text}.as_bytes());
+                        _bytes.push(b'\n');
+                    }}"#
+                )
+                .unwrap();
+            }
+            format!(
+                "{{ let _raised = _exception.clone(); Box::new(move || {{ {render} Ok(_bytes) }}) }}"
+            )
+        }
         RaisedMessage::Builtin(message) => {
             let bytes = builtin_message(*message, "_raised", representation);
             format!("{{ let _raised = _exception.clone(); Box::new(move || Ok({bytes})) }}")
@@ -312,6 +399,35 @@ pub(super) fn builtin_message(
 ) -> String {
     let text = |index, ty| case::value_text(&format!("&{value}.{index}"), ty, representation);
     match message {
+        #[cfg(feature = "independent")]
+        BuiltinMessage::CaughtAssertion => r#"{
+            let RuntimeError::Exception(_raised) = _try_error.source_error() else {
+                unreachable!("an assertion is a raised exception struct")
+            };
+            let Ok(_bytes) = (_raised.message)() else {
+                unreachable!("the built-in assertion formatter cannot raise")
+            };
+            _bytes
+        }"#
+        .to_owned(),
+        BuiltinMessage::Assertion(index) => {
+            let bytes = if representation.owned_binary {
+                ".as_bytes()"
+            } else {
+                ""
+            };
+            format!(
+                r#"{{
+                let mut _bytes = b"\n\n".to_vec();
+                for &_byte in {value}.{index}{bytes} {{
+                    _bytes.push(_byte);
+                    if _byte == b'\n' {{ _bytes.extend_from_slice(b"     "); }}
+                }}
+                _bytes.push(b'\n');
+                _bytes
+            }}"#
+            )
+        }
         BuiltinMessage::BinaryField(index) => {
             let bytes = if representation.owned_binary {
                 ".as_bytes()"

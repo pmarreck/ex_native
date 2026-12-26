@@ -11,6 +11,7 @@ const CHILDREN: &[&str] = &[
 
 thread_local! {
     static INTEGER: Option<Rc<Term>> = integer_guards();
+    static ASSERTIONS: Option<Rc<Term>> = builtin("Elixir.ExUnit.Assertions", "assertions.ex", include_str!("assertions.ex"));
     static SERVER: Option<Rc<Term>> = builtin("Elixir.GenServer", "gen_server.ex", include_str!("gen_server.ex"));
     static APPLICATION: Option<Rc<Term>> = builtin("Elixir.Application", "application.ex", include_str!("application.ex"));
     static LOGGER: Option<Rc<Term>> = builtin("Elixir.Logger", "logger.ex", include_str!("logger.ex"));
@@ -25,6 +26,7 @@ thread_local! {
 pub(super) fn provider(receiver: &str) -> Option<Rc<Term>> {
     match receiver {
         "Elixir.Integer" => INTEGER.with(Clone::clone),
+        "Elixir.ExUnit.Assertions" => ASSERTIONS.with(Clone::clone),
         "Elixir.GenServer" => SERVER.with(Clone::clone),
         "Elixir.Application" => APPLICATION.with(Clone::clone),
         "Elixir.Logger" => LOGGER.with(Clone::clone),
@@ -110,6 +112,22 @@ fn child_macro_sources_and_registration_agree() {
             assert!(super::defines_macro(payload, "__using__", 1));
         }
     });
+    let assertions = provider("Elixir.ExUnit.Assertions").expect("assertion macros must expand");
+    for (name, arity) in [
+        ("assert", 1),
+        ("assert_receive", 1),
+        ("assert_receive", 2),
+        ("assert_receive", 3),
+        ("assert_received", 1),
+        ("assert_received", 2),
+        ("refute_received", 1),
+        ("refute_received", 2),
+    ] {
+        assert!(
+            super::defines_macro(&assertions, name, arity),
+            "missing ExUnit.Assertions.{name}/{arity}"
+        );
+    }
     let logger = provider("Elixir.Logger").expect("bundled Logger macros must expand");
     for (name, arity) in crate::kernel::LOGGER_MACROS {
         assert!(

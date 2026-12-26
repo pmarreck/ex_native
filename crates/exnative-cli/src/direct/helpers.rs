@@ -38,6 +38,7 @@ sources! {
     RegexImport => "regex_import",
     Input => "standard_input",
     BadArity => "bad_arity_error",
+    Assertions => "assertions",
     Calendar => "datetime",
     Task => "task",
     ServerReport => "gen_server_report",
@@ -141,6 +142,10 @@ pub(super) fn unicode(module: &str, name: &str, arity: usize) -> bool {
 pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: usize) {
     use Helper::*;
     match (module, name) {
+        ("Elixir.ExUnit.Assertions", "flunk") if arity <= 1 => {
+            refs.helpers.insert(Assertions);
+            return;
+        }
         (_, "behaviour_info") if arity == 1 => {
             refs.behaviour_queries.insert(module.to_owned());
             return;

@@ -35,6 +35,7 @@ pub(in crate::direct) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.Enumerable.Date.Range" => "Elixir.Enumerable.Date.Range",
         "Elixir.ExNative.Std.Inspect.Date.Range" => "Elixir.Inspect.Date.Range",
         "Elixir.ExNative.Std.BadArityError" => "Elixir.BadArityError",
+        "Elixir.ExNative.Std.ExUnit.Assertions" => "Elixir.ExUnit.Assertions",
         "Elixir.ExNative.Std.UnicodeConversionError" => "Elixir.UnicodeConversionError",
         "Elixir.ExNative.Std.Enum.OutOfBoundsError" => "Elixir.Enum.OutOfBoundsError",
         "Elixir.ExNative.Std.File.Error" => "Elixir.File.Error",
@@ -76,6 +77,7 @@ pub(in crate::direct) fn provider(module: &str) -> Option<Helper> {
     use Helper::*;
     Some(match module {
         "Elixir.ExNative.Native.StructConstructor" => Struct,
+        "Elixir.ExUnit.Assertions" => Assertions,
         "Elixir.Task" => Task,
         "Elixir.Registry"
         | "Elixir.ExNative.Native.Registry"

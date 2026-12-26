@@ -24,6 +24,9 @@ use super::{BuiltinMessage, CanonicalTypes, RaisedMessage, RawErrorKind};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
 
+#[cfg(feature = "independent")]
+mod assertion;
+
 pub(super) const UNICODE_CONVERSION_ERROR: &str = "UnicodeConversionError";
 
 pub(super) fn unicode_conversion_mode(kind: &ExprKind) -> Option<ChardataMode> {
@@ -50,6 +53,15 @@ fn builtin_message(
             .find_map(|(index, (key, ty))| (key == name).then_some((index, *ty)))
     };
     match class {
+        "ExUnit.AssertionError" => {
+            let (index, ty) = field("message")?;
+            for key in ["left", "right", "expr", "args", "doctest"] {
+                if shapes.singleton_atom(field(key)?.1) != Some("ex_unit_no_meaningful_value") {
+                    return None;
+                }
+            }
+            ty.is_binary().then_some(BuiltinMessage::Assertion(index))
+        }
         "RuntimeError" | "ArgumentError" | "ArithmeticError" | "SystemLimitError"
         | "Regex.CompileError" | "Enum.EmptyError" => {
             let (index, ty) = field("message")?;
@@ -270,6 +282,24 @@ impl Analyzer<'_> {
         span: &Span,
         adapter_name: &'static str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        // Only the original binding in this handler can reuse the deferred
+        // report. A struct update or a nested rescue may have the same type
+        // but a different expression, arguments or mailbox.
+        #[cfg(feature = "independent")]
+        if let ExprKind::Variable(version) = value.kind
+            && self.caught_stack_depth == Some(self.stack.len())
+            && self.caught_bindings.assertion == Some(version)
+            && !self.definitions.contains_key(&FunctionId::new(
+                "ExUnit.AssertionError",
+                "message",
+                1,
+            ))
+        {
+            return Ok((
+                Type::Binary,
+                ExprKind::BuiltinExceptionMessage(BuiltinMessage::CaughtAssertion, Box::new(value)),
+            ));
+        }
         let unsupported = || {
             self.reject(
                 "EXN-TYPE",
@@ -603,8 +633,21 @@ impl Analyzer<'_> {
         }
         let message = FunctionId::new(&name, "message", 1);
         if !self.definitions.contains_key(&message) {
-            if let Some(message) = builtin_message(&self.shapes, &name, &fields) {
-                if matches!(message, BuiltinMessage::UndefinedFunction(_)) {
+            let formatter =
+                builtin_message(&self.shapes, &name, &fields).map(RaisedMessage::Builtin);
+            #[cfg(feature = "independent")]
+            let formatter = formatter.or_else(|| {
+                if name == "ExUnit.AssertionError" {
+                    assertion::report(&self.shapes, &fields, &reason)
+                } else {
+                    None
+                }
+            });
+            if let Some(message) = formatter {
+                if matches!(
+                    message,
+                    RaisedMessage::Builtin(BuiltinMessage::UndefinedFunction(_))
+                ) {
                     self.record_capability("undefined-function-message", &name);
                 }
                 self.record_capability("raise-exception", &name);
@@ -612,7 +655,7 @@ impl Analyzer<'_> {
                     Type::ATOM,
                     ExprKind::RaiseException {
                         module: name,
-                        message: RaisedMessage::Builtin(message),
+                        message,
                         exception: Box::new(reason),
                         origin,
                         error_info,

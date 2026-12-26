@@ -13,6 +13,8 @@ pub enum RaiseOrigin {
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct CaughtBindings {
+    #[cfg(feature = "independent")]
+    pub(super) assertion: Option<u32>,
     class: Option<(u32, &'static str)>,
     stack: Option<u32>,
 }

@@ -1341,6 +1341,7 @@
         "reraise-actor ${./tests/project/reraise.ex} actor RepeatedFailure.run"
         "selected-exception-native ${./tests/project/selected-exception.ex} native SelectedException.run"
         "selected-exception-actor ${./tests/project/selected-exception.ex} actor SelectedException.run"
+        "exunit-assertions ${./tests/project/exunit-assertions.ex} actor AssertionContract.run"
         "bound-erlang-native ${./tests/project/bound-erlang.ex} native ErlangRescue.run"
         "bound-erlang-actor ${./tests/project/bound-erlang.ex} actor ErlangRescue.run"
         "mixed-arithmetic-native ${./tests/project/mixed-arithmetic.ex} native ArithmeticCases.run"

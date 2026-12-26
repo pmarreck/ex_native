@@ -160,3 +160,74 @@ end
         assert_eq!(file("local"), "consumer.ex");
     });
 }
+
+#[test]
+fn assertion_error_carries_the_mailbox_context_into_rescue() {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule Missing do
+  def run do
+    {:messages, waiting} = Process.info(self(), :messages)
+    raise ExUnit.AssertionError, message: "missing", context: {:mailbox, [], waiting}
+  rescue
+    e in ExUnit.AssertionError -> {e.message, e.context, e.args}
+  end
+end
+"#;
+        let source = lower("missing.ex", text, Some(Default::default())).unwrap();
+        analyze(
+            &source.functions,
+            &source.project,
+            FunctionId::new("Missing", "run", 0),
+            Target::Actor,
+        )
+        .unwrap();
+    });
+}
+
+#[test]
+fn received_patterns_bind_values_but_not_attributes_or_segment_types() {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule PatternProbe do
+  import ExUnit.Assertions
+  @tag :tag
+  def run(n) do
+    assert_received {:m, <<"a", rest::binary>>}
+    assert_received <<x::binary-size(n), _::binary>>
+    assert_received <<y::binary-size(^n), _::binary>>
+    assert_received {@tag, value}
+    {rest, x, y, value}
+  end
+end
+"#;
+        lower("patterns.ex", text, Some(Default::default())).unwrap();
+    });
+}
+
+#[test]
+fn received_assertions_bind_the_message_and_preserve_pins() {
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule Inbox do
+  import ExUnit.Assertions
+  def run do
+    key = :wanted
+    send(self(), {:item, :other, 1})
+    send(self(), {:item, key, 2})
+    got = assert_received {:item, ^key, value} when value > 1
+    refute_received {:ignored, _}
+    {got, value, Process.info(self(), :messages)}
+  end
+end
+"#;
+        let source = lower("inbox.ex", text, Some(Default::default())).unwrap();
+        analyze(
+            &source.functions,
+            &source.project,
+            FunctionId::new("Inbox", "run", 0),
+            Target::Actor,
+        )
+        .unwrap();
+    });
+}

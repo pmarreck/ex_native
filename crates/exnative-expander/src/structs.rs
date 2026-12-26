@@ -6,9 +6,9 @@
 // lib/elixir/src/elixir_map.erl (load_struct/4) and
 // lib/elixir/src/elixir_quote.erl (escape/3).
 
-//! The default fields of a struct built outside a pattern, for the structs
-//! of Elixir's application, whose table `structs_table.rs` holds as pinned
-//! Elixir's `__struct__/0` and `__info__(:struct)` give them.
+//! Default fields for struct construction outside patterns. The generated
+//! table includes core Elixir structs and ExUnit.AssertionError, with fields
+//! from the pinned __struct__/0 and __info__(:struct) functions.
 
 use exnative_syntax::term::Term;
 

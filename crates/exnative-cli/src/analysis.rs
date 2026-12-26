@@ -4589,12 +4589,36 @@ pub enum ChardataMode {
 pub enum RaisedMessage {
     Callback(FunctionId, Type),
     Builtin(BuiltinMessage),
+    #[cfg(feature = "independent")]
+    Predicate {
+        message: usize,
+        code: String,
+        argument: Option<(usize, Type)>,
+    },
+    #[cfg(feature = "independent")]
+    Comparison {
+        message: usize,
+        code: String,
+        left: (usize, Type),
+        right: (usize, Type),
+    },
+    #[cfg(feature = "independent")]
+    Mailbox {
+        assertion: String,
+        message: usize,
+        context: usize,
+        item: Option<Type>,
+        pattern: String,
+    },
 }
 
 /// Field positions are resolved separately for each concrete layout.
 #[derive(Clone, Copy)]
 pub enum BuiltinMessage {
     BinaryField(usize),
+    Assertion(usize),
+    #[cfg(feature = "independent")]
+    CaughtAssertion,
     UndefinedFunction([usize; 4]),
     Protocol {
         protocol: usize,
@@ -8909,6 +8933,10 @@ impl Analyzer<'_> {
                                     };
                                     (ty, message, exception.binding_capability(), class)
                                 }
+                                // ExUnit only raises a struct. If the predicate was
+                                // statically truthy, there is no assertion to bind.
+                                #[cfg(feature = "independent")]
+                                Some([class]) if class == "ExUnit.AssertionError" => continue,
                                 Some([class]) => {
                                     return Err(self.reject(
                                         "EXN-UNSUPPORTED",
@@ -8957,6 +8985,10 @@ impl Analyzer<'_> {
                     classes: classes.map(<[String]>::to_vec),
                     binding,
                     body: self.with_caught_stack(|analyzer| {
+                        #[cfg(feature = "independent")]
+                        if matches!(classes, Some([class]) if class == "ExUnit.AssertionError") {
+                            analyzer.caught_bindings.assertion = rescue.version;
+                        }
                         analyzer.expression(&rescue.body, caller, &scope)
                     })?,
                 });

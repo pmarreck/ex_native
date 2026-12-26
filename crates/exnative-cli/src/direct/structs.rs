@@ -283,8 +283,10 @@ pub(super) fn constructor(
 /// Only specialize the generated exception/1. Overridden constructors can
 /// transform their inputs or return another module's struct.
 pub(super) fn exception(module: &str, args: &[Term], refs: &Lowering) -> Option<[Term; 2]> {
-    if matches!(module, "Elixir.KeyError" | "Elixir.ArithmeticError")
-        && !refs.exports.defines_module(module)
+    if matches!(
+        module,
+        "Elixir.KeyError" | "Elixir.ArithmeticError" | "Elixir.ExUnit.AssertionError"
+    ) && !refs.exports.defines_module(module)
     {
         return builtin_exception(module, args);
     }
