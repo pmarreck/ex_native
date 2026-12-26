@@ -3,8 +3,7 @@
 use super::fields::{Live, field_read, overwrite, place_of, replaced_in_subject};
 use super::subjects::{bound_field, movable_subjects, shared_reads};
 use super::{
-    ClauseMoves, Field, Moves, Place, Vacated, address, is_borrowed_in_place, reads_temporary,
-    simple_assignment,
+    ClauseMoves, Field, Moves, Place, Vacated, address, is_borrowed_in_place, simple_assignment,
 };
 use crate::analysis::{
     CaseClause, ExprKind, MatchFailure, MatchStep, ReplacementOrigin, Type, TypedExpr,
@@ -419,7 +418,7 @@ impl Pass<'_> {
         for clause in clauses {
             let mut taken = after.clone();
             let keeps_subjects =
-                reads_temporary(&clause.body) || changes_parameter(subjects, clause);
+                clause.body.reads_case_subject() || changes_parameter(subjects, clause);
             let mut unneeded = Vec::new();
             if keeps_subjects {
                 self.with_pinned(&borrowed, |pass| {

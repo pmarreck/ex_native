@@ -1,5 +1,5 @@
 use super::*;
-use crate::analysis::TailMechanism;
+use crate::analysis::{CaseClause, MatchFailure, TailMechanism};
 use crate::diagnostic::Span;
 use std::collections::BTreeMap;
 
@@ -40,6 +40,33 @@ fn unreachable() -> TypedExpr {
     expr(Type::Binary, ExprKind::Unreachable)
 }
 
+/// `v = subject`, and then the body.
+fn assign(binding: u32, subject: TypedExpr, body: TypedExpr) -> TypedExpr {
+    let ty = body.ty;
+    let value = ExprKind::CaseValue {
+        subject: 0,
+        steps: Vec::new(),
+    };
+    let clause = CaseClause {
+        checks: Vec::new(),
+        bindings: vec![(binding, expr(subject.ty, value))],
+        guards: Vec::new(),
+        body,
+    };
+    let case = ExprKind::Case {
+        module_subject: None,
+        subjects: vec![subject],
+        clauses: vec![clause],
+        exhaustive: true,
+        failure: MatchFailure::Assignment(None),
+    };
+    expr(ty, case)
+}
+
+fn pair(items: Vec<TypedExpr>) -> TypedExpr {
+    expr(Type::Binary, ExprKind::Tuple(items))
+}
+
 /// What is left of an expression, with `!` for an atom in place of a value.
 fn shape(expr: &TypedExpr) -> String {
     let all = |items: Vec<&TypedExpr>| items.into_iter().map(shape).collect::<Vec<_>>().join(" ");
@@ -54,6 +81,14 @@ fn shape(expr: &TypedExpr) -> String {
         ExprKind::Discard(value) => format!("!{}", shape(value)),
         ExprKind::Unreachable => "never".into(),
         ExprKind::TailCall { .. } => "again".into(),
+        ExprKind::Tuple(items) => format!("{{{}}}", all(items.iter().collect())),
+        ExprKind::Case {
+            subjects, clauses, ..
+        } => {
+            let binding = clauses[0].bindings[0].0;
+            let (subject, body) = (shape(&subjects[0]), shape(&clauses[0].body));
+            format!("v{binding}={subject}; {body}")
+        }
         _ => unimplemented!(),
     }
 }
@@ -65,7 +100,7 @@ fn left(functions: Vec<(&str, TypedExpr)>) -> Vec<String> {
         .into_iter()
         .map(|(name, body)| (id(name), body))
         .collect();
-    leave_out_of(bodies.iter_mut(), &id("main"));
+    leave_out_of(bodies.iter_mut(), &id("main"), &Shapes::default());
     bodies.values().map(shape).collect()
 }
 
@@ -89,7 +124,7 @@ fn only_the_last_value_of_a_block_stays() {
 #[test]
 fn branches_without_values_agree_on_an_atom() {
     let mut body = block(vec![choice(vec![call("one"), read(1)]), read(2)]);
-    statements(&mut body);
+    Step::of(&body, &Shapes::default()).statements(&mut body);
     let ExprKind::Block(items) = &body.kind else {
         unreachable!()
     };
@@ -130,4 +165,42 @@ fn nothing_takes_the_result_of_the_entry() {
     };
     let body = choice(vec![expr(Type::Binary, again), read(1)]);
     assert_eq!(left(vec![("main", body)]), ["[again v1]"]);
+}
+
+#[test]
+fn a_variable_that_nothing_reads_is_not_made() {
+    let left = |body| left(vec![("help", body)]).remove(0);
+    // The call still runs, before the rest.
+    assert_eq!(left(assign(1, call("one"), read(2))), "(!one/0 v2)");
+    assert_eq!(
+        left(assign(1, call("one"), block(vec![call("two"), read(2)]))),
+        "(!one/0 !two/0 v2)"
+    );
+    // One that is read stays, also in a value.
+    assert_eq!(
+        left(assign(1, call("one"), pair(vec![read(1)]))),
+        "v1=one/0; {v1}"
+    );
+}
+
+#[test]
+fn a_value_without_effects_goes_with_all_that_only_it_reads() {
+    let left = |body| left(vec![("help", body)]).remove(0);
+    let last = assign(3, pair(vec![read(1), read(2)]), read(4));
+    assert_eq!(
+        left(assign(1, call("one"), assign(2, pair(vec![read(1)]), last))),
+        "(!one/0 v4)"
+    );
+    // The call takes the variable, whatever becomes of its result.
+    let last = assign(3, pair(vec![read(1), call("two")]), read(4));
+    assert_eq!(
+        left(assign(1, call("one"), last)),
+        "v1=one/0; (!{v1 two/0} v4)"
+    );
+}
+
+#[test]
+fn the_result_of_the_entry_takes_its_variables_along() {
+    let main = assign(1, call("one"), read(1));
+    assert_eq!(left(vec![("main", main)]), ["(!one/0 nil)"]);
 }

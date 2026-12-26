@@ -39,6 +39,18 @@ pub struct CaseClause {
     pub body: TypedExpr,
 }
 
+impl TypedExpr {
+    /// Whether the body of a clause reads the subject itself rather than a
+    /// variable that the clause binds. O(expressions).
+    pub(crate) fn reads_case_subject(&self) -> bool {
+        match &self.kind {
+            ExprKind::CaseValue { .. } => true,
+            ExprKind::Case { subjects, .. } => subjects.iter().any(Self::reads_case_subject),
+            _ => self.children().any(Self::reads_case_subject),
+        }
+    }
+}
+
 fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     let PatternNode::Literal { value } = &pattern.node else {
         return None;

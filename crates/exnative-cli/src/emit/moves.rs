@@ -260,19 +260,11 @@ pub(super) fn simple_assignment<'a>(
         || !shapes.same_repr(expr.ty, clause.body.ty)
         || !shapes.same_repr(subject.ty, value.ty)
         || !matches!(&value.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
-        || reads_temporary(&clause.body)
+        || clause.body.reads_case_subject()
     {
         return None;
     }
     Some((subject, clause, *binding))
-}
-
-fn reads_temporary(expr: &TypedExpr) -> bool {
-    match &expr.kind {
-        ExprKind::CaseValue { .. } => true,
-        ExprKind::Case { subjects, .. } => subjects.iter().any(reads_temporary),
-        _ => expr.children().any(reads_temporary),
-    }
 }
 
 #[cfg(test)]
