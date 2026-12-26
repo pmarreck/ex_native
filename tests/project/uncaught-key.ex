@@ -27,6 +27,12 @@ defmodule UncaughtKey do
     {:done, value}
   end
 
+  # The compiler knows that this map lacks the key.
+  def known do
+    value = dotted(%{id: 1})
+    {:done, value}
+  end
+
   # The order of these two atoms is fixed in Erlang's VM.
   def update do
     value = changed(data())

@@ -118,6 +118,11 @@ impl Analyzer<'_> {
             })
             .collect();
         let body = self.match_sequence(&steps, &context, outer, None)?;
+        // A match and the items of a block keep their own places.
+        if body.diverges() && !matches!(body.kind, ExprKind::Block(_) | ExprKind::Case { .. }) {
+            // Its error names its own place, not that of the block.
+            return Ok((body.ty, ExprKind::Block(vec![body])));
+        }
         Ok((body.ty, body.kind))
     }
 
@@ -151,8 +156,11 @@ impl Analyzer<'_> {
             Step::Effect(value) => {
                 let effect = self.expression(value, context.caller, scope)?;
                 // Steps after one that always raises never run.
-                if final_step || effect.diverges() {
+                if final_step {
                     return Ok(effect);
+                }
+                if effect.diverges() {
+                    return Ok(self.before_rest(effect));
                 }
                 let next = self.match_sequence(remaining, context, scope, Some(&effect))?;
                 return Ok(TypedExpr {
@@ -165,7 +173,10 @@ impl Analyzer<'_> {
         };
         let value = self.expression(rhs, context.caller, scope)?;
         if value.diverges() {
-            return Ok(value);
+            // The value of `name = call()` at the end is that of the call.
+            let last =
+                final_step && matches!(pattern.node, crate::wire::PatternNode::Variable { .. });
+            return Ok(if last { value } else { self.before_rest(value) });
         }
         let subject = Subject {
             index: 0,

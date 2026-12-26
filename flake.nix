@@ -1339,6 +1339,8 @@
         "inspect-forms-actor ${./tests/project/inspect-forms.ex} actor InspectForms.run"
         "uncaught-key-native ${./tests/project/uncaught-key.ex} native UncaughtKey.run"
         "uncaught-key-actor ${./tests/project/uncaught-key.ex} actor UncaughtKey.run"
+        "failing-calls-native ${./tests/project/failing-calls.ex} native FailingCalls.run"
+        "failing-calls-actor ${./tests/project/failing-calls.ex} actor FailingCalls.run"
         "message-layout-native ${./tests/project/message-layout.ex} native MessageLayout.run"
         "message-layout-actor ${./tests/project/message-layout.ex} actor MessageLayout.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"

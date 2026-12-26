@@ -75,6 +75,7 @@ pub(crate) mod map_update;
 mod maps;
 mod math;
 mod mfa_apply;
+mod never_returns;
 mod optional_string_chars;
 mod partial_arithmetic;
 mod pattern;
@@ -3485,6 +3486,7 @@ pub struct LoweredFunction {
     pub direct_float_frame: Option<DirectFloatFrame>,
     pub params: Vec<(u32, Type)>,
     pub body: TypedExpr,
+    pub beam_proves_no_return: bool,
     pub tail: FunctionTail,
 }
 
@@ -4466,11 +4468,17 @@ impl TypedExpr {
     /// when the block ends in `Unreachable`, the call before it. A call to
     /// a function that always raises is followed by `Unreachable`
     /// (`raising_call`), and is still the tail call BEAM makes, which leaves
-    /// no frame for its caller.
+    /// no frame for its caller. Any other item before `Unreachable` stood
+    /// before source code that never runs (never_returns.rs).
     pub fn block_tail(items: &[Self]) -> Option<usize> {
         match items {
             [] => None,
-            [.., _, last] if matches!(last.kind, ExprKind::Unreachable) => Some(items.len() - 2),
+            [.., call, last]
+                if matches!(last.kind, ExprKind::Unreachable)
+                    && matches!(call.kind, ExprKind::Call(..) | ExprKind::TailCall { .. }) =>
+            {
+                Some(items.len() - 2)
+            }
             _ => Some(items.len() - 1),
         }
     }
@@ -7476,9 +7484,11 @@ impl Analyzer<'_> {
                 if left.ty.is_float() && right.ty.is_float()
                     && (matches!(frame, DirectFloatFrame::Bare) || *operation == FloatOp::Multiply))
         });
+        let beam_proves_no_return = self.beam_proves_no_return(&body, &origin.module);
         self.lowered.insert(
             instance.clone(),
             LoweredFunction {
+                beam_proves_no_return,
                 native_keyword_fetch: function.native_keyword_fetch(),
                 native_map_into: function.native_helper
                     && function.module == "ExNative.Native.CollectionInto"
@@ -7927,13 +7937,13 @@ impl Analyzer<'_> {
             Node::Block { items } => {
                 // Items after one that always raises never run.
                 let mut lowered = Vec::with_capacity(items.len());
-                for item in items {
+                for (index, item) in items.iter().enumerate() {
                     let item = self.expression(item, caller, params)?;
-                    let diverges = item.diverges();
-                    lowered.push(item);
-                    if diverges {
+                    if index + 1 < items.len() && item.diverges() {
+                        lowered.push(self.before_rest(item));
                         break;
                     }
+                    lowered.push(item);
                 }
                 let items = lowered;
                 let ty = items.last().map_or(Type::ATOM, |item| item.ty);
@@ -9749,7 +9759,9 @@ impl Analyzer<'_> {
         if let Some(position) = args.iter().position(TypedExpr::diverges) {
             let mut args = args;
             args.truncate(position + 1);
-            let ty = args[position].ty;
+            let raises = args.pop().expect("the argument that raises");
+            let ty = raises.ty;
+            args.push(self.before_rest(raises));
             return Ok((ty, ExprKind::Block(args)));
         }
         if let Some(operation) = self.forwarded_directory_operation(&id) {

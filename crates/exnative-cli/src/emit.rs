@@ -9487,6 +9487,22 @@ fn expression<'a>(
             rust.push_str(" }, } }");
         }
         ExprKind::Block(items) => {
+            // Rust needs no marker after an item that leaves by itself.
+            let items = match items.as_slice() {
+                [items @ .., last]
+                    if matches!(last.kind, ExprKind::Unreachable)
+                        && items.last().is_some_and(TypedExpr::diverges) =>
+                {
+                    items
+                }
+                items => items,
+            };
+            // These have braces of their own.
+            if let [only] = items
+                && matches!(only.kind, ExprKind::Block(_) | ExprKind::MapField { .. })
+            {
+                return expression(only, indices, rust, line, mappings, representation);
+            }
             rust.push_str("{ ");
             if let Some((last, prefix)) = items.split_last() {
                 for item in prefix {

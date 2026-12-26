@@ -41,6 +41,7 @@ fn shared_builders_contribute_each_source_once_and_cycles_are_rejected() {
         functions.insert(
             builder(index),
             LoweredFunction {
+                beam_proves_no_return: false,
                 body,
                 native_keyword_fetch: false,
                 native_map_pop: false,
