@@ -55,7 +55,7 @@ enum RuntimeError {
     RegexLimit(String, &'static str),
     CaseClause(String),
     FunctionClause(&'static str),
-    SourceFunctionClause(&'static FunctionClauseInfo, Option<Box<NativeClauseReport>>),
+    SourceFunctionClause(&'static FunctionClauseInfo, Option<ClauseReport>),
     TypedFunctionClause {
         function: &'static FunctionClauseInfo,
         arguments: Box<MatchExceptionTerm>,
@@ -171,14 +171,22 @@ struct FunctionClauseInfo {
     formatted: &'static str,
 }
 
-#[derive(Debug)]
+// Holds the arguments of a call that no clause matched, and writes their text
+// only for a report. Most of these errors are rescued and never printed.
+struct ClauseReport(Box<dyn Fn() -> NativeClauseReport/*exn:clause thread*/>);
+
+impl std::fmt::Debug for ClauseReport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ClauseReport")
+    }
+}
+
 struct NativeClauseReport {
     arguments: Box<[String]>,
     attempts: Box<[NativeClauseAttempt]>,
     total: usize,
 }
 
-#[derive(Debug)]
 struct NativeClauseAttempt {
     text: String,
     unexamined: bool,
@@ -479,7 +487,7 @@ impl RuntimeError {
         // The report of the main program shows the supplied arguments.
         // Spawned processes use the terse report.
         if blame && let Self::SourceFunctionClause(function, Some(report)) = self.source_error() {
-            report_function_attempts(function, report);
+            report_function_attempts(function, &(report.0)());
         }
         if include_source && let Self::Source(failure) = self {
             if let Self::MapLookup { key, map, map_get: true, .. } = &failure.cause {

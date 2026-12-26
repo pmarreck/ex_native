@@ -55,6 +55,27 @@ defmodule UncaughtKey do
 
   def only_one(1), do: :one
 
+  # The report shows an argument through its own inspector.
+  def hidden do
+    token = %UncaughtKey.Token{name: "shown", secret: "hidden"}
+    value = only_first(data().id + 1, token)
+    {:done, value}
+  end
+
+  # No clause of the handler fits, so the report is that of the call.
+  def unhandled do
+    value =
+      try do
+        only_first(data().id + 1, ["kept", "for", "the", "report"])
+      catch
+        :error, :badarg -> :none
+      end
+
+    {:done, value}
+  end
+
+  def only_first(1, _value), do: :one
+
   # A process reports its error without a stack. Then the main one fails.
   def child do
     crash()

@@ -63,14 +63,13 @@ while (( $# )); do
             >"$out/$name-$function.out" 2>"$name.report" || rc=$?
           test "$rc" = 1
           grep -vE '^    \((elixir|stdlib) ' "$name.report" >"$out/$name-$function.err"
-          if [[ $function == function ]]; then
+          if grep -q '^    Attempted function clauses' "$out/$name-$function.err"; then
             # Elixir pads the lines of this report with spaces.
             sed -i 's/ *$//' "$out/$name-$function.err"
-            grep -Fxq '        def only_one(-1-)' "$out/$name-$function.err"
             if [[ $target == actor ]]; then
               # An actor program does not list the clauses. Its report has
               # the arguments, the place and the callers.
-              sed -i '/^    Attempted function clauses/,/^$/d; /^        def only_one(-1-)$/,/^$/d' \
+              sed -i '/^    Attempted function clauses/,/^$/d; /^        def only_[a-z]*(-1-/,/^$/d' \
                 "$out/$name-$function.err"
             fi
           fi

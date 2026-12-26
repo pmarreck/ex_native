@@ -109,11 +109,7 @@ fn emit_case<'a>(
         borrow_expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
-    let views = Scope::enter(subjects.iter().map(|subject| match subject.ty {
-        _ if is_bit_frame(subject) => Form::View,
-        ty if ty.is_binary() => Form::Binary,
-        _ => Form::Other,
-    }));
+    let views = view_scope(subjects);
     let view_at = rust.len();
     let mut label = Label::open(rust);
     rust.push_str("{ ");
@@ -173,6 +169,12 @@ fn emit_case<'a>(
                 emit_guard(guard, indices, rust, line, mappings, representation);
             }
             rust.push_str("{ ");
+        }
+        // Until here, a `catch` may have to raise the same error again.
+        if matches!(failure, MatchFailure::TryCatch)
+            && super::clause_report::is_kept(None, representation)
+        {
+            rust.push_str(super::clause_report::DROP);
         }
         if movable {
             for index in super::moves::released(clause) {
@@ -340,30 +342,15 @@ fn emit_case<'a>(
                 )
             } else if let (Some(function), Some(mfa)) = (function, mfa) {
                 if report_source {
-                    let values = subjects
-                        .iter()
-                        .enumerate()
-                        .map(|(index, subject)| {
-                            value_text(&format!("_case_subject{index}"), subject.ty, representation)
-                        })
-                        .collect::<Vec<_>>();
-                    let (attempts, total) = mfa.attempts.as_ref().map_or_else(
-                        || (String::new(), 0),
-                        |report| {
-                            emit_attempts(
-                                report,
-                                &mfa.id.name,
-                                clauses,
-                                indices,
-                                line,
-                                representation,
-                            )
-                        },
+                    let report = super::clause_report::emit(
+                        subjects,
+                        clauses,
+                        mfa,
+                        indices,
+                        line,
+                        representation,
                     );
-                    format!(
-                        "SourceFunctionClause({function}, Some(Box::new(NativeClauseReport {{ arguments: Box::new([{}]), attempts: Box::new([{attempts}]), total: {total} }})))",
-                        values.join(", ")
-                    )
+                    format!("SourceFunctionClause({function}, Some({report}))")
                 } else {
                     format!("SourceFunctionClause({function}, None)")
                 }
@@ -431,7 +418,21 @@ fn emit_case<'a>(
         rust.push_str("None }");
     }
     // Bind the views that the clauses read, ahead of the first clause.
-    let declarations: String = views
+    rust.insert_str(view_at, &view_declarations(views, subjects));
+}
+
+/// Starts to track which subjects the code reads through a view.
+pub(super) fn view_scope(subjects: &[TypedExpr]) -> Scope {
+    Scope::enter(subjects.iter().map(|subject| match subject.ty {
+        _ if is_bit_frame(subject) => Form::View,
+        ty if ty.is_binary() => Form::Binary,
+        _ => Form::Other,
+    }))
+}
+
+/// Binds the views that were read.
+pub(super) fn view_declarations(views: Scope, subjects: &[TypedExpr]) -> String {
+    views
         .finish()
         .into_iter()
         .enumerate()
@@ -443,8 +444,7 @@ fn emit_case<'a>(
                 format!("let _case_view{index} = _case_subject{index}.bit_view(); ")
             }
         })
-        .collect();
-    rust.insert_str(view_at, &declarations);
+        .collect()
 }
 
 /// Whether a subject is a piece of the bits that a comprehension reads. It is
@@ -689,7 +689,7 @@ fn emit_cursor_transfer<'a>(
     rust.push_str("continue 'exn_self; } ");
 }
 
-fn emit_attempts(
+pub(super) fn emit_attempts(
     report: &FunctionClauseAttempts,
     name: &str,
     clauses: &[CaseClause],

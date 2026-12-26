@@ -9,6 +9,7 @@ mod binary_search;
 mod bit_build;
 mod case;
 mod case_label;
+mod clause_report;
 mod comprehension;
 mod decode_packet;
 mod default_value;
@@ -2242,6 +2243,14 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
                 ),
             ),
             ("arithmetic report", &report),
+            (
+                "clause thread",
+                if representation.actor_context {
+                    " + Send + Sync"
+                } else {
+                    ""
+                },
+            ),
         ],
     );
     rust.push_str(include_str!("runtime/float_message.rs"));
@@ -9448,6 +9457,11 @@ fn expression<'a>(
                         }
                     }
                 }
+                let release = clause_report::is_kept(rescue.classes.as_deref(), representation);
+                if release {
+                    rust.push_str("{ ");
+                    rust.push_str(clause_report::DROP);
+                }
                 emit_rescue_result(
                     &rescue.body,
                     expr.ty,
@@ -9457,6 +9471,9 @@ fn expression<'a>(
                     mappings,
                     representation,
                 );
+                if release {
+                    rust.push_str(" }");
+                }
                 if rescue.binding.is_some() {
                     rust.push_str(" }");
                 }
@@ -10651,12 +10668,14 @@ fn list_sequence(
         let (owner, span) = origin.expect("exact drop has a source location");
         let error = located_error(
             format!(
-                "RuntimeError::SourceFunctionClause({function}, Some(Box::new(NativeClauseReport {{ \
-             arguments: Box::new([\"[]\".into(), ({count}u64 - _list.len() as u64).to_string()]), \
+                "RuntimeError::SourceFunctionClause({function}, Some({{ \
+             let _missing = {count}u64 - _list.len() as u64; \
+             ClauseReport(Box::new(move || NativeClauseReport {{ \
+             arguments: Box::new([\"[]\".into(), _missing.to_string()]), \
              attempts: Box::new([ \
                  NativeClauseAttempt {{ text: \"defp drop_exact(+list+, -0-)\".into(), unexamined: false }}, \
                  NativeClauseAttempt {{ text: \"defp drop_exact(-[_ | tail]-, +amount+)\".into(), unexamined: false }}, \
-             ]), total: 2 }})))"
+             ]), total: 2 }})) }}))"
             ),
             owner,
             span,
