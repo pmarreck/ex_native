@@ -2,6 +2,85 @@ use super::lower;
 use crate::analysis::{FunctionId, Target, analyze};
 
 #[test]
+fn mix_helpers_read_build_configuration_without_becoming_runtime_functions() {
+    use crate::wire::{Implementation, Node};
+    use exnative_expander::library::Library;
+    use std::fs;
+
+    crate::compiler_stack::with_compiler_stack(|| {
+        let temp = crate::test_support::sandbox();
+        let root = temp.path();
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "mix.exs",
+            r#"
+defmodule Site.MixProject do
+  use Mix.Project
+  def project, do: [app: :site, version: "0.1.0", deps: [{:demo, path: "deps/demo"}]]
+end
+"#,
+        );
+        write(
+            "lib/site.ex",
+            "defmodule Site do\n  @layout Demo.MixProject.setting()\n  def main, do: @layout\nend",
+        );
+        write(
+            "deps/demo/mix.exs",
+            r#"
+defmodule Demo.MixProject do
+  use Mix.Project
+  @default :old
+  def project, do: [app: :demo, version: "0.1.0"]
+  def setting, do: lookup()
+  defp lookup, do: Application.get_env(:demo, :layout, @default)
+end
+"#,
+        );
+        write(
+            "deps/demo/lib/demo.ex",
+            r#"
+defmodule Demo do
+  @layout Demo.MixProject.setting()
+  def value, do: @layout
+end
+"#,
+        );
+        let compile =
+            || super::project::compile(root, &Library::default().without_vm(), Default::default());
+        for expected in ["old", "new"] {
+            if expected == "new" {
+                write(
+                    "config/config.exs",
+                    "import Config\nconfig :demo, layout: :new\n",
+                );
+            }
+            let program = compile().unwrap();
+            assert!(
+                !program
+                    .functions
+                    .iter()
+                    .any(|f| f.module.ends_with(".MixProject"))
+            );
+            for (module, name) in [("Demo", "value"), ("Site", "main")] {
+                let f = program
+                    .functions
+                    .iter()
+                    .find(|f| f.module == module && f.name == name)
+                    .unwrap();
+                let Some(Implementation::Direct { body, .. }) = &f.implementation else {
+                    panic!("expected a constant application setting")
+                };
+                assert!(matches!(&body.node, Node::Atom { value, .. } if value == expected));
+            }
+        }
+    });
+}
+
+#[test]
 fn nested_case_subjects_are_lowered_once_per_pass() {
     use crate::analysis::CASE_VISITS;
     crate::compiler_stack::with_compiler_stack(|| {

@@ -462,7 +462,7 @@ pub(super) fn read(
     expected: Option<&str>,
     profile: &Profile,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<Manifest, String> {
+) -> Result<(Manifest, Option<Term>), String> {
     let application_source = expected.is_none();
     let file_path = root.join("mix.exs");
     if let Some(dep_name) = expected
@@ -473,7 +473,7 @@ pub(super) fn read(
                 .map_err(|e| e.to_string())?)
         && let Some(manifest) = app_src::read(root, dep_name)?
     {
-        return Ok(manifest);
+        return Ok((manifest, None));
     }
     let file = file_path.to_str().ok_or("project path must be UTF-8")?;
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
@@ -490,5 +490,5 @@ pub(super) fn read(
             .map_err(|reason| format!("{} ({reason})", unsupported()))?,
     };
     requirement::check(file, &manifest, profile, application_source, warnings)?;
-    Ok(manifest)
+    Ok((manifest, computed::helpers(name, defs)))
 }

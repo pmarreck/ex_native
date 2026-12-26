@@ -255,9 +255,28 @@ fn collect_used_attrs(term: &Term, out: &mut BTreeSet<String>) {
     }
 }
 
-fn prune_defs(defs: &[Term]) -> Vec<Term> {
-    let rewritten: Vec<Term> = defs.iter().map(rewrite_project_def).collect();
-    let mut needed = BTreeSet::from(["project".to_owned(), "application".to_owned()]);
+// The build consumes project and application, but an attribute in lib/
+// can also call a public helper on the project's module. Keep its original
+// definitions, private callees and constants out of the application itself.
+pub(super) fn helpers(name: &Term, defs: &[Term]) -> Option<Term> {
+    let public: BTreeSet<_> = defs
+        .iter()
+        .filter(|def| call(def, "def").is_some())
+        .filter_map(def_name)
+        .filter(|name| !matches!(*name, "project" | "application"))
+        .map(str::to_owned)
+        .collect();
+    if public.is_empty() {
+        return None;
+    }
+    let body = form("__block__", prune_defs(defs.to_vec(), public));
+    Some(form(
+        "defmodule",
+        vec![name.clone(), Term::keywords(vec![("do", body)])],
+    ))
+}
+
+fn prune_defs(rewritten: Vec<Term>, mut needed: BTreeSet<String>) -> Vec<Term> {
     for def in &rewritten {
         if def_name(def).is_none() && attr_name(def).is_none() {
             collect_called_names(def, &mut needed);
@@ -361,7 +380,9 @@ pub(super) fn evaluate(
     if !project {
         return Err("missing project/0".into());
     }
-    let body = form("__block__", prune_defs(defs));
+    let callbacks = BTreeSet::from(["project".to_owned(), "application".to_owned()]);
+    let rewritten = defs.iter().map(rewrite_project_def).collect();
+    let body = form("__block__", prune_defs(rewritten, callbacks));
     let module = form(
         "defmodule",
         vec![name.clone(), Term::keywords(vec![("do", body)])],

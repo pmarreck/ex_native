@@ -77,6 +77,7 @@ struct Graph {
     header_apps: BTreeMap<String, BTreeSet<String>>,
     active: BTreeSet<PathBuf>,
     units: Vec<Unit>,
+    build_modules: Vec<Unit>,
     specs: Vec<ApplicationSpec>,
     defaults: Vec<ApplicationEnv>,
     warnings: Vec<Diagnostic>,
@@ -110,7 +111,7 @@ impl Graph {
             }
             return Ok(name.to_owned());
         }
-        let manifest = manifest::read(&root, expected, profile, &mut self.warnings)?;
+        let (manifest, helpers) = manifest::read(&root, expected, profile, &mut self.warnings)?;
         if expected.is_none() {
             self.config_path = manifest.config_path;
             self.deps_root = match env::var_os("MIX_DEPS_PATH").filter(|v| !v.is_empty()) {
@@ -119,6 +120,15 @@ impl Graph {
             };
         }
         let app = manifest.app;
+        if let Some(forms) = helpers {
+            self.build_modules.push(Unit {
+                app: app.clone(),
+                file: utf8(&root.join("mix.exs"))?.to_owned(),
+                relative: "mix.exs".into(),
+                attributes: None,
+                forms: Rc::new(forms),
+            });
+        }
         if let Some(name) = expected
             && name != app
         {
@@ -363,7 +373,14 @@ pub(super) fn compile(
     }
     runtime::prepare(&mut graph, &root, &mut out)?;
     let (loader, host) = files::project_resources(path, &graph.paths);
-    let sources: Vec<_> = graph.units.iter().map(Unit::source).collect();
+    // Dependency Mix projects stay loaded when the parent compiles. Only
+    // real source units go through lowering and packaging below.
+    let sources: Vec<_> = graph
+        .build_modules
+        .iter()
+        .chain(&graph.units)
+        .map(Unit::source)
+        .collect();
     let packages: Vec<(String, String, String)> = graph
         .paths
         .iter()
