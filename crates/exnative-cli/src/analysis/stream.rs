@@ -1,5 +1,6 @@
-use super::{Analyzer, ExprKind, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
+use crate::shapes::Shape;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stage {
@@ -71,7 +72,60 @@ impl Stage {
     }
 }
 
+/// The function of `ExNative.Native.EnumFinite` that takes the items of a
+/// stream one at a time. The compiler writes a loop for the other sources.
+pub(super) fn consumer(adapter: Adapter) -> Option<&'static str> {
+    Some(match adapter {
+        Adapter::EnumReduce => "reduce",
+        _ => return None,
+    })
+}
+
 impl Analyzer<'_> {
+    /// Whether some value of this type came from a function of `Stream`: a
+    /// `%Stream{}` or a function, which only `Enumerable.reduce/3` reads.
+    pub(super) fn may_be_stream(&self, ty: Type) -> bool {
+        let mut alternatives = self.shapes.alternatives(&ty).iter();
+        alternatives.any(|&ty| match self.shapes.get(ty) {
+            Some(Shape::Struct { module, .. }) => module == "Elixir.Stream",
+            Some(
+                Shape::StreamIterate { .. }
+                | Shape::StreamUnfold { .. }
+                | Shape::StreamResource { .. },
+            ) => true,
+            Some(Shape::Function { id, .. } | Shape::Closure { id, .. }) => {
+                self.shapes.function_arity(ty) == Some(2)
+                    && self
+                        .definitions
+                        .get(id)
+                        .is_some_and(|function| function.native_helper)
+            }
+            _ => false,
+        })
+    }
+
+    /// Elixir takes any function of two arguments as an enumerable. The
+    /// helper that could read it is there only if the program calls `Stream`,
+    /// and the answer must not depend on that.
+    pub(super) fn reject_own_enumerable(
+        &mut self,
+        adapter: Adapter,
+        source: &TypedExpr,
+    ) -> Result<(), Diagnostic> {
+        let mut alternatives = self.shapes.alternatives(&source.ty).iter();
+        if alternatives.any(|&ty| self.shapes.function_arity(ty) == Some(2)) {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                format!(
+                    "{} takes a function as its enumerable only if Stream made it; Stream.map(source, fn item -> item end) makes a stream of it",
+                    adapter.name()
+                ),
+                &source.span,
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn stream_transform(
         &mut self,
         source: TypedExpr,

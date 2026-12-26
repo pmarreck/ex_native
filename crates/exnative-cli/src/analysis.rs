@@ -9999,6 +9999,15 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        if let Some(name) = stream::consumer(adapter)
+            && let Some(source) = args.first()
+        {
+            if self.may_be_stream(source.ty) {
+                let consumer = FunctionId::new("ExNative.Native.EnumFinite", name, args.len());
+                return self.lower_call(consumer, None, args, span);
+            }
+            self.reject_own_enumerable(adapter, source)?;
+        }
         // erlang:element/2 is Kernel.elem/2 with the position first and
         // counting from one; the element lowering reports errors in those
         // terms already.

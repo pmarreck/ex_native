@@ -42,6 +42,26 @@ fn every_public_erlang_string_function_selects_its_own_helper() {
 }
 
 #[test]
+fn a_call_of_stream_selects_the_readers_of_enum() {
+    for (module, name, arity, expected) in [
+        ("Elixir.Stream", "map", 2, true),
+        ("Elixir.Stream", "unfold", 2, true),
+        ("Elixir.Stream", "cycle", 1, true),
+        ("Elixir.Stream", "zip", 2, true),
+        ("Elixir.Stream", "chunk_every", 2, true),
+        ("Elixir.Enum", "map", 2, false),
+        ("Elixir.Enum", "reduce", 3, false),
+        ("Elixir.Enum", "zip", 2, false),
+        ("Elixir.Enum", "chunk_every", 2, false),
+    ] {
+        let mut refs = References::default();
+        request(&mut refs, module, name, arity);
+        let selected = refs.helpers.contains(&Helper::Finite);
+        assert_eq!(selected, expected, "{module}.{name}/{arity}");
+    }
+}
+
+#[test]
 fn uri_string_exports_select_their_source() {
     let helper = Helper::ErlangUriString.compile().unwrap();
     let mut names = Vec::new();

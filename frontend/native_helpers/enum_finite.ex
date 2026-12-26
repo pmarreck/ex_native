@@ -18,6 +18,11 @@ defmodule ExNative.Native.EnumFinite do
     end
   end
 
+  # For streams. The compiler writes a loop of its own for other sources.
+  def reduce(enumerable, initial, function) do
+    EnumConsumers.reduce_while(enumerable, initial, fn item, acc -> {:cont, function.(item, acc)} end)
+  end
+
   def flat_map_reduce(enumerable, initial, function) do
     {acc, reversed} = EnumConsumers.reduce_while(enumerable, {initial, []}, fn item, {acc, reversed} ->
       case function.(item, acc) do

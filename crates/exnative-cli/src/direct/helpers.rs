@@ -368,6 +368,10 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
     }
     let id = FunctionId::new(module_name(module), name, arity);
     let Some(adapter) = id.adapter() else { return };
+    // Any function of Enum can take the items of a stream.
+    if id.module == "Stream" {
+        refs.helpers.insert(Finite);
+    }
     let selected = match adapter {
         Adapter::GenServer(op) if op.callback_index(arity).is_some() => ServerReport,
         Adapter::ApplicationEnv(op) if op.uses_options() => {
