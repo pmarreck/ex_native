@@ -13,7 +13,7 @@ pub(super) fn bad_key(ty: Type, rep: Representation<'_>) -> String {
         unreachable!("explicit key error stores the key and original term")
     };
     let key = case::value_text("&_term.0", fields[0], rep);
-    let map = case::value_text("&_term.1", fields[1], rep);
+    let map = case::term_text("&_term.1", fields[1], rep);
     let is_map = references::variants("&_term.1", fields[1], "_field", rep.shapes, |_, layout| {
         TypePredicate::Map
             .result_for(layout, rep.shapes)

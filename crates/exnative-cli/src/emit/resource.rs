@@ -172,7 +172,7 @@ fn emit_batch(
             if ty.is_atom() {
                 rust.push_str("if _batch == \"nil\" { break 'resource; } ");
             }
-            let value = case::value_text("&_batch", ty, representation);
+            let value = case::term_text("&_batch", ty, representation);
             write!(rust, "return Err(RuntimeError::CaseClause({value})); ").unwrap();
         }
         _ => unreachable!("resource next callback returns a pair"),

@@ -698,7 +698,7 @@ impl std::fmt::Display for RuntimeError {
             Self::RegexPattern(message, offset) => write!(formatter, "** (Regex.CompileError) {message} at position {offset}"),
             Self::RegexOptions => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
             Self::RegexLimit(pattern, limit) => write!(formatter, "** (SystemLimitError) regex {pattern} could not complete the match because it reached :{limit}, see the \"Match limits\" section in the Regex docs"),
-            Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
+            Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) {}", match_exception_message("no case clause matching:", value)),
             Self::FunctionClause(function)
             | Self::SourceFunctionClause(FunctionClauseInfo { formatted: function, .. }, _)
             | Self::TypedFunctionClause { function: FunctionClauseInfo { formatted: function, .. }, .. } => write!(
@@ -719,7 +719,7 @@ impl std::fmt::Display for RuntimeError {
             Self::KeyStruct(error) => error.fmt_banner(formatter),
             Self::Exception(exception) => exception.fmt_banner(formatter),
             Self::BadMap(term) => write!(formatter, "** (BadMapError) {}", bad_map_message(term)),
-            Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
+            Self::Match(value) => write!(formatter, "** (MatchError) {}", match_exception_message("no match of right hand side value:", value)),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) {}", match_exception_message("no with clause matching:", value)),
             Self::TypedMatchException { class, description, term } => {
                 let term = format!("{term:?}");
@@ -731,7 +731,7 @@ impl std::fmt::Display for RuntimeError {
                 };
                 write!(formatter, "** ({class}) {message}")
             }
-            Self::TryClause(value) => write!(formatter, "** (TryClauseError) no try clause matching:\n\n    {value}\n"),
+            Self::TryClause(value) => write!(formatter, "** (TryClauseError) {}", match_exception_message("no try clause matching:", value)),
             Self::CondClause => write!(formatter, "** (CondClauseError) {COND_CLAUSE_MESSAGE}"),
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
             Self::InvalidTimeout => formatter.write_str("** (ErlangError) Erlang error: :timeout_value"),
@@ -836,11 +836,11 @@ const COND_CLAUSE_MESSAGE: &str = "no cond clause evaluated to a truthy value";
 
 fn bad_boolean_message(operator: &str, term: &str) -> String {
     let operator = if operator == "nil" { "" } else { operator };
-    format!("expected a boolean on left-side of \"{operator}\", got:\n\n    {term}\n")
+    match_exception_message(&format!("expected a boolean on left-side of \"{operator}\", got:"), term)
 }
 
 fn match_exception_message(description: &str, term: &str) -> String {
-    format!("{description}\n\n    {term}\n")
+    format!("{description}\n\n    {}\n", message_term(term))
 }
 
 fn inspect_sequence(open: &str, close: &str, values: impl IntoIterator<Item = String>) -> String {

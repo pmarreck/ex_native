@@ -1,5 +1,5 @@
 use super::case_label::Label;
-pub(super) use super::diagnostic_text::value_text;
+pub(super) use super::diagnostic_text::{term_text, value_text};
 use super::view::{Form, Scope};
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression,

@@ -29,8 +29,6 @@ pub(super) fn emit<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    rust.push_str(include_str!("../inspect_modes.rs"));
-    rust.push_str(include_str!("../runtime/inspect_layout.rs"));
     let shapes = representation.shapes;
     let mut layouts = BTreeMap::new();
     let mut custom_layouts = BTreeMap::<_, BTreeMap<_, _>>::new();

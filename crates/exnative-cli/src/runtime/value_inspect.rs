@@ -212,7 +212,7 @@ impl<'a> ValueInspection<'a> {
         let start = self.text.len();
         self.colored_text(open, style.section_color());
         if let Some(layout) = &mut self.layout {
-            layout.begin(style, start, self.text.len());
+            layout.begin_container(style, start, self.text.len());
         }
     }
 
@@ -220,7 +220,7 @@ impl<'a> ValueInspection<'a> {
         let start = self.text.len();
         self.colored_text(close, style.section_color());
         if let Some(layout) = &mut self.layout {
-            layout.end(start, self.text.len());
+            layout.end_section(start, self.text.len());
         }
     }
 
@@ -231,7 +231,7 @@ impl<'a> ValueInspection<'a> {
             self.text.push_str(prefix);
         }
         if let Some(layout) = &mut self.layout {
-            layout.separator(self.text.len());
+            layout.separate_at(self.text.len());
         }
         self.text.push(b' ');
     }
@@ -253,7 +253,7 @@ impl<'a> ValueInspection<'a> {
     fn end_group(&mut self) {
         let end = self.text.len();
         if let Some(layout) = &mut self.layout {
-            layout.end(end, end);
+            layout.end_section(end, end);
         }
     }
 

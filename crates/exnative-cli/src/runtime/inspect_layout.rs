@@ -84,7 +84,7 @@ impl InspectionLayout {
         }
     }
 
-    fn begin(&mut self, style: SectionStyle, start: usize, opening_end: usize) {
+    fn begin_container(&mut self, style: SectionStyle, start: usize, opening_end: usize) {
         self.begin_section(
             InspectionSectionKind::Container(style, Vec::new()),
             start,
@@ -113,7 +113,7 @@ impl InspectionLayout {
         });
     }
 
-    fn separator(&mut self, offset: usize) {
+    fn separate_at(&mut self, offset: usize) {
         let index = *self
             .active
             .last()
@@ -132,7 +132,7 @@ impl InspectionLayout {
         breaks.push(InspectionBreak { range, padding });
     }
 
-    fn end(&mut self, closing_start: usize, end: usize) {
+    fn end_section(&mut self, closing_start: usize, end: usize) {
         let index = self.active.pop().expect("container was started");
         let current = &mut self.sections[index];
         if current.opening_end == closing_start

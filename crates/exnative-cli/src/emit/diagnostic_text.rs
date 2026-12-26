@@ -6,6 +6,12 @@ use crate::shapes::Shape;
 use crate::wire::StructInspection;
 use std::fmt::Write as _;
 
+/// The text of a value that `message_term` lays out over several lines.
+pub(super) fn term_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    representation.lays_out_terms.set(true);
+    value_text(value, ty, representation)
+}
+
 // A value layout may appear at many failure sites and along many paths
 // through a union. Expand its diagnostic code once, even for recursive
 // maps. Scalars stay inline.

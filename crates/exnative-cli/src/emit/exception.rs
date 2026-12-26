@@ -32,7 +32,7 @@ pub(super) fn key_struct(ty: Type, error_info: bool, representation: Representat
         case::value_text(&key, key_ty, representation),
         atom_of(&key, key_ty, representation),
         atom_of(&term, term_ty, representation),
-        case::value_text(&term, term_ty, representation),
+        case::term_text(&term, term_ty, representation),
         atom_keys(&term, term_ty, representation),
     )
 }
@@ -398,6 +398,7 @@ pub(super) fn builtin_message(
     representation: Representation<'_>,
 ) -> String {
     let text = |index, ty| case::value_text(&format!("&{value}.{index}"), ty, representation);
+    let term = |index, ty| case::term_text(&format!("&{value}.{index}"), ty, representation);
     match message {
         #[cfg(feature = "independent")]
         BuiltinMessage::CaughtAssertion => r#"{
@@ -447,12 +448,12 @@ pub(super) fn builtin_message(
             } else {
                 ""
             };
-            let inspected = text(index, ty);
+            let inspected = term(index, ty);
             format!(
                 r#"{{ let mut _bytes = format!("protocol {{}} not implemented for {kind}", inspect_atom({value}.{protocol})).into_bytes();
                 let _detail = {value}.{description}{detail};
                 if !_detail.is_empty() {{ _bytes.extend_from_slice(b", "); _bytes.extend_from_slice(_detail); }}
-                _bytes.extend_from_slice(format!("\n\nGot value:\n\n    {{}}\n", {inspected}).as_bytes());
+                _bytes.extend_from_slice(match_exception_message("\n\nGot value:", &{inspected}).as_bytes());
                 _bytes }}"#
             )
         }
@@ -460,7 +461,7 @@ pub(super) fn builtin_message(
             "undefined_function_message({value}.{module}, {value}.{function}, &{value}.{arity}.to_string(), {value}.{reason}).into_bytes()"
         ),
         BuiltinMessage::MatchField(kind, index, ty) => {
-            let message = match_message(kind, &text(index, ty));
+            let message = match_message(kind, &term(index, ty));
             format!("{message}.into_bytes()")
         }
         BuiltinMessage::Erlang {
@@ -489,7 +490,7 @@ pub(super) fn builtin_message(
         } => {
             format!(
                 "bad_boolean_message({value}.{operator}, &({})).into_bytes()",
-                text(index, ty)
+                term(index, ty)
             )
         }
     }

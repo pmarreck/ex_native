@@ -1333,6 +1333,8 @@
         "inspect-derived-actor ${./tests/project/inspect-derived.ex} actor InspectDerived.run"
         "message-values-native ${./tests/project/message-values.ex} native MessageValues.run"
         "message-values-actor ${./tests/project/message-values.ex} actor MessageValues.run"
+        "message-layout-native ${./tests/project/message-layout.ex} native MessageLayout.run"
+        "message-layout-actor ${./tests/project/message-layout.ex} actor MessageLayout.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
         "mixed-rescue-actor ${./tests/project/mixed-rescue.ex} actor MixedRescue.run"
         "boolean-rescue-native ${./tests/project/boolean-rescue.ex} native BooleanRescue.run"

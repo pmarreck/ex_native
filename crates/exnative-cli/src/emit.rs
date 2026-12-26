@@ -177,6 +177,8 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
+    /// Whether an error of this program shows a value on lines of its own.
+    lays_out_terms: &'a std::cell::Cell<bool>,
     map_order: MapOrder,
     owned_binary: bool,
     chardata: bool,
@@ -552,6 +554,7 @@ pub fn package(
     let socket_messages = program.socket_messages();
     let representation = Representation {
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
+        lays_out_terms: &std::cell::Cell::new(false),
         map_order,
         owned_binary: chardata
             || nested_graphemes
@@ -1986,6 +1989,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             mapping.generated_line += added_lines;
         }
     }
+    // Without such a value, prune.rs leaves out all of the layout.
+    if !representation.lays_out_terms.get() && !rust.contains("RuntimeError::Match(") {
+        rust = rust.replacen("message_term(term)", "term", 1);
+    }
     prune::apply(&mut rust, &mut mappings);
 
     let mut reachability = Cow::Borrowed(&program.reachability);
@@ -2226,6 +2233,9 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
         ],
     );
     rust.push_str(include_str!("runtime/float_message.rs"));
+    rust.push_str(include_str!("inspect_modes.rs"));
+    rust.push_str(include_str!("runtime/inspect_layout.rs"));
+    rust.push_str(include_str!("runtime/message_layout.rs"));
 }
 
 fn emit_integer_runtime(rust: &mut String, representation: Representation<'_>) {
@@ -2861,7 +2871,7 @@ fn match_term_error(
             "RuntimeError::TypedMatchException {{ class: {class:?}, description: {description:?}, term: Box::new(MatchExceptionTerm::V{member}({value})) }}"
         )
     } else {
-        let term = case::value_text(value, ty, representation);
+        let term = case::term_text(value, ty, representation);
         let variant = match exception {
             MatchException::BadMap => "BadMap",
             MatchException::BadFunction => "BadFunction",
@@ -2903,7 +2913,7 @@ fn dot_field_read(
     } = site;
     let missing_key = || {
         let failure = missing.expect("optional fields retain their map");
-        let map = case::value_text("&_product", member, representation);
+        let map = case::term_text("&_product", member, representation);
         let payload = representation.exception_member(&failure.pair)
             .map_or_else(
                 |_| "None".to_owned(),
@@ -7360,7 +7370,7 @@ fn expression<'a>(
                     "RuntimeError::TypedBadBoolean(_operator, Box::new(MatchExceptionTerm::V{member}(_bad_value)))"
                 ),
                 Err(_) => {
-                    let inspected = case::value_text("&_bad_value", value.ty, representation);
+                    let inspected = case::term_text("&_bad_value", value.ty, representation);
                     format!("RuntimeError::BadBoolean(_operator, {inspected})")
                 }
             };
@@ -9637,7 +9647,7 @@ fn expression<'a>(
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
             let key = case::value_text(&format!("&_exception.{key}"), *key_type, representation);
-            let term = case::value_text(&format!("&_exception.{term}"), *term_type, representation);
+            let term = case::term_text(&format!("&_exception.{term}"), *term_type, representation);
             let message = exception::binary_of(
                 &format!("&_exception.{message}"),
                 *message_type,
@@ -12101,7 +12111,7 @@ fn emit_match_exception_terms(rust: &mut String, representation: Representation<
     };
     write!(rust, "}}\n\nimpl std::fmt::Debug for MatchExceptionTerm {{\n    fn fmt(&self, {formatter}: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        match *self {{\n").unwrap();
     for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
-        let text = case::value_text("_term", ty, representation);
+        let text = case::term_text("_term", ty, representation);
         writeln!(
             rust,
             "            Self::V{member}(ref _term) => f.write_str(&({text})),"
