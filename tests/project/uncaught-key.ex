@@ -27,6 +27,26 @@ defmodule UncaughtKey do
     {:done, value}
   end
 
+  # Values that take several lines. The text of an inspector is one piece,
+  # whatever characters it has.
+  def matched do
+    {:ok, value} = wide()
+    value
+  end
+
+  def clause do
+    with {:ok, value} <- wide() do
+      value
+    else
+      :error -> :none
+    end
+  end
+
+  def wide do
+    token = %UncaughtKey.Token{name: String.duplicate("a, {b", 12)}
+    {:error, token, Enum.to_list(1..20)}
+  end
+
   # The compiler knows that this map lacks the key.
   def known do
     value = dotted(%{id: 1})

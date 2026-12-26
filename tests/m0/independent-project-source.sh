@@ -45,7 +45,7 @@ while (( $# )); do
         if [[ $target == actor ]]; then
           frames='^    (\((elixir|stdlib) |:erlang\.|[^ ]+\.ex:[0-9]+: )'
         fi
-        for function in fetch own field update known; do
+        for function in fetch own field update known matched clause; do
           rc=0
           elixir -pa "$name" -e "UncaughtKey.$function()" 2>"$name.report" || rc=$?
           test "$rc" = 1
@@ -258,7 +258,7 @@ EX
 BANNER
       fi
       if [[ $name == uncaught-key-* ]]; then
-        for function in fetch own field update known; do
+        for function in fetch own field update known matched clause; do
           exn emit-rust "$file" "--$target" --entry "UncaughtKey.$function/0" --out-dir "$name-$function"
           cargo build --offline --frozen --manifest-path "$name-$function/Cargo.toml"
           rc=0

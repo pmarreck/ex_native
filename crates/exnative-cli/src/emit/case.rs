@@ -389,7 +389,7 @@ fn emit_case<'a>(
                     MatchFailure::TryElse => "TryClause",
                     _ => unreachable!(),
                 };
-                let value = value_text("_case_subject0", subjects[0].ty, representation);
+                let value = term_text("_case_subject0", subjects[0].ty, representation);
                 format!("{variant}({value})")
             }
         };
