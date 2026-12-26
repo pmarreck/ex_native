@@ -64,6 +64,7 @@ values.ex Elixir.EvalCase.Data
 values.ex Elixir.EvalCase.EnumerableLookup
 values.ex Elixir.EvalCase.Literals
 values.ex Elixir.EvalCase.PathSegments
+values.ex Elixir.EvalCase.RelativeUri
 values.ex Elixir.EvalCase.Structs
 with.ex Elixir.EvalCase.WithClauseRaises
 with.ex Elixir.EvalCase.WithElse

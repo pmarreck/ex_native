@@ -8,6 +8,7 @@ mod helpers;
 mod macro_ops;
 mod path_ops;
 mod phash2;
+mod uri;
 pub use path_ops::join_under;
 
 use super::{Evaluated, Frame, Value, unsupported};
@@ -233,6 +234,11 @@ impl Frame<'_> {
                 }
             }
             ("Elixir.Path", function, args) => path_ops::path_builtin(function, args),
+            ("Elixir.URI", "parse", [Value::Binary(bytes)]) => uri::relative(bytes).map(Ok),
+            ("Elixir.URI", "new!", [Value::Binary(bytes)]) => uri::checked(bytes).map(Ok),
+            ("Elixir.URI", "new", [Value::Binary(bytes)]) => {
+                uri::checked(bytes).map(|value| Ok(Value::tuple(vec![Value::atom("ok"), value])))
+            }
             ("Elixir.System", "version", []) => Some(Ok(Value::Binary(b"1.20.5".to_vec()))),
             ("Elixir.System", "otp_release", []) => Some(Ok(Value::Binary(b"28".to_vec()))),
             // A malformed byte is a single codepoint for String.codepoints/1.

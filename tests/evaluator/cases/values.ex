@@ -116,3 +116,19 @@ defmodule EvalCase.Structs do
   defp start(%Range{first: number}), do: number
   defp start(_), do: :other
 end
+
+defmodule EvalCase.RelativeUri do
+  def run do
+    [
+      URI.parse(""),
+      URI.parse("?#"),
+      URI.parse("a/b:c?x?y#z#k"),
+      URI.parse("/path%20space"),
+      URI.parse("../雪?q=/a#top"),
+      URI.new!(""),
+      URI.new("?#"),
+      URI.new!("/path%20space?x=1&y=2#top"),
+      URI.new("./:a?x/y?z")
+    ]
+  end
+end
