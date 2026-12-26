@@ -508,12 +508,16 @@ fn exit_atom_text(atom: &str) -> String {
 }
 
 fn report_source_frame(frame: &SourceFrame) {
-    eprintln!("{}", format_source_frame(frame, None, ""));
+    let mut line = format_source_frame(frame, None, "");
+    line.push('\n');
+    eprint!("{line}");
 }
 
+// Every line of a report comes from here, so it is put together in one buffer.
 fn format_source_frame(frame: &SourceFrame, arguments: Option<String>, label: &str) -> String {
+    use std::fmt::Write as _;
+
     let module = inspect_atom(frame.module);
-    let signature = arguments.unwrap_or_else(|| format!("/{}", frame.arity));
     // The pinned BEAM names anonymous helpers `-parent/arity-fun-index-`.
     if let Some((parent, suffix)) = frame
         .function
@@ -523,6 +527,7 @@ fn format_source_frame(frame: &SourceFrame, arguments: Option<String>, label: &s
     {
         let parent = inspect_atom(parent);
         let parent = parent.strip_prefix(':').unwrap_or(&parent);
+        let signature = arguments.unwrap_or_else(|| format!("/{}", frame.arity));
         return format!(
             "    {label}{}:{}: anonymous fn{signature} in {module}.{parent}/{arity}",
             frame.file, frame.line
@@ -530,7 +535,14 @@ fn format_source_frame(frame: &SourceFrame, arguments: Option<String>, label: &s
     }
     let name = inspect_atom(frame.function);
     let name = name.strip_prefix(':').unwrap_or(&name);
-    format!("    {label}{}:{}: {module}.{name}{signature}", frame.file, frame.line)
+    let length = label.len() + frame.file.len() + module.len() + name.len();
+    let mut line = String::with_capacity(length + 40);
+    write!(line, "    {label}{}:{}: {module}.{name}", frame.file, frame.line).unwrap();
+    match arguments {
+        Some(arguments) => line.push_str(&arguments),
+        None => write!(line, "/{}", frame.arity).unwrap(),
+    }
+    line
 }
 
 fn report_function_attempts(function: &FunctionClauseInfo, report: &NativeClauseReport) {
