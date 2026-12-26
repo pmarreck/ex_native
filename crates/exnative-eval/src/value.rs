@@ -230,15 +230,15 @@ impl Value {
     }
 }
 
-/// Whether Erlang keeps a map's entries in term order, which it does for
-/// at most 32 keys none of which holds an atom or a float: it orders
+/// A single entry has only one possible traversal order. For larger
+/// maps we accept at most 32 keys without atoms or floats. Erlang orders
 /// atoms by when they were made and every integer before every float,
 /// and a larger map by hash. Why not, when it does not.
 pub fn in_term_order(entries: &[(Value, Value)]) -> Result<(), &'static str> {
     if entries.len() > 32 {
         return Err("a map of more than 32 keys, which Erlang orders by hash");
     }
-    if entries.iter().any(|(key, _)| holds_atom_or_float(key)) {
+    if entries.len() > 1 && entries.iter().any(|(key, _)| holds_atom_or_float(key)) {
         return Err(
             "a map whose keys hold atoms or floats, which Erlang orders apart from term order",
         );

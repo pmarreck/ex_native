@@ -40,7 +40,16 @@ fn a_generator_declines_maps_erlang_orders_apart_from_term_order() {
         &ordered,
         &Value::list(vec![Value::Int(0), Value::Int(0)])
     ));
-    for declined in ["%{a: 1}", "%{1.0 => 1}", "%{{1, :a} => 1}"] {
+    for singleton in ["%{a: 1}", "%{1.0 => 1}", "%{{1, :a} => 1}"] {
+        let source = format!("for _ <- {singleton}, into: [], do: 0");
+        let actual = eval(&source).expect("a singleton has one possible traversal");
+        assert!(exactly_equal(&actual, &Value::list(vec![Value::Int(0)])));
+    }
+    for declined in [
+        "%{a: 1, b: 2}",
+        "%{1.0 => 1, 2 => 2}",
+        "%{{1, :a} => 1, {1, :b} => 2}",
+    ] {
         let source = format!("for _ <- {declined}, into: [], do: 0");
         let Err(Stop::Unsupported(why)) = eval(&source) else {
             panic!("{declined} is not declined");

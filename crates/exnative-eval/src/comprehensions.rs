@@ -4,8 +4,8 @@
 //! (`reduce`).
 //!
 //! A generator takes a list, or a map as `{key, value}` pairs in the order
-//! Erlang keeps its keys. That order is term order only for a map of at
-//! most 32 keys none of which holds an atom or a float: Erlang orders
+//! Erlang keeps its keys. A singleton needs no ordering. For larger
+//! maps we accept up to 32 keys without atoms or floats. Erlang orders
 //! atoms by when they were made and every integer before every float, and
 //! a larger map by hash, none of which the evaluator can follow, so such
 //! a map stops it. So do the enumerables of `Enumerable`'s other

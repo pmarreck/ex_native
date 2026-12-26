@@ -1,6 +1,7 @@
 //! Expressions: what each form of expanded code computes.
 
 mod builtins;
+mod structs;
 pub use builtins::join_under;
 
 use std::rc::Rc;
@@ -467,6 +468,9 @@ impl<'p> Frame<'p> {
         if module == "Elixir.Kernel" && !self.program.defines(module, function, args.len()) {
             if let Some(result) = self.program.host_call(module, function, &args) {
                 return result;
+            }
+            if matches!(function, "struct!" | "struct") && matches!(args.len(), 1 | 2) {
+                return self.build_struct(function == "struct!", args);
             }
             return kernel::call(function, args);
         }

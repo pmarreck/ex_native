@@ -92,6 +92,31 @@ defmodule EvalCase.Data do
   end
 end
 
+defmodule EvalCase.StrictStruct do
+  defstruct [:first, mode: :default]
+
+  def run do
+    [
+      struct(__MODULE__),
+      struct(__MODULE__, first: :a, other: 2, first: :b),
+      struct(__MODULE__, %{mode: :other, first: 9, unknown: true}),
+      struct(struct(__MODULE__, first: 1), __struct__: Other, mode: 2),
+      struct!(__MODULE__),
+      struct!(__MODULE__, first: 1, first: 2),
+      struct!(__MODULE__, %{mode: :other}),
+      for(pair <- %{mode: :other}, do: pair),
+      for(pair <- %{1.5 => :float}, do: pair),
+      unknown()
+    ]
+  end
+
+  defp unknown do
+    struct!(__MODULE__, missing: 1)
+  rescue
+    KeyError -> :missing_key
+  end
+end
+
 defmodule EvalCase.Structs do
   def run do
     range = 1..9//2
