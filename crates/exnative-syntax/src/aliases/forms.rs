@@ -28,7 +28,7 @@ pub(super) fn definition(module: &str, line: usize, column: usize) -> Reference 
 }
 
 /// `@derive Protocol`, `@derive [Protocol, {Other, options}]`: the protocols
-/// whose implementations the next `defstruct` derives.
+/// whose implementations the next `defstruct` or `defexception` derives.
 pub(super) fn derives(value: &Term, scope: &Scope) -> Vec<Option<String>> {
     let items = match value {
         Term::List { items, .. } => items.as_slice(),
@@ -46,8 +46,8 @@ pub(super) fn derives(value: &Term, scope: &Scope) -> Vec<Option<String>> {
         .collect()
 }
 
-/// `defstruct`: the implementations of the protocols pending in `@derive`,
-/// defined at the `defstruct` (where the compiler defines them).
+/// `defstruct` or `defexception`: the implementations of the protocols
+/// pending in `@derive`, defined there (where the compiler defines them).
 pub(super) fn defstruct(meta: &Term, scope: &mut Scope, out: &mut Vec<Reference>) {
     let pending = std::mem::take(&mut scope.derives);
     let (Some(module), Some((line, column))) = (scope.module.clone(), position(meta)) else {

@@ -94,7 +94,7 @@ struct Scope {
     template: bool,
     /// Inside a `config` call of a configuration file: the key path so far.
     config: Option<Vec<String>>,
-    /// The protocols `@derive` names, which the next `defstruct` implements.
+    /// The protocols `@derive` names, which the next struct or exception implements.
     derives: Vec<Option<String>>,
     config_file: bool,
 }
@@ -286,7 +286,7 @@ fn form(name: &str, meta: &Term, args: &[Term], scope: &mut Scope, out: &mut Vec
                 walk(value, scope, out);
             }
         }
-        ("defstruct", args) => {
+        ("defstruct" | "defexception", args) => {
             defstruct(meta, scope, out);
             walk_list(args, scope, out);
         }

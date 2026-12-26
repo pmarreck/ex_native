@@ -251,6 +251,24 @@ fn records_derived_listed_and_atom_named_definitions() {
 }
 
 #[test]
+fn an_exception_takes_the_pending_derives_as_a_struct_does() {
+    let source = "defmodule E do\n  @derive {Inspect, only: []}\n  defexception [:a]\n  defmodule F do\n    defexception [:b]\n  end\nend\n";
+    let definitions: Vec<_> = roles(source, false)
+        .into_iter()
+        .filter(|(_, _, role, _)| *role == Role::Definition)
+        .map(|(line, column, _, module)| (line, column, module))
+        .collect();
+    assert_eq!(
+        definitions,
+        vec![
+            (1, 11, "Elixir.E".to_owned()),
+            (3, 3, "Elixir.Inspect.E".to_owned()),
+            (4, 13, "Elixir.E.F".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn with_clauses_feed_do_but_not_else_or_the_next_expression() {
     let source = r#"alias Outer.Value, as: Selected
 with alias(Clause.Value, as: Selected),
