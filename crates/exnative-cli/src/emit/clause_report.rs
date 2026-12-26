@@ -184,12 +184,8 @@ fn body(
 /// The code that lets go of the arguments, before the body of a handler runs.
 /// The body may take long, or change one of them. If it reads the stack, it
 /// still needs the rest of the error.
-pub(super) fn release(body: &TypedExpr) -> &'static str {
-    let mut reads_stack = false;
-    body.walk(&mut |expression| {
-        reads_stack |= matches!(expression.kind, ExprKind::TryStacktrace { .. });
-    });
-    if reads_stack {
+pub(super) fn release(body: &TypedExpr, representation: Representation<'_>) -> &'static str {
+    if representation.handlers.reads_stack(body) {
         "let _try_error = _try_error.without_report(); "
     } else {
         "drop(_try_error); "

@@ -19,6 +19,12 @@ defmodule UnmatchedCalls do
     IO.inspect(map_size(updated(50, Map.new(1..100, fn n -> {n, n} end))))
   end
 
+  # Nothing reaches a report here.
+  def only_rescued do
+    IO.inspect(rescued(2, "text"))
+    IO.inspect(bound(3, {1, "a"}))
+  end
+
   def only_one(1, _value), do: :one
 
   def rescued(n, value) do

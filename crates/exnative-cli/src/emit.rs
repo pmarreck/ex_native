@@ -9,6 +9,7 @@ mod binary_search;
 mod bit_build;
 mod case;
 mod case_label;
+mod certain_rescue;
 mod clause_report;
 mod comprehension;
 mod decode_packet;
@@ -216,6 +217,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
+    handlers: &'a certain_rescue::Handlers,
     keeps_process: bool,
     client_frames: &'a actor_frames::Frames<'a>,
     compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
@@ -533,6 +535,7 @@ pub fn package(
     let charlist_atoms = capabilities.contains_key("charlist-atom-parsing");
     let atom_table = ets_projection || charlist_atoms || binary_atoms;
     let interned_atom_words = atom_table && finite_atom_words;
+    let handlers = certain_rescue::Handlers::collect(program);
     let (actor_frames, native_arithmetic, native_float_multiply, arithmetic_blame) =
         actor_frames::collect(program);
     let compiled_frame_files = program
@@ -708,6 +711,7 @@ pub fn package(
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
+        handlers: &handlers,
         keeps_process: clause_report::keeps_process(program),
         client_frames: &client_frames,
         compiled_frame_files: &compiled_frame_files,
@@ -9465,7 +9469,7 @@ fn expression<'a>(
                 let release = clause_report::is_kept(rescue.classes.as_deref());
                 if release {
                     rust.push_str("{ ");
-                    rust.push_str(clause_report::release(&rescue.body));
+                    rust.push_str(clause_report::release(&rescue.body, representation));
                 }
                 emit_rescue_result(
                     &rescue.body,

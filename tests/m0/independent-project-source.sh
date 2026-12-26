@@ -277,6 +277,17 @@ EX
 
 BANNER
       fi
+      if [[ $name == unmatched-calls-* ]]; then
+        # An error that is certain to be rescued holds no report. Where a
+        # `catch` can let it go, it does.
+        exn emit-rust "$file" "--$target" --entry "$entry/0" --out-dir "$name-reports"
+        grep -q 'ClauseReport(Box::new(' "$name-reports/src/main.rs"
+        exn emit-rust "$file" "--$target" --entry UnmatchedCalls.only_rescued/0 --out-dir "$name-rescued"
+        if grep 'ClauseReport(Box::new(' "$name-rescued/src/main.rs"; then
+          echo "$name: a rescued error holds a report" >&2
+          exit 1
+        fi
+      fi
       if [[ $name == uncaught-key-* ]]; then
         source_cases "$file" | target_cases "$target" >"$out/$name.cases"
         mapfile -t functions <"$out/$name.cases"

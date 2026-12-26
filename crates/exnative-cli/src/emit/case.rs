@@ -172,7 +172,7 @@ fn emit_case<'a>(
         }
         // Until here, a `catch` may have to raise the same error again.
         if matches!(failure, MatchFailure::TryCatch) {
-            rust.push_str(super::clause_report::release(&clause.body));
+            rust.push_str(super::clause_report::release(&clause.body, representation));
         }
         if movable {
             for index in super::moves::released(clause) {
@@ -349,7 +349,8 @@ fn emit_case<'a>(
                     items.join(", ")
                 )
             } else if let (Some(function), Some(mfa)) = (function, mfa) {
-                let report = origin.map(|_| {
+                let printed = representation.handlers.may_report(expr);
+                let report = origin.filter(|_| printed).map(|_| {
                     super::clause_report::emit(
                         subjects,
                         clauses,

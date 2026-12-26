@@ -76,6 +76,36 @@ defmodule UncaughtKey do
 
   def only_first(1, _value), do: :one
 
+  # The same call is first rescued and then not. The compiler must not take
+  # the report from the second one.
+  def rescued_before do
+    first =
+      try do
+        through(data().id + 1, [1, 2])
+      rescue
+        FunctionClauseError -> :rescued
+      end
+
+    IO.inspect(first)
+    value = through(data().id + 1, [3, 4])
+    {:done, value}
+  end
+
+  # The other order: the call without a rescue comes first, by another way.
+  def rescued_after do
+    value = around(data().id + 1, :plain)
+
+    last =
+      try do
+        through(data().id + 1, :rescued)
+      rescue
+        FunctionClauseError -> :rescued
+      end
+
+    {value, last}
+  end
+
+  def around(n, value), do: {:around, through(n, value)}
   # A guard asks for the process, which has ended when the report is written.
   def own_process do
     first = data().id
@@ -97,6 +127,29 @@ defmodule UncaughtKey do
 
   def only_here(n, first) when n == first and self() != first, do: :first
   def only_here(n, first) when n > first and self() == first, do: :second
+
+  def through(n, value), do: {:through, only_first(n, value)}
+
+  # The handler fails in the same way.
+  def in_handler do
+    try do
+      only_first(data().id + 1, {1, "a"})
+    rescue
+      FunctionClauseError -> only_first(data().name + 1, {2, "b"})
+    end
+  end
+
+  # The rescue takes another class.
+  def other_class do
+    value =
+      try do
+        only_first(data().id + 1, 1.5)
+      rescue
+        ArithmeticError -> :none
+      end
+
+    {:done, value}
+  end
 
   # A process reports its error without a stack. Then the main one fails.
   def child do
