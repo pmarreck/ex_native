@@ -14,6 +14,20 @@ if [[ $mode == rust ]]; then
 fi
 mkdir "$out"
 export HOME=$PWD
+# Each public function of uncaught-key.ex without arguments, except run/0,
+# stops on an error. Elixir's side takes them from the compiled module, and
+# the other side from the source. Each writes its list, so the comparison
+# fails if one side misses a case.
+compiled_cases() {
+  elixir -pa "$1" -e 'for {name, 0} <- UncaughtKey.__info__(:functions), do: IO.puts(name)'
+}
+source_cases() {
+  sed -nE 's/^ *def +([a-z_][A-Za-z0-9_]*[?!]?) *(\( *\))?( +do|,|$).*/\1/p' "$1"
+}
+# Only an actor program can start the process of `child` and `raised`.
+target_cases() {
+  if [[ $1 == native ]]; then grep -vxE 'run|child|raised'; else grep -vx run; fi | LC_ALL=C sort
+}
 while (( $# )); do
   name=$1 file=$2 target=$3 entry=$4
   shift 4
@@ -41,14 +55,25 @@ while (( $# )); do
       if [[ $name == uncaught-key-* ]]; then
         # Leave out the frames of the evaluator, and the log entry of a
         # process, which has a time and a process ID.
-        functions=(fetch own field update known matched clause)
-        if [[ $target == actor ]]; then functions+=(child raised); fi
+        compiled_cases "$name" | target_cases "$target" >"$out/$name.cases"
+        mapfile -t functions <"$out/$name.cases"
         for function in "${functions[@]}"; do
           rc=0
           elixir -pa "$name" -e "Logger.configure(level: :none); UncaughtKey.$function()" \
             >"$out/$name-$function.out" 2>"$name.report" || rc=$?
           test "$rc" = 1
           grep -vE '^    \((elixir|stdlib) ' "$name.report" >"$out/$name-$function.err"
+          if [[ $function == function ]]; then
+            # Elixir pads the lines of this report with spaces.
+            sed -i 's/ *$//' "$out/$name-$function.err"
+            grep -Fxq '        def only_one(-1-)' "$out/$name-$function.err"
+            if [[ $target == actor ]]; then
+              # An actor program does not list the clauses. Its report has
+              # the arguments, the place and the callers.
+              sed -i '/^    Attempted function clauses/,/^$/d; /^        def only_one(-1-)$/,/^$/d' \
+                "$out/$name-$function.err"
+            fi
+          fi
         done
       fi
       ;;
@@ -257,8 +282,8 @@ EX
 BANNER
       fi
       if [[ $name == uncaught-key-* ]]; then
-        functions=(fetch own field update known matched clause)
-        if [[ $target == actor ]]; then functions+=(child raised); fi
+        source_cases "$file" | target_cases "$target" >"$out/$name.cases"
+        mapfile -t functions <"$out/$name.cases"
         for function in "${functions[@]}"; do
           exn emit-rust "$file" "--$target" --entry "UncaughtKey.$function/0" --out-dir "$name-$function"
           cargo build --offline --frozen --manifest-path "$name-$function/Cargo.toml"

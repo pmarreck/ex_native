@@ -42,11 +42,12 @@ defmodule UncaughtKey do
     end
   end
 
-  def wide do
+  defp wide do
     token = %UncaughtKey.Token{name: String.duplicate("a, {b", 12)}
     {:error, token, Enum.to_list(1..20)}
   end
 
+  # No clause of `only_one/1` matches.
   def function do
     value = only_one(data().id + 1)
     {:done, value}
@@ -67,7 +68,7 @@ defmodule UncaughtKey do
     raise ArgumentError, "after the process"
   end
 
-  def crash do
+  defp crash do
     {pid, reference} = spawn_monitor(fn -> read(data(), :child) end)
 
     receive do
@@ -87,7 +88,7 @@ defmodule UncaughtKey do
     {:done, value}
   end
 
-  def data, do: Map.new([{:id, 1}, {:name, 2}])
+  defp data, do: Map.new([{:id, 1}, {:name, 2}])
 
   def outer(map, key) do
     value = read(map, key)
