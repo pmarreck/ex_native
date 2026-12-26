@@ -8,6 +8,8 @@ tables = [
   {"application-macro", Application.__info__(:macros)},
   {"bitwise-function", Bitwise.__info__(:functions)},
   {"bitwise-macro", Bitwise.__info__(:macros)},
+  {"exunit-function", ExUnit.Assertions.__info__(:functions)},
+  {"exunit-macro", ExUnit.Assertions.__info__(:macros)},
   {"special-form", Kernel.SpecialForms.__info__(:macros)}
 ]
 

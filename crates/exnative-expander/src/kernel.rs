@@ -1,7 +1,7 @@
 //! What expansion needs to know of modules it does not compile: Kernel's
 //! functions and macros, which every module imports, Application's macros,
-//! which every module requires, Bitwise's functions and macros, which a
-//! module may import, and the special forms. Written from pinned
+//! which every module requires, the functions and macros a module may
+//! import from Bitwise and ExUnit.Assertions, and the special forms. Written from pinned
 //! Elixir's `__info__/1`; the expanderComparison check fails when they
 //! differ from it (`expander-compare --kernel-info`). Elixir's other
 //! modules come from the generated table, crates/exnative-expander/src/
@@ -318,29 +318,35 @@ pub const MIX_GENERATOR_FUNCTIONS: &[(&str, usize)] = &[
 pub const MIX_GENERATOR_MACROS: &[(&str, usize)] = &[("embed_template", 2), ("embed_text", 2)];
 
 pub const EXUNIT_ASSERTIONS_FUNCTIONS: &[(&str, usize)] = &[
-    ("catch_error", 1),
-    ("catch_exit", 1),
-    ("catch_throw", 1),
-    ("flunk", 0),
-    ("flunk", 1),
-];
-
-pub const EXUNIT_ASSERTIONS_MACROS: &[(&str, usize)] = &[
-    ("assert", 1),
+    ("__equal__?", 2),
+    ("__expand_pattern__", 2),
+    ("__match__", 5),
+    ("__pins__", 1),
+    ("__timeout__", 2),
+    ("__timeout__", 5),
     ("assert", 2),
     ("assert_in_delta", 3),
     ("assert_in_delta", 4),
     ("assert_raise", 2),
     ("assert_raise", 3),
+    ("flunk", 0),
+    ("flunk", 1),
+    ("refute", 2),
+    ("refute_in_delta", 3),
+    ("refute_in_delta", 4),
+];
+
+pub const EXUNIT_ASSERTIONS_MACROS: &[(&str, usize)] = &[
+    ("assert", 1),
     ("assert_receive", 1),
     ("assert_receive", 2),
     ("assert_receive", 3),
     ("assert_received", 1),
     ("assert_received", 2),
+    ("catch_error", 1),
+    ("catch_exit", 1),
+    ("catch_throw", 1),
     ("refute", 1),
-    ("refute", 2),
-    ("refute_in_delta", 3),
-    ("refute_in_delta", 4),
     ("refute_receive", 1),
     ("refute_receive", 2),
     ("refute_receive", 3),
@@ -426,12 +432,14 @@ pub fn exports(module: &str) -> Option<(Table, Table)> {
 /// The tables as `expander-compare --kernel-info` compares them with
 /// pinned Elixir's: one `TABLE NAME/ARITY` line for each entry.
 pub fn info_lines() -> Vec<String> {
-    let tables: [(&str, &[(&str, usize)]); 6] = [
+    let tables: [(&str, &[(&str, usize)]); 8] = [
         ("kernel-function", KERNEL_FUNCTIONS),
         ("kernel-macro", KERNEL_MACROS),
         ("application-macro", APPLICATION_MACROS),
         ("bitwise-function", BITWISE_FUNCTIONS),
         ("bitwise-macro", BITWISE_MACROS),
+        ("exunit-function", EXUNIT_ASSERTIONS_FUNCTIONS),
+        ("exunit-macro", EXUNIT_ASSERTIONS_MACROS),
         ("special-form", SPECIAL_FORMS),
     ];
     tables
@@ -456,6 +464,8 @@ mod tests {
             APPLICATION_MACROS,
             BITWISE_FUNCTIONS,
             BITWISE_MACROS,
+            EXUNIT_ASSERTIONS_FUNCTIONS,
+            EXUNIT_ASSERTIONS_MACROS,
             LOGGER_FUNCTIONS,
             LOGGER_MACROS,
             SPECIAL_FORMS,
