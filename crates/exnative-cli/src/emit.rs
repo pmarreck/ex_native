@@ -11,6 +11,7 @@ mod case;
 mod case_label;
 mod comprehension;
 mod decode_packet;
+mod default_value;
 mod diagnostic_text;
 mod equality;
 mod erlang_error;

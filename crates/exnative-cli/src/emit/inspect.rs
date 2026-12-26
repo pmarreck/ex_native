@@ -1,7 +1,10 @@
-use super::{Mapping, Representation, expression, length_method, scalar_order, unread};
+use super::{
+    Mapping, Representation, default_value, expression, length_method, scalar_order, unread,
+};
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Repr, Shape, Shapes};
+use crate::wire::StructInspection;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -305,11 +308,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             }
             Shape::Struct { module, fields, declaration_order } => {
                 let inspection = representation.shapes.struct_inspection(module).expect("analyzed default inspection");
-                let fields = declaration_order.iter().filter_map(|&index| {
-                    let (field, ty) = &fields[index];
-                    (field != "__exception__").then(|| (index, inspection.labels[field].as_str(), *ty))
-                });
-                struct_fields(&inspection.name, fields, "", representation.shapes)
+                inspected_struct(inspection, fields, declaration_order, representation)
             }
             Shape::Union(members) => {
                 let mut body = String::from("match value { ");

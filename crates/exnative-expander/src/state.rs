@@ -247,6 +247,8 @@ pub struct Env {
     /// The fields of the module being defined once its `defstruct` ran
     /// (crate::defstruct), shared by every environment of the module.
     pub struct_fields: Rc<RefCell<Option<Vec<crate::defstruct::Field>>>>,
+    /// What its derive of Inspect shows of that struct.
+    pub(crate) derived_inspect: Rc<RefCell<Option<crate::derived_inspect::DerivedInspect>>>,
     /// Structs in enclosing modules whose defstruct has already run,
     /// before the parent module has a completed payload.
     pub(crate) enclosing_structs: Rc<BTreeMap<String, Vec<crate::defstruct::Field>>>,
@@ -336,6 +338,7 @@ impl Env {
             protocols: Rc::default(),
             compiled: Rc::new(BTreeMap::new()),
             struct_fields: Rc::new(RefCell::new(None)),
+            derived_inspect: Rc::new(RefCell::new(None)),
             enclosing_structs: Rc::default(),
             defined: Default::default(),
             overrides: Default::default(),

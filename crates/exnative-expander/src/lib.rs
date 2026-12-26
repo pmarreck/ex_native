@@ -37,6 +37,7 @@ pub mod cycles;
 mod defaults;
 pub mod definitions;
 mod defstruct;
+pub mod derived_inspect;
 pub mod directives;
 pub mod dispatch;
 mod enforce_keys;

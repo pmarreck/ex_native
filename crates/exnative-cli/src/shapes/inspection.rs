@@ -86,7 +86,7 @@ impl Shapes {
             {
                 fields
                     .iter()
-                    .filter(|(field, _)| field != "__exception__")
+                    .filter(|(field, _)| inspection.shows(field))
                     .all(|(field, ty)| inspection.labels.contains_key(field) && inspect(*ty))
             }
             Some(Shape::List(None)) => true,

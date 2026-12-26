@@ -1,7 +1,8 @@
-use super::Representation;
+use super::{Representation, default_value};
 use crate::analysis::Type;
 use crate::shapes::Repr;
 use crate::shapes::Shape;
+use crate::wire::StructInspection;
 use std::fmt::Write as _;
 
 // A value layout may appear at many failure sites and along many paths
@@ -111,6 +112,17 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
                 module,
                 fields,
                 declaration_order,
+            } if let Some(inspection) = representation
+                .shapes
+                .struct_inspection(module)
+                .filter(|inspection| inspection.derived.is_some()) =>
+            {
+                derived_text(value, inspection, fields, declaration_order, representation)
+            }
+            Shape::Struct {
+                module,
+                fields,
+                declaration_order,
             } => {
                 let fields: Vec<_> = declaration_order
                     .iter()
@@ -142,6 +154,45 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
         },
         Repr::BinaryList => list_text(value, Type::Binary, representation),
     }
+}
+
+/// The fields that a derived Inspect shows.
+fn derived_text(
+    value: &str,
+    inspection: &StructInspection,
+    fields: &[(String, Type)],
+    order: &[usize],
+    representation: Representation<'_>,
+) -> String {
+    let shown = order.iter().filter_map(|&index| {
+        let (field, ty) = &fields[index];
+        if !inspection.shows(field) {
+            return None;
+        }
+        let place = format!("&({value}).{index}");
+        let text = value_text(&place, *ty, representation);
+        let text = format!(
+            "format!(\"{{}} {{}}\", {:?}, {text})",
+            inspection.labels[field]
+        );
+        let default = inspection.optional(field).map_or_else(
+            || "false".into(),
+            |default| default_value::equals(&place, *ty, default, representation),
+        );
+        Some(if default == "false" {
+            format!("Some({text})")
+        } else {
+            format!("(!({default})).then(|| {text})")
+        })
+    });
+    let rest = inspection
+        .is_partial()
+        .then(|| "Some(\"...\".to_owned())".to_owned());
+    let (open, close) = inspection.delimiters();
+    let fields = shown.chain(rest).collect::<Vec<_>>().join(", ");
+    format!(
+        "inspect_sequence({open:?}, {close:?}, Vec::<Option<String>>::from([{fields}]).into_iter().flatten())"
+    )
 }
 
 fn list_text(value: &str, element: Type, representation: Representation<'_>) -> String {

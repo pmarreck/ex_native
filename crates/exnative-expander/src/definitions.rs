@@ -35,6 +35,7 @@ use std::rc::Rc;
 
 use exnative_syntax::term::Term;
 
+use crate::derived_inspect::DerivedInspect;
 use crate::dispatch::{self, Alias};
 use crate::expand::expand;
 use crate::kernel_macros;
@@ -57,6 +58,9 @@ pub struct ExpandedModule {
     pub exports: Option<Exports>,
     /// The built-in defexception constructor survived user overrides.
     pub default_exception: bool,
+    /// What `@derive {Inspect, options}` shows of the module's struct, if
+    /// that is not every field.
+    pub derived_inspect: Option<DerivedInspect>,
 }
 
 /// What a file expands to: the modules it defines, or why Elixir rejects
@@ -557,6 +561,7 @@ fn compile_module(
                 name: module,
                 payload: Err(stop),
                 default_exception: false,
+                derived_inspect: None,
                 protocol: None,
                 exports: None,
             });

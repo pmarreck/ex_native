@@ -2,10 +2,13 @@
 //! A pattern tests its tag without evaluating or adding default fields.
 use super::{Lowering, expression, patterns::pattern, tuple};
 use crate::diagnostic::Span;
-use crate::wire::{Node, Pattern, PatternNode, StructConstructor, StructInspection};
+use crate::wire::{
+    DefaultValue, DerivedInspection, Node, Pattern, PatternNode, StructConstructor,
+    StructInspection,
+};
 use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::quoted::{inspect_atom, inspect_key};
-use exnative_syntax::term::Term;
+use exnative_syntax::term::{Integer, Term};
 
 fn parts(args: &[Term]) -> Result<(&Term, &[Term]), String> {
     let [module, map] = args else {
@@ -73,7 +76,7 @@ pub(super) fn literal(
         )
     };
     let inspection = default_inspect
-        .then(|| inspection(module, &declared))
+        .then(|| inspection(module, &declared, refs))
         .transpose()?;
     Ok(Node::Struct {
         module: module.into(),
@@ -191,7 +194,11 @@ pub(super) fn defaults(module: &str, refs: &Lowering) -> Result<Option<[Term; 2]
         Term::call(Term::atom("%{}"), Term::list(vec![]), Term::list(entries)),
     ]))
 }
-fn inspection(module: &str, declared: &[String]) -> Result<StructInspection, String> {
+fn inspection(
+    module: &str,
+    declared: &[String],
+    refs: &Lowering,
+) -> Result<StructInspection, String> {
     let labels = declared
         .iter()
         .map(|k| {
@@ -202,7 +209,56 @@ fn inspection(module: &str, declared: &[String]) -> Result<StructInspection, Str
         })
         .collect::<Result<_, String>>()?;
     let name = inspect_atom(module).ok_or("unsupported struct spelling")?;
-    Ok(StructInspection { name, labels })
+    let derived = derived_inspection(module, &name, refs)?;
+    Ok(StructInspection {
+        name,
+        labels,
+        derived,
+    })
+}
+
+fn derived_inspection(
+    module: &str,
+    name: &str,
+    refs: &Lowering,
+) -> Result<Option<Box<DerivedInspection>>, String> {
+    let Some(derived) = refs.derived_inspect.get(module) else {
+        return Ok(None);
+    };
+    let fields = refs.declared.get(module).ok_or("derive without a struct")?;
+    let optional = fields
+        .iter()
+        .filter(|(field, ..)| derived.optional.contains(field))
+        .map(|(field, _, default)| {
+            let value = default_value(default).ok_or_else(|| {
+                format!(
+                    "the optional field {field} of the Inspect that {name} derives has a \
+                     default that is not supported: use an atom, a number that fits 64 bits, \
+                     a binary, an empty map, or a list or tuple of them"
+                )
+            })?;
+            Ok((field.clone(), value))
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Some(Box::new(DerivedInspection {
+        shown: derived.shown.clone(),
+        optional,
+        partial: derived.partial,
+    })))
+}
+
+fn default_value(term: &Term) -> Option<DefaultValue> {
+    let all = |items: &[Term]| items.iter().map(default_value).collect::<Option<Vec<_>>>();
+    Some(match term {
+        Term::Atom(atom) => DefaultValue::Atom(atom.clone()),
+        Term::Integer(Integer::Small(value)) => DefaultValue::Integer(*value),
+        Term::Float(value) => DefaultValue::Float(*value),
+        Term::Binary(bytes) => DefaultValue::Binary(bytes.clone()),
+        Term::List { items, tail: None } => DefaultValue::List(all(items)?),
+        Term::Tuple(items) => DefaultValue::Tuple(all(items)?),
+        Term::Map(entries) if entries.is_empty() => DefaultValue::EmptyMap,
+        _ => return None,
+    })
 }
 
 /// The generated constructor's initializer preserves @enforce_keys order.
@@ -256,7 +312,7 @@ pub(super) fn constructor(
         _ => (initial, Term::list(vec![])),
     };
     let declared: Vec<_> = fields.iter().map(|(name, ..)| name.clone()).collect();
-    let inspection = Some(inspection(module, &declared)?);
+    let inspection = Some(inspection(module, &declared, refs)?);
     let empty = Term::list(vec![]);
     let call = exnative_expander::rewrite::remote(
         &empty,

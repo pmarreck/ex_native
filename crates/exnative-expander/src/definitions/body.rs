@@ -103,6 +103,7 @@ pub(super) fn compile(
         implementation.init(&mut e.attributes.borrow_mut());
     }
     e.struct_fields = Rc::new(RefCell::new(None));
+    e.derived_inspect = Rc::new(RefCell::new(None));
     let mut definitions = Definitions::default();
     e.defined = Rc::clone(&definitions.stored);
     e.overrides = Default::default();
@@ -297,6 +298,7 @@ pub(super) fn compile(
             specs,
         )?),
         exports: Some(Rc::new(exports)),
+        derived_inspect: e.derived_inspect.take(),
     })
 }
 

@@ -19,6 +19,7 @@ use exnative_eval::Stop;
 use exnative_syntax::term::Term;
 
 use crate::attributes;
+use crate::derived_inspect;
 use crate::enforce_keys;
 use crate::functions::{Definition, Definitions};
 use crate::meta::{self, list};
@@ -99,6 +100,7 @@ pub(crate) fn define(
         enforce_keys::checked_body(module, defaults, &required)
     };
     defined.insert((name(), 1), definition(clause(vec![kv], body)));
+    *e.derived_inspect.borrow_mut() = derived_inspect::read(e, &fields)?;
     *e.struct_fields.borrow_mut() = Some(fields);
     Ok(())
 }

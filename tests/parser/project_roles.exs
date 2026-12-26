@@ -46,6 +46,7 @@ defmodule ProjectRoles do
 
     {_, roles} = Macro.prewalk(quoted, %{}, &classify/2)
     modules = for ["module", _, line, "0", name] <- trace, do: {String.to_integer(line), name}
+    {modules, derived} = split_derived(quoted, modules, roles, file)
 
     refs =
       for ["alias", _, line, col, name] <- trace,
@@ -101,7 +102,96 @@ defmodule ProjectRoles do
       raise "unmatched source positions or traces for #{file}"
     end
 
-    Enum.sort(definitions ++ aliases)
+    Enum.sort(derived ++ definitions ++ aliases)
+  end
+
+  # `@derive Inspect` defines a module the source does not name, at the
+  # line of the struct. The traced modules without a definition in the
+  # source must be exactly those, each once. Returns the other modules, and
+  # the derived ones as definitions at the struct.
+  def split_derived(quoted, modules, roles, file) do
+    named = for {{line, _}, :definition} <- roles, into: MapSet.new(), do: line
+    actual = for {line, _} = module <- modules, line not in named, do: module
+    sites = derived(quoted, nil)
+    expected = for [line, _, module, _] <- sites, do: {line, module}
+
+    if Enum.sort(actual) != Enum.sort(expected) do
+      raise "expected derived modules #{inspect(expected)} but traced #{inspect(actual)} in #{file}"
+    end
+
+    {modules -- actual, sites}
+  end
+
+  # A definition at the struct, for each derive of Inspect that a module
+  # sets before it.
+  defp derived({:defmodule, _, [{:__aliases__, _, name}, [{:do, body}]]}, owner) do
+    owner = Module.concat(List.wrap(owner) ++ name)
+    forms = with {:__block__, _, forms} <- body, do: forms
+
+    {_, found} =
+      Enum.reduce(List.wrap(forms), {0, []}, fn
+        {:@, _, [{:derive, _, [protocols]}]}, {pending, found} ->
+          {pending + Enum.count(List.wrap(protocols), &inspect?/1), found}
+
+        {name, meta, [_]}, {pending, found} when name in [:defstruct, :defexception] ->
+          module = Atom.to_string(Module.concat(Inspect, owner))
+          {0, List.duplicate([meta[:line], meta[:column], module, :definition], pending) ++ found}
+
+        form, {pending, found} ->
+          {pending, derived(form, owner) ++ found}
+      end)
+
+    found
+  end
+
+  defp derived({:__block__, _, forms}, owner), do: Enum.flat_map(forms, &derived(&1, owner))
+  defp derived(_form, _owner), do: []
+
+  defp inspect?({protocol, _options}), do: inspect?(protocol)
+  defp inspect?(protocol), do: match?({:__aliases__, _, [:Inspect]}, protocol)
+
+  # The rule must reject every other set of modules.
+  def check_derived do
+    source = """
+    defmodule A do
+      @derive {Inspect, only: []}
+      defstruct [:a]
+      defmodule B do
+        @derive [Inspect]
+        defexception [:b]
+      end
+    end
+    defimpl Inspect, for: C do
+    end
+    """
+
+    quoted = Code.string_to_quoted!(source, columns: true, token_metadata: true)
+    {_, roles} = Macro.prewalk(quoted, %{}, &classify/2)
+    named = [{1, "Elixir.A"}, {4, "Elixir.A.B"}, {9, "Elixir.Inspect.C"}]
+    [first, second] = [{3, "Elixir.Inspect.A"}, {6, "Elixir.Inspect.A.B"}]
+    {^named, sites} = split_derived(quoted, named ++ [second, first], roles, "control")
+
+    [[3, 3, "Elixir.Inspect.A", :definition], [6, 5, "Elixir.Inspect.A.B", :definition]] =
+      Enum.sort(sites)
+
+    for wrong <- [
+          [],
+          [first],
+          [first, first],
+          [first, first, second],
+          [{6, "Elixir.Inspect.A"}, {3, "Elixir.Inspect.A.B"}],
+          [first, {6, "Elixir.Inspect.B"}],
+          [first, second, {7, "Elixir.Other"}]
+        ] do
+      accepted =
+        try do
+          split_derived(quoted, named ++ wrong, roles, "control")
+        rescue
+          RuntimeError -> nil
+        end
+
+      if accepted, do: raise("accepted derived modules #{inspect(wrong)}")
+    end
   end
 
   defp loc(meta), do: {Keyword.fetch!(meta, :line), Keyword.fetch!(meta, :column)}
@@ -171,4 +261,5 @@ defmodule ProjectRoles do
 end
 
 [manifest, root, records] = System.argv()
+ProjectRoles.check_derived()
 ProjectRoles.run(manifest, root, records)

@@ -243,6 +243,51 @@ EX
 
 BANNER
       fi
+      if [[ $name == inspect-derived-* ]]; then
+        # The report of an uncaught error shows the public fields only.
+        exn emit-rust "$file" "--$target" --entry InspectDerived.crash/0 --out-dir "$name-crash"
+        cargo build --offline --frozen --manifest-path "$name-crash/Cargo.toml"
+        rc=0
+        env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-crash/target/debug/exnative-application" \
+          >"$name-crash/stdout" 2>"$name-crash/stderr" || rc=$?
+        test "$rc" = 1
+        test ! -s "$name-crash/stdout"
+        grep -Fx '** (MatchError) no match of right hand side value:' "$name-crash/stderr"
+        grep -F '#InspectDerived.Account<email: "a@example.org", ok?: true, ...>' "$name-crash/stderr"
+        grep -F '#InspectDerived.Both<b: "visible", ...>' "$name-crash/stderr"
+        if grep -F hidden-marker "$name-crash/stderr"; then
+          echo "an uncaught error shows a hidden field" >&2
+          exit 1
+        fi
+        # An option that is not understood could hide a field.
+        cat >misspelled-field.ex <<'EX'
+defmodule Misspelled do
+  @derive {Inspect, except: [:passwrod]}
+  defstruct password: "x"
+  def run, do: IO.inspect(%Misspelled{})
+end
+EX
+        cat >misspelled-option.ex <<'EX'
+defmodule Misspelled do
+  @derive {Inspect, excpet: [:password]}
+  defstruct password: "x"
+  def run, do: IO.inspect(%Misspelled{})
+end
+EX
+        cat >misspelled-value.ex <<'EX'
+defmodule Misspelled do
+  @derive {Inspect, only: nil}
+  defstruct password: "x"
+  def run, do: IO.inspect(%Misspelled{})
+end
+EX
+        for part in field option value; do
+          status=0
+          exn check "--$target" --entry Misspelled.run/0 "misspelled-$part.ex" >misspelled.log 2>&1 || status=$?
+          test "$status" = 1
+          grep -F ' of a derived Inspect' misspelled.log
+        done
+      fi
       if [[ $name == server-async-via ]]; then
         exn explain-reachability "$file" --actor --entry "$entry/0" |
           jq -e '[.source_aliases[] | select(.atom == "Elixir.AsyncDirectory" and .role == "value")]

@@ -1,13 +1,15 @@
 Code.require_file("stdlib.exs", __DIR__)
 Code.require_file("native_helper_selection.exs", __DIR__)
 Code.require_file("map_paths.exs", __DIR__)
+Code.require_file("derived_inspect.exs", __DIR__)
 
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, MapPaths, NativeHelperSelection, OriginalMacroEvidence, Parser, Stdlib}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, DerivedInspect, EnumerableDelegates, MapPaths, NativeHelperSelection, OriginalMacroEvidence, Parser, Stdlib}
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
   @frame_files {__MODULE__, :frame_files}
+  @derived_inspect {__MODULE__, :derived_inspect}
   @ansi_fragments Map.new(
     Enum.flat_map(IO.ANSI.__info__(:functions), fn
       {name, 0} ->
@@ -304,6 +306,8 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp definitions(modules, file) do
+    {derived, modules} = DerivedInspect.take(modules)
+    Process.put(@derived_inspect, derived)
     source = module_definitions(modules, file, module_params_table(modules))
     # Native protocol dispatch and exception formatting can reach owned definitions
     # beyond the calls captured by the Mix loader.
@@ -474,9 +478,11 @@ defmodule ExNative.Frontend.Exchange do
   defp struct_requirements(_body), do: :unavailable
 
   defp default_struct_inspection(module, declared) do
-    if Inspect.impl_for(%{__struct__: module}) == Inspect.Any do
+    derived = Map.get(Process.get(@derived_inspect, %{}), module)
+
+    if derived || Inspect.impl_for(%{__struct__: module}) == Inspect.Any do
       labels = Map.new(declared, &{Atom.to_string(&1), Macro.inspect_atom(:key, &1)})
-      %{name: Macro.inspect_atom(:literal, module), labels: labels}
+      %{name: Macro.inspect_atom(:literal, module), labels: labels, derived: derived}
     end
   end
 

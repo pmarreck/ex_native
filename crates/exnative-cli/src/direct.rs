@@ -36,6 +36,7 @@ mod structs;
 mod updates;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Function, Implementation};
+use exnative_expander::derived_inspect::DerivedInspect;
 use exnative_expander::meta::{atom, get, list, triple};
 use exnative_expander::{
     Diagnostic as ExpansionError, Expansion, Stop, definitions::expand_file_from,
@@ -294,6 +295,10 @@ fn translate(
             && let Some(fields) = exnative_expander::structs::payload_fields(payload)
         {
             refs.declared.insert(name.to_owned(), fields);
+            if let Some(derived) = &module.derived_inspect {
+                refs.derived_inspect
+                    .insert(name.to_owned(), derived.clone());
+            }
         }
     }
     let delegates = delegates::Plan::build(&modules);
@@ -442,6 +447,7 @@ struct Lowering {
     exports: exports::Exports,
     literal_atoms: BTreeSet<String>,
     declared: std::collections::BTreeMap<String, structs::Declaration>,
+    derived_inspect: std::collections::BTreeMap<String, DerivedInspect>,
     report: References,
     module: String,
     parent: (String, usize),

@@ -9893,6 +9893,7 @@ impl Analyzer<'_> {
                     .iter()
                     .map(|(field, _)| ((*field).to_owned(), format!("{field}:")))
                     .collect(),
+                derived: None,
             },
         );
         let mut fields: Vec<_> = [("__exception__", Type::ATOM)]

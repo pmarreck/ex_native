@@ -1,17 +1,61 @@
 //! Rendering structures, versions, dates, times and regex options.
 use super::*;
-pub(super) fn struct_fields<'a>(
-    name: &str,
+/// The fields that the struct's Inspect shows, in declared order.
+pub(super) fn inspected_struct(
+    inspection: &StructInspection,
+    fields: &[(String, Type)],
+    order: &[usize],
+    representation: Representation<'_>,
+) -> String {
+    let shown: Vec<_> = order
+        .iter()
+        .map(|&index| (index, fields[index].0.as_str(), fields[index].1))
+        .filter(|(_, field, _)| inspection.shows(field))
+        .collect();
+    let mut hidden = String::new();
+    for (position, (index, field, ty)) in shown.iter().enumerate() {
+        if let Some(default) = inspection.optional(field) {
+            let place = format!("&value.{index}");
+            let condition = default_value::equals(&place, *ty, default, representation);
+            if condition != "false" {
+                write!(hidden, "{position} => !({condition}), ").unwrap();
+            }
+        }
+    }
+    let filter = if hidden.is_empty() {
+        String::new()
+    } else {
+        format!(".filter(|index| match *index {{ {hidden}_ => true }})")
+    };
+    let shown = shown
+        .into_iter()
+        .map(|(index, field, ty)| (index, inspection.labels[field].as_str(), ty));
+    let (open, close) = inspection.delimiters();
+    enclosed_fields(
+        [&open, close],
+        shown,
+        &filter,
+        inspection.is_partial(),
+        representation.shapes,
+    )
+}
+
+fn enclosed_fields<'a>(
+    [open, close]: [&str; 2],
     fields: impl Iterator<Item = (usize, &'a str, Type)>,
     filter: &str,
+    partial: bool,
     shapes: &Shapes,
 ) -> String {
-    let open = format!("%{name}{{");
     let mut arms = String::new();
     let mut field_count = 0;
     for (index, label, ty) in fields {
         let nested = function(shapes.repr(ty));
         write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(b' '); {nested}(out, &value.{index}); }}, ").unwrap();
+        field_count += 1;
+    }
+    if partial {
+        write!(arms, "{field_count} => out.text.push_str(\"...\"), ").unwrap();
         field_count += 1;
     }
     let indices = if filter.is_empty() {
@@ -21,7 +65,7 @@ pub(super) fn struct_fields<'a>(
     };
     let out = if arms.is_empty() { "_" } else { "out" };
     format!(
-        r#"out.sequence({open:?}, "}}", SectionStyle::Strict, {indices}, |{out}, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#
+        r#"out.sequence({open:?}, {close:?}, SectionStyle::Strict, {indices}, |{out}, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#
     )
 }
 
@@ -57,7 +101,13 @@ pub(super) fn version(
         .into_iter()
         .zip(["major:", "minor:", "patch:", "pre:", "build:"])
         .map(|(index, label)| (index, label, fields[index].1));
-    struct_fields("Version", fields, &filter, representation.shapes)
+    enclosed_fields(
+        ["%Version{", "}"],
+        fields,
+        &filter,
+        false,
+        representation.shapes,
+    )
 }
 
 pub(super) fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {

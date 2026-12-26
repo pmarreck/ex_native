@@ -14,6 +14,7 @@ shared_files = [
   "native_helper_catalog.exs",
   "native_helper_selection.exs",
   "map_paths.exs",
+  "derived_inspect.exs",
   "stdlib.exs",
   "exchange.exs",
   "work.exs"

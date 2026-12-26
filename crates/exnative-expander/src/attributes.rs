@@ -116,6 +116,11 @@ impl Attributes {
         self.accumulated.get(name).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether the attribute holds one value, which a set replaces.
+    pub(crate) fn is_single(&self, name: &str) -> bool {
+        self.set.contains_key(name)
+    }
+
     pub fn put(&mut self, name: &str, value: Term, line: i64) {
         if ACCUMULATED.contains(&name) || self.accumulated.contains_key(name) {
             self.accumulated

@@ -240,13 +240,6 @@ pub enum DirectFloatFrame {
     Multiply,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StructInspection {
-    pub name: String,
-    pub labels: BTreeMap<String, String>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructConstructor {
@@ -366,6 +359,8 @@ pub enum SpecType {
 
 mod expression;
 pub use expression::*;
+mod inspection;
+pub use inspection::*;
 
 /// A frame is the EXNF magic, a protocol version, and two sections, each a
 /// big-endian u32 length and JSON: the file table, an array of paths that

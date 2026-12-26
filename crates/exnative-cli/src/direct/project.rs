@@ -396,6 +396,7 @@ pub(super) fn compile(
     let project = Project::prepare_with_host(lib, &sources, loader.clone(), settings, Some(host))
         .map_err(|e| stopped(source_path, e))?;
     let mut declared = BTreeMap::new();
+    let mut derived_inspect = BTreeMap::new();
     let mut expanded = vec![];
     let mut modules = BTreeSet::new();
     for unit in &graph.units {
@@ -422,6 +423,9 @@ pub(super) fn compile(
                     && let Some(fields) = exnative_expander::structs::payload_fields(payload)
                 {
                     declared.insert(module.name.clone(), fields);
+                    if let Some(derived) = &module.derived_inspect {
+                        derived_inspect.insert(module.name.clone(), derived.clone());
+                    }
                 }
             }
         }
@@ -436,6 +440,7 @@ pub(super) fn compile(
             frame_file: Some(unit.relative.clone()),
             exports: exports.clone(),
             declared: declared.clone(),
+            derived_inspect: derived_inspect.clone(),
             source_reducers: modules.iter().any(|m| super::enumerable::implementation(m)),
             ..Default::default()
         };
