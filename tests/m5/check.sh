@@ -371,6 +371,15 @@ compile_result $'word\ntrue\n'
 compile_result $'item\nfalse\n' item
 compile_result $'missing closing parenthesis\n1\nmissing closing parenthesis at position 1\n' '('
 compile_result $'missing closing parenthesis\n3\nmissing closing parenthesis at position 3\n' 'é('
+limit_reached() {
+    printf 'regex ~r/(*%s=1)(a+)+$/ could not complete the match because it reached :%s, see the "Match limits" section in the Regex docs\n' "$1" "$2"
+}
+matching=$(limit_reached LIMIT_MATCH match_limit)
+depth=$(limit_reached LIMIT_DEPTH match_limit_recursion)
+printf -v limits '%s\n' false "$matching" "$depth" "$matching" "$matching" "$matching" "$matching" \
+    "$matching" system_limit 0 0 2
+check regex-limits regex NativeRegexFixture.limits "$limits"
+expect_bytes "$stderr" ''
 check binary-search regex NativeRegexFixture.bytes_only $'true\n'
 evidence=$(artifact binary-search evidence) || exit
 if grep -Fq pcre2_compile_8 "$evidence/main.rs"; then die 'binary search included PCRE2'; fi
@@ -526,10 +535,10 @@ while IFS= read -r app; do
         flag("float-formatting") == $float and
         flag("unicode-grapheme") == prefix("grapheme") and
         flag("regex") == prefix("regex") and
-        flag("regex-captures") == (prefix("regex-captures") or prefix("regex-options")) and
-        flag("regex-run-options") == prefix("regex-options") and
+        flag("regex-captures") == (prefix("regex-captures") or prefix("regex-options") or $name == "regex-limits") and
+        flag("regex-run-options") == (prefix("regex-options") or $name == "regex-limits") and
         flag("regex-compile") == (prefix("regex-dynamic") or prefix("regex-replace")) and
-        flag("regex-replace") == prefix("regex-replace") and
+        flag("regex-replace") == (prefix("regex-replace") or $name == "regex-limits") and
         flag("regex-replace-callback") == ($name == "regex-replace-callback") and
         flag("binary-part") == (prefix("binary-part") or oneof(["grapheme-clip", "construction"])) and
         flag("bit-segments") == (

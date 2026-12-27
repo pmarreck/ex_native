@@ -11725,14 +11725,18 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                 );
                 write!(reason, "RuntimeError::{runtime} => Some({payload}), ").unwrap();
             }
-            RawErrorKind::EmptyEnumeration | RawErrorKind::RegexCompile => {
-                let (pattern, message) = if matches!(variant, RawErrorKind::EmptyEnumeration) {
-                    ("EmptyEnumeration", "EMPTY_ENUMERATION_MESSAGE.into()")
-                } else {
-                    (
+            RawErrorKind::EmptyEnumeration
+            | RawErrorKind::RegexCompile
+            | RawErrorKind::RegexLimit => {
+                let (pattern, message) = match variant {
+                    RawErrorKind::RegexCompile => (
                         "RegexCompile(..) | RuntimeError::RegexPattern(..)",
                         "_try_error.source_error().regex_compile_message()",
-                    )
+                    ),
+                    RawErrorKind::RegexLimit => {
+                        ("RegexLimit(..)", "_try_error.system_limit_message()")
+                    }
+                    _ => ("EmptyEnumeration", "EMPTY_ENUMERATION_MESSAGE.into()"),
                 };
                 let payload = coerce_reason(
                     &format!(r#"crate::ExnShared::new(("true", Binary::from_buffer({message})))"#),

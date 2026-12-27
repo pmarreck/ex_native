@@ -4732,6 +4732,8 @@ pub enum RawErrorKind<T = Type> {
     EnumerableAtom,
     EmptyEnumeration,
     RegexCompile,
+    /// A match that reached a limit of its regex.
+    RegexLimit,
     /// An exception struct passed to erlang:error/1, caught as the struct.
     RaisedStruct(T),
     Match(MatchException, T),
@@ -4748,6 +4750,7 @@ impl<T> RawErrorKind<T> {
             Self::EnumerableAtom => RawErrorKind::EnumerableAtom,
             Self::EmptyEnumeration => RawErrorKind::EmptyEnumeration,
             Self::RegexCompile => RawErrorKind::RegexCompile,
+            Self::RegexLimit => RawErrorKind::RegexLimit,
             Self::RaisedStruct(term) => RawErrorKind::RaisedStruct(convert(term)),
             Self::Match(exception, term) => RawErrorKind::Match(exception, convert(term)),
             Self::BadBoolean(term) => RawErrorKind::BadBoolean(convert(term)),
@@ -9177,6 +9180,7 @@ impl Analyzer<'_> {
                 RawErrorKind::EnumerableAtom => (self.enumerable_error_shape(), None),
                 RawErrorKind::EmptyEnumeration => (self.exception_shape("Enum.EmptyError"), None),
                 RawErrorKind::RegexCompile => (self.exception_shape("Regex.CompileError"), None),
+                RawErrorKind::RegexLimit => (self.exception_shape("SystemLimitError"), None),
                 RawErrorKind::RaisedStruct(term) => (term, None),
                 RawErrorKind::Match(exception, term) => {
                     if !can_retain_exception_term(&self.shapes, self.target, term) {

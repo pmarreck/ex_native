@@ -206,6 +206,32 @@ defmodule NativeRegexFixture do
     value
   end
 
+  # Every function that matches can reach a limit of its regex, and a catch
+  # gets the exception. The reason of erlang:error/1 stays as it is.
+  def limits do
+    long = "b aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"
+    IO.puts(caught(fn text -> Regex.match?(~r/(*LIMIT_MATCH=1)(a+)+$/, text) end, "b"))
+    IO.puts(caught(fn text -> Regex.match?(~r/(*LIMIT_MATCH=1)(a+)+$/, text) end, long))
+    IO.puts(caught(fn text -> Regex.match?(~r/(*LIMIT_DEPTH=1)(a+)+$/, text) end, long))
+    IO.puts(caught(fn text -> text =~ ~r/(*LIMIT_MATCH=1)(a+)+$/ end, long))
+    IO.puts(caught(fn text -> Regex.run(~r/(*LIMIT_MATCH=1)(a+)+$/, text) == nil end, long))
+    IO.puts(caught(fn text -> Regex.scan(~r/(*LIMIT_MATCH=1)(a+)+$/, text) == [] end, long))
+    IO.puts(caught(fn text -> Regex.split(~r/(*LIMIT_MATCH=1)(a+)+$/, text) == [] end, long))
+    IO.puts(caught(fn text -> Regex.replace(~r/(*LIMIT_MATCH=1)(a+)+$/, text, "") == "" end, long))
+    IO.puts(caught(fn _text -> :erlang.error(:system_limit) end, long))
+    # A scan without captures has no items, whatever it finds.
+    IO.puts(length(Regex.scan(~r/a/, long, capture: :none)))
+    IO.puts(Enum.count(Regex.scan(~r/a/, "bbb", capture: :none)))
+    IO.puts(length(Regex.scan(~r/a/, "aab")))
+  end
+
+  defp caught(fun, text) do
+    if fun.(text), do: "true", else: "false"
+  catch
+    :error, %SystemLimitError{message: message} -> message
+    :error, reason when is_atom(reason) -> Atom.to_string(reason)
+  end
+
   def bytes_only do
     IO.puts(<<0, ?x>> =~ <<0>>)
   end

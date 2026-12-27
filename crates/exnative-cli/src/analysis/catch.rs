@@ -510,6 +510,9 @@ fn raw_errors(kind: &ExprKind) -> impl Iterator<Item = RawErrorKind<TypeKey>> + 
             ..
         } => Some(RawErrorKind::EmptyEnumeration),
         ExprKind::RegexCompile { result: None, .. } => Some(RawErrorKind::RegexCompile),
+        ExprKind::Regex { .. } | ExprKind::RegexReplace { .. } | ExprKind::RegexSplit { .. } => {
+            Some(RawErrorKind::RegexLimit)
+        }
         ExprKind::RaiseException { exception, .. } | ExprKind::RaiseKeyError { exception, .. } => {
             Some(RawErrorKind::RaisedStruct(exception.ty))
         }
