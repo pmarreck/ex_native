@@ -16,7 +16,6 @@ enum RuntimeError {
     InvalidRadix,
     MathArgument(u8),
     InvalidChardata,
-    EmptyTrimPattern,
     NonemptyList,
     InvalidListLength,
     EmptyEnumeration,
@@ -297,7 +296,7 @@ impl RuntimeError {
             // The reason is an exception.
             | Self::RaisedArgument(_) | Self::ExplicitArgument(_) | Self::Raised(_)
             | Self::ExplicitRuntime(_) | Self::KeyStruct(_) | Self::Exception(_)
-            | Self::EmptyTrimPattern | Self::RegexLimit(..) | Self::RegexCompile(..)
+            | Self::RegexLimit(..) | Self::RegexCompile(..)
             | Self::RegexPattern(..) | Self::EmptyEnumeration | Self::EnumerableAtom(_)
             | Self::UnicodeConversion { .. }
             // Not an error of Elixir.
@@ -408,7 +407,6 @@ impl RuntimeError {
             | Self::InvalidRadix
             | Self::MathArgument(_)
             | Self::InvalidChardata
-            | Self::EmptyTrimPattern
             | Self::RaisedArgument(_)
             | Self::ExplicitArgument(_)
             | Self::NonemptyList
@@ -719,7 +717,6 @@ impl std::fmt::Display for RuntimeError {
                 Ok(())
             }
             Self::InvalidChardata | Self::InvalidBinaryPart | Self::SocketArgument | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
-            Self::EmptyTrimPattern => formatter.write_str("** (ArgumentError) cannot use an empty string as the match to replace"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
             Self::InvalidListLength => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a list\n"),
             Self::EmptyEnumeration => write!(formatter, "** (Enum.EmptyError) {EMPTY_ENUMERATION_MESSAGE}"),

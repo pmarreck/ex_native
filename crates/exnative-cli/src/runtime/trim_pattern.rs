@@ -6,7 +6,9 @@ fn trim_pattern(
 ) -> Result<Binary, RuntimeError> {
     let pattern = pattern.as_bytes();
     if pattern.is_empty() {
-        return Err(RuntimeError::EmptyTrimPattern);
+        return Err(RuntimeError::RaisedArgument(
+            b"cannot use an empty string as the match to replace".to_vec(),
+        ));
     }
     let bytes = text.as_bytes();
     let (mut start, mut end) = (0, bytes.len());

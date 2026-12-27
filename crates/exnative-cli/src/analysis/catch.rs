@@ -5,9 +5,9 @@
 use super::ets::{EtsCall, EtsOperation};
 use super::{
     Analyzer, BinaryOp, CanonicalTypes, CatchReason, ChardataMode, Diagnostic, ExprKind,
-    FunctionId, InstanceKey, LoweredFunction, MatchException, Projection, RaiseKind, RawErrorKind,
-    Shapes, Span, TransferKind, Type, TypeKey, TypedExpr, bad_boolean_term, erlang_error_term,
-    exception, match_exception_term, match_exception_terms,
+    FunctionId, InstanceKey, ListFallback, ListOperation, LoweredFunction, MatchException,
+    Projection, RaiseKind, RawErrorKind, Shapes, Span, TransferKind, Type, TypeKey, TypedExpr,
+    bad_boolean_term, erlang_error_term, exception, match_exception_term, match_exception_terms,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -495,6 +495,21 @@ fn raw_errors(kind: &ExprKind) -> impl Iterator<Item = RawErrorKind<TypeKey>> + 
             mode: super::ResourceMode::Resource,
             ..
         } => Some(RawErrorKind::EnumerableAtom),
+        // The adapters of library functions raise these themselves.
+        ExprKind::TrimPattern(..)
+        | ExprKind::IntegerPrefix { radix: Some(_), .. }
+        | ExprKind::RangeNew { step: Some(_), .. }
+        | ExprKind::ListEndpoint {
+            empty: ListFallback::Raise,
+            ..
+        }
+        | ExprKind::ValidateStructResult(_) => Some(RawErrorKind::Raised(RaiseKind::Argument)),
+        ExprKind::EmptyEnumeration
+        | ExprKind::ListSequence {
+            operation: ListOperation::Min | ListOperation::Max,
+            ..
+        } => Some(RawErrorKind::EmptyEnumeration),
+        ExprKind::RegexCompile { result: None, .. } => Some(RawErrorKind::RegexCompile),
         ExprKind::RaiseException { exception, .. } | ExprKind::RaiseKeyError { exception, .. } => {
             Some(RawErrorKind::RaisedStruct(exception.ty))
         }

@@ -369,8 +369,8 @@ compile_result() {
 }
 compile_result $'word\ntrue\n'
 compile_result $'item\nfalse\n' item
-compile_result $'missing closing parenthesis\n1\n' '('
-compile_result $'missing closing parenthesis\n3\n' 'é('
+compile_result $'missing closing parenthesis\n1\nmissing closing parenthesis at position 1\n' '('
+compile_result $'missing closing parenthesis\n3\nmissing closing parenthesis at position 3\n' 'é('
 check binary-search regex NativeRegexFixture.bytes_only $'true\n'
 evidence=$(artifact binary-search evidence) || exit
 if grep -Fq pcre2_compile_8 "$evidence/main.rs"; then die 'binary search included PCRE2'; fi

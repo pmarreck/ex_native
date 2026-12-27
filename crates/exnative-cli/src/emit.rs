@@ -11693,19 +11693,33 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         match variant {
             RawErrorKind::Raised(kind) => {
                 let runtime = match kind {
-                    RaiseKind::Runtime => "Raised",
-                    RaiseKind::ExplicitRuntime => "ExplicitRuntime",
-                    RaiseKind::Argument => "ExplicitArgument",
+                    RaiseKind::Runtime => "Raised(bytes)",
+                    RaiseKind::ExplicitRuntime => "ExplicitRuntime(bytes)",
+                    // Library code raises the second.
+                    RaiseKind::Argument => {
+                        "ExplicitArgument(bytes) | RuntimeError::RaisedArgument(bytes)"
+                    }
                 };
                 let payload = coerce_reason(
                     r#"crate::ExnShared::new(("true", Binary::from_buffer(bytes.clone())))"#,
                     source,
                 );
-                write!(
-                    reason,
-                    "RuntimeError::{runtime}(bytes) => Some({payload}), "
-                )
-                .unwrap();
+                write!(reason, "RuntimeError::{runtime} => Some({payload}), ").unwrap();
+            }
+            RawErrorKind::EmptyEnumeration | RawErrorKind::RegexCompile => {
+                let (pattern, message) = if matches!(variant, RawErrorKind::EmptyEnumeration) {
+                    ("EmptyEnumeration", "EMPTY_ENUMERATION_MESSAGE.into()")
+                } else {
+                    (
+                        "RegexCompile(..) | RuntimeError::RegexPattern(..)",
+                        "_try_error.source_error().regex_compile_message()",
+                    )
+                };
+                let payload = coerce_reason(
+                    &format!(r#"crate::ExnShared::new(("true", Binary::from_buffer({message})))"#),
+                    source,
+                );
+                write!(reason, "RuntimeError::{pattern} => Some({payload}), ").unwrap();
             }
             RawErrorKind::UnicodeConversion(mode) => {
                 let (pattern, payload) = exception::unicode_conversion_payload(

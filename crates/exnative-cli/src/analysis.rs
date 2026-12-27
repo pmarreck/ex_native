@@ -4730,6 +4730,8 @@ pub enum RawErrorKind<T = Type> {
     Raised(RaiseKind),
     UnicodeConversion(ChardataMode),
     EnumerableAtom,
+    EmptyEnumeration,
+    RegexCompile,
     /// An exception struct passed to erlang:error/1, caught as the struct.
     RaisedStruct(T),
     Match(MatchException, T),
@@ -4744,6 +4746,8 @@ impl<T> RawErrorKind<T> {
             Self::Raised(kind) => RawErrorKind::Raised(kind),
             Self::UnicodeConversion(mode) => RawErrorKind::UnicodeConversion(mode),
             Self::EnumerableAtom => RawErrorKind::EnumerableAtom,
+            Self::EmptyEnumeration => RawErrorKind::EmptyEnumeration,
+            Self::RegexCompile => RawErrorKind::RegexCompile,
             Self::RaisedStruct(term) => RawErrorKind::RaisedStruct(convert(term)),
             Self::Match(exception, term) => RawErrorKind::Match(exception, convert(term)),
             Self::BadBoolean(term) => RawErrorKind::BadBoolean(convert(term)),
@@ -9161,6 +9165,8 @@ impl Analyzer<'_> {
                     (self.unicode_conversion_shape(mode), None)
                 }
                 RawErrorKind::EnumerableAtom => (self.enumerable_error_shape(), None),
+                RawErrorKind::EmptyEnumeration => (self.exception_shape("Enum.EmptyError"), None),
+                RawErrorKind::RegexCompile => (self.exception_shape("Regex.CompileError"), None),
                 RawErrorKind::RaisedStruct(term) => (term, None),
                 RawErrorKind::Match(exception, term) => {
                     if !can_retain_exception_term(&self.shapes, self.target, term) {

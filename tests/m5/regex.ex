@@ -165,7 +165,15 @@ defmodule NativeRegexFixture do
       {:error, {reason, position}} ->
         IO.puts(List.to_string(reason))
         IO.puts(position)
+        IO.puts(caught_compile(source))
     end
+  end
+
+  defp caught_compile(source) do
+    Regex.compile!(source)
+    "compiled"
+  catch
+    :error, %Regex.CompileError{message: message} -> message
   end
 
   def dynamic_values do
