@@ -68,3 +68,24 @@ defmodule StreamAlone.Case09 do
     IO.inspect(Enum.reduce(stream, 0, fn {a, b}, sum -> a * b + sum end))
   end
 end
+
+defmodule StreamAlone.Case10 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.map(stream, fn n -> n + 1 end))
+  end
+end
+
+defmodule StreamAlone.Case11 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.each(stream, fn n -> n + 1 end))
+  end
+end
+
+defmodule StreamAlone.Case12 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.sum(stream))
+  end
+end

@@ -18,10 +18,24 @@ defmodule ExNative.Native.EnumFinite do
     end
   end
 
-  # For streams. The compiler writes a loop of its own for other sources.
+  # These are for streams. The compiler writes a loop of its own for other
+  # sources.
   def reduce(enumerable, initial, function) do
     EnumConsumers.reduce_while(enumerable, initial, fn item, acc -> {:cont, function.(item, acc)} end)
   end
+
+  def map(enumerable, mapper) do
+    :lists.reverse(reduce(enumerable, [], fn item, reversed -> [mapper.(item) | reversed] end))
+  end
+
+  def each(enumerable, action) do
+    reduce(enumerable, :ok, fn item, _previous ->
+      action.(item)
+      :ok
+    end)
+  end
+
+  def sum(enumerable), do: EnumConsumers.sum_by(enumerable, fn item -> item end)
 
   def flat_map_reduce(enumerable, initial, function) do
     {acc, reversed} = EnumConsumers.reduce_while(enumerable, {initial, []}, fn item, {acc, reversed} ->

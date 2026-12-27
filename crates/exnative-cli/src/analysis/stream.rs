@@ -1,4 +1,4 @@
-use super::{Adapter, Analyzer, ExprKind, Type, TypedExpr};
+use super::{Adapter, Analyzer, ExprKind, Iteration, ListOperation, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 
@@ -77,6 +77,9 @@ impl Stage {
 pub(super) fn consumer(adapter: Adapter) -> Option<&'static str> {
     Some(match adapter {
         Adapter::EnumReduce => "reduce",
+        Adapter::Iterate(Iteration::EnumMap) => "map",
+        Adapter::Iterate(Iteration::EnumEach) => "each",
+        Adapter::ListSequence(ListOperation::Sum) => "sum",
         _ => return None,
     })
 }

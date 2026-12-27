@@ -8538,7 +8538,11 @@ impl Analyzer<'_> {
             let source = self.expression(source, caller, params)?;
             let mapper = self.expression(mapper, caller, params)?;
             self.record_adapter(map);
-            let (ty, kind) = self.iterate([source, mapper], Iteration::EnumMap, map_span, true)?;
+            let (ty, kind) = if self.may_be_stream(source.ty) {
+                self.lower_adapter(map, vec![source, mapper], map_span)?
+            } else {
+                self.iterate([source, mapper], Iteration::EnumMap, map_span, true)?
+            };
             if ty.is_binary() {
                 self.record_adapter(join);
                 self.record_capability("enum-map-join", "Enum.map/2 |> Enum.join/1");
