@@ -2263,6 +2263,16 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
             ("arguments report", arguments_report),
             ("arguments call", arguments_call),
             (
+                "callers alone",
+                // The report shows at least the callers of an error without a
+                // place. A handler that reads the stack must not get a part.
+                if places_only(representation) {
+                    "if !matches!(self, Self::Source(_)) { return self.placed(frame); }"
+                } else {
+                    ""
+                },
+            ),
+            (
                 "clause thread",
                 if representation.actor_context {
                     " + Send + Sync"
@@ -5126,6 +5136,7 @@ fn expression<'a>(
             let expected = representation.project_operand("_arity", arity.ty, Type::Integer);
             let noninteger = "  * 2nd argument: not an integer\n";
             let negative = "  * 2nd argument: out of range\n";
+            let start = rust.len();
             write!(rust, "; let _requested = ({expected}).ok_or_else(|| RuntimeError::BifArgument({noninteger:?}))?; ").unwrap();
             let count = if representation.bigint {
                 format!(
@@ -5149,6 +5160,7 @@ fn expression<'a>(
                 write!(rust, "{:?}", domain.function_arity(function.ty)).unwrap();
             }
             rust.push_str("; if _expected.is_some() && _actual == _expected { \"true\" } else { \"false\" } }");
+            place_rest(rust, start, expr, representation);
         }
         ExprKind::FunctionArity(function, arities) => {
             rust.push_str("{ let _function = ");
@@ -5558,7 +5570,8 @@ fn expression<'a>(
             if result.is_some() {
                 rust.push_str("match _compiled { Ok(_program) => { let _regex = ");
             } else {
-                rust.push_str("let _program = _compiled?; ");
+                let place = place_error(expr, representation).unwrap_or_default();
+                write!(rust, "let _program = _compiled{place}?; ").unwrap();
             }
             if let Some(terms) = terms {
                 rust.push_str("crate::ExnShared::new((");
@@ -5596,6 +5609,7 @@ fn expression<'a>(
             case::operand(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
             case::operand(right, indices, rust, line, mappings, representation);
+            let mut start = rust.len();
             let (program, subject) = if call.regex_first() {
                 ("_left", "_right")
             } else {
@@ -5609,6 +5623,7 @@ fn expression<'a>(
                         rust.push_str("; let _ = ");
                         expression(value, indices, rust, line, mappings, representation);
                     }
+                    start = rust.len();
                     if representation.bigint {
                         rust.push_str("; let _offset = match _offset { Integer::Small(offset) => regex_runtime::regex_offset(offset)?, Integer::Big(_) => return Err(RuntimeError::RegexOptions) }");
                     } else {
@@ -5652,6 +5667,7 @@ fn expression<'a>(
             } else {
                 write!(rust, "; {program}.is_match({subject})? }}").unwrap();
             }
+            place_rest(rust, start, expr, representation);
         }
         ExprKind::RegexReplace {
             arguments,
@@ -5665,6 +5681,7 @@ fn expression<'a>(
             expression(subject, indices, rust, line, mappings, representation);
             rust.push_str("; let _replacement = ");
             expression(replacement, indices, rust, line, mappings, representation);
+            let start = rust.len();
             if let Some((arity, body)) = callback {
                 let defer_conversion = !body.ty.is_binary();
                 write!(rust, "; _regex.replace_with::<_, {defer_conversion}>(_subject, {global}, {arity}, |_regex_input, _regex_captures| Ok(").unwrap();
@@ -5678,6 +5695,7 @@ fn expression<'a>(
                 )
                 .unwrap();
             }
+            place_rest(rust, start, expr, representation);
         }
         ExprKind::RegexNames(regex) => {
             rust.push_str("List::from_values(regex_runtime::RegexProgram::names(&(");
@@ -6713,12 +6731,14 @@ fn expression<'a>(
             } else {
                 format!("{captures}.flatten().collect::<Vec<_>>()")
             };
+            let start = rust.len();
             write!(
                 rust,
                 "_regex.split(&_text, {:?}, {}, {}, |_found| Ok({captures}))? }}",
                 options.parts, options.trim, options.include_captures,
             )
             .unwrap();
+            place_rest(rust, start, expr, representation);
         }
         ExprKind::Filename(operation, arguments) => {
             use Filename::*;
@@ -6890,7 +6910,8 @@ fn expression<'a>(
             expression(pattern, indices, rust, line, mappings, representation);
             let leading = matches!(operation, TrimOp::Both | TrimOp::Leading);
             let trailing = matches!(operation, TrimOp::Both | TrimOp::Trailing);
-            write!(rust, "), {leading}, {trailing})?").unwrap();
+            let place = place_error(expr, representation).unwrap_or_default();
+            write!(rust, "), {leading}, {trailing}){place}?").unwrap();
         }
         ExprKind::ChardataToBinary { value, mode } => {
             rust.push_str("chardata_to_binary(&(");
@@ -7084,8 +7105,10 @@ fn expression<'a>(
         ExprKind::StrictFloat(operation, value) => {
             rust.push_str("{ let _float_input = ");
             expression(value, indices, rust, line, mappings, representation);
+            let start = rust.len();
             let parsed = strict_float::parse(*operation, value.ty, representation);
             write!(rust, "; {parsed} }}").unwrap();
+            place_rest(rust, start, expr, representation);
         }
         ExprKind::StringUtf8 {
             operation,
@@ -7272,9 +7295,11 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _text = ");
             expression(value, indices, rust, line, mappings, representation);
+            let mut start = rust.len();
             if let Some(radix) = radix {
                 rust.push_str("; let _base = ");
                 expression(radix, indices, rust, line, mappings, representation);
+                start = rust.len();
                 let base = optional_integer("_base.clone()", radix.ty, representation.shapes);
                 let displayed = inspect_scalar("_base", radix.ty, representation.shapes);
                 write!(
@@ -7313,6 +7338,7 @@ fn expression<'a>(
                 .shapes
                 .convert("\"error\"", Type::ATOM, expr.ty);
             write!(rust, "match int_digits::digit_prefix(_text.as_bytes(), _radix) {{ Some(_end) => {hit}, None => {missing} }} }}").unwrap();
+            place_rest(rust, start, expr, representation);
         }
         ExprKind::Compare(..) => {
             comparison_expression(expr, indices, rust, line, mappings, representation, true);
@@ -8817,8 +8843,10 @@ fn expression<'a>(
                         ListEnd::First => "first",
                         ListEnd::Last => "last",
                     };
+                    let place = place_frame(expr, representation)
+                        .map_or_else(String::new, |frame| format!(".placed({frame})"));
                     format!(
-                        "return Err(RuntimeError::RaisedArgument(b\"attempted to get the {item} element of an empty list\".to_vec()))"
+                        "return Err(RuntimeError::RaisedArgument(b\"attempted to get the {item} element of an empty list\".to_vec()){place})"
                     )
                 }
             };
@@ -8970,6 +8998,7 @@ fn expression<'a>(
             } else {
                 rust.push_str("; ");
             }
+            let start = rust.len();
             let read = list_sequence(
                 *operation,
                 list.ty,
@@ -8980,6 +9009,9 @@ fn expression<'a>(
                 origin.as_ref().map(|origin| (origin, &expr.span)),
             );
             write!(rust, "{read} }}").unwrap();
+            if matches!(operation, ListOperation::Min | ListOperation::Max) {
+                place_rest(rust, start, expr, representation);
+            }
         }
         ExprKind::ListIntegerKeySort(list) => {
             rust.push_str("{ let _source = ");
@@ -10090,7 +10122,9 @@ fn expression<'a>(
             if let Some(step) = step {
                 rust.push_str("; let _step = ");
                 expression(step, indices, rust, line, mappings, representation);
+                let start = rust.len();
                 emit_explicit_range_step(rust, [first.ty, last.ty, step.ty], representation);
+                place_rest(rust, start, expr, representation);
                 return;
             }
             let order = scalar_order(
@@ -11665,6 +11699,47 @@ fn located_bif_error_in(
     } else {
         error
     }
+}
+
+/// The place of this expression, if the report needs it for an error that a
+/// handler which reads the stack must not see.
+fn place_frame(expression: &TypedExpr, representation: Representation<'_>) -> Option<String> {
+    let origin = representation
+        .actor_frames
+        .get(&actor_frames::site(expression))
+        .filter(|_| places_only(representation))?;
+    Some(source_frame(origin, &expression.span, representation))
+}
+
+fn place_error(expression: &TypedExpr, representation: Representation<'_>) -> Option<String> {
+    let frame = place_frame(expression, representation)?;
+    Some(format!(".map_err(|error| error.placed({frame}))"))
+}
+
+/// Gives the errors of an open block from `start` on the place of the
+/// expression. The operands come before `start`: they have their own places,
+/// and may wait. The block ends with the text.
+fn place_rest(
+    rust: &mut String,
+    start: usize,
+    expression: &TypedExpr,
+    representation: Representation<'_>,
+) {
+    let Some(place) = place_error(expression, representation) else {
+        return;
+    };
+    let rest = rust.split_off(start);
+    let body = rest
+        .trim_end()
+        .strip_suffix('}')
+        .expect("the block ends here");
+    let statements = body.trim_start_matches([';', ' ']);
+    let result = representation.rust_type(expression.ty);
+    write!(
+        rust,
+        "; (|| -> Result<{result}, RuntimeError> {{ Ok({{ {statements} }}) }})(){place}? }}"
+    )
+    .unwrap();
 }
 
 /// Whether the error of a built-in whose arguments no process or handler

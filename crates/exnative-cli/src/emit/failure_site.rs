@@ -11,6 +11,12 @@ pub(super) enum FailureSite {
     /// The expression carries its origin, or the function that it calls
     /// adds the frame.
     Origin,
+    /// The report names this place, and a handler that reads the stack stops
+    /// the program, since it would miss the frame of the built-in.
+    Place,
+    /// The same for a library function that native code replaces. As the last
+    /// call of a function it has no frame of its own.
+    Call,
     /// It can fail, or nobody has shown that it cannot, and its error has
     /// no frame: a handler that reads the stack then stops the program.
     /// Give the error a frame before you move a kind from here.
@@ -76,6 +82,18 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
             ) || (failure.actor_exception().is_some()
                 && !matches!(failure, MatchFailure::WithElse(_))),
         ),
+        ExprKind::BitBuild { .. }
+        | ExprKind::HasFunctionArity { .. }
+        | ExprKind::StrictFloat { .. } => FailureSite::Place,
+        ExprKind::TrimPattern { .. }
+        | ExprKind::IntegerPrefix { .. }
+        | ExprKind::RangeNew { .. }
+        | ExprKind::ListEndpoint { .. }
+        | ExprKind::ListSequence { .. }
+        | ExprKind::RegexCompile { .. }
+        | ExprKind::Regex { .. }
+        | ExprKind::RegexReplace { .. }
+        | ExprKind::RegexSplit { .. } => FailureSite::Call,
         ExprKind::Iodata { .. }
         | ExprKind::ActorIdentityText { .. }
         | ExprKind::BadArity { .. }
@@ -101,8 +119,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::ErlangMatchRaise { .. }
         | ExprKind::RaiseKeyError { .. }
         | ExprKind::RaiseException { .. }
-        | ExprKind::Call { .. }
-        | ExprKind::RangeNew { .. } => FailureSite::Origin,
+        | ExprKind::Call { .. } => FailureSite::Origin,
         ExprKind::PortableTermHash { .. }
         | ExprKind::RegistryLockIdentity { .. }
         | ExprKind::RegexVersion { .. }
@@ -154,26 +171,20 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::ActorSend { .. }
         | ExprKind::NativeWait { .. }
         | ExprKind::FunctionArity { .. }
-        | ExprKind::HasFunctionArity { .. }
         | ExprKind::ListMember { .. }
         | ExprKind::ListImproper { .. }
         | ExprKind::ListIntegerKeySort { .. }
-        | ExprKind::StrictFloat { .. }
         | ExprKind::ListAtomParse { .. }
         | ExprKind::ListDedup { .. }
         | ExprKind::ListPredicate { .. }
         | ExprKind::ExceptionMessage { .. }
         | ExprKind::MapUpdateInput { .. }
         | ExprKind::RegexProgram { .. }
-        | ExprKind::RegexCompile { .. }
-        | ExprKind::Regex { .. }
         | ExprKind::RegexNames { .. }
         | ExprKind::RegexProgramImport { .. }
         | ExprKind::RegexRawRun { .. }
         | ExprKind::RegexEscape { .. }
-        | ExprKind::RegexReplace { .. }
         | ExprKind::RegexReplacement
-        | ExprKind::BitBuild { .. }
         | ExprKind::StringToCharlist { .. }
         | ExprKind::OsGetenv { .. }
         | ExprKind::FindExecutable { .. }
@@ -200,10 +211,8 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::StringMatch { .. }
         | ExprKind::ReplacePrefix { .. }
         | ExprKind::SplitPattern { .. }
-        | ExprKind::RegexSplit { .. }
         | ExprKind::TrimWhitespace { .. }
         | ExprKind::StringCase { .. }
-        | ExprKind::TrimPattern { .. }
         | ExprKind::StringChars { .. }
         | ExprKind::FloatParse { .. }
         | ExprKind::RoundFloat { .. }
@@ -233,7 +242,6 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::FloatUnary { .. }
         | ExprKind::Math { .. }
         | ExprKind::FloatBinary { .. }
-        | ExprKind::IntegerPrefix { .. }
         | ExprKind::ShortBoolean { .. }
         | ExprKind::StrictBoolean { .. }
         | ExprKind::BooleanNot { .. }
@@ -257,7 +265,6 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::Struct { .. }
         | ExprKind::TupleSet { .. }
         | ExprKind::DynamicTupleSet { .. }
-        | ExprKind::ListEndpoint { .. }
         | ExprKind::ListAppend { .. }
         | ExprKind::Maps { .. }
         | ExprKind::ListSubtract { .. }
@@ -265,7 +272,6 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::ListAppendTail { .. }
         | ExprKind::ListFlatten { .. }
         | ExprKind::ListDuplicate { .. }
-        | ExprKind::ListSequence { .. }
         | ExprKind::BitPopulation { .. }
         | ExprKind::BitOffset { .. }
         | ExprKind::Puts { .. }

@@ -50,10 +50,11 @@ pub(super) fn collect(
     let all_failures = !native || program.actor_failures.is_some();
     if all_failures || reported_frames || native_float_frames {
         // The report of an uncaught error names its place and its callers.
-        let selected = |expr: &TypedExpr, _: bool| {
+        let selected = |expr: &TypedExpr, tail: bool| {
             reported_failure(expr)
                 || (native && actor_division_name(&expr.kind).is_some())
                 || (all_failures && actor_failure(expr))
+                || (!native && placed_failure(expr, tail))
         };
         for function in program.functions.values() {
             let callers = !native_float_frames || function.origin_verified;
@@ -173,6 +174,14 @@ fn collect_calls<'a>(
             kind => tail && is_tail_child(kind, child),
         };
         collect_calls(child, origin, child_is_tail, select, callers, frames);
+    }
+}
+
+fn placed_failure(expression: &TypedExpr, tail: bool) -> bool {
+    match failure_site(expression) {
+        FailureSite::Place => true,
+        FailureSite::Call => !tail,
+        _ => false,
     }
 }
 

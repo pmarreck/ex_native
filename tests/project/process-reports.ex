@@ -38,6 +38,14 @@ defmodule ProcessReports do
   def spawned_division, do: ended(spawn(fn -> outer(:division) end))
   def spawned_conversion, do: ended(spawn(fn -> outer(:conversion) end))
   def spawned_radix, do: ended(spawn(fn -> outer(:radix) end))
+  # A library function has no frame here. As a last call it leaves none of
+  # its caller either.
+  def spawned_library, do: ended(spawn(fn -> outer(:library) end))
+  def spawned_reduced, do: ended(spawn(fn -> outer(:reduced) end))
+  def spawned_trimmed, do: ended(spawn(fn -> {:ok, trimmed("x", "")} end))
+  def spawned_segment, do: ended(spawn(fn -> {:ok, segment("x", 5)} end))
+  def spawned_arity, do: ended(spawn(fn -> outer(:arity) end))
+  def root_library, do: root(:library)
   def spawned_head, do: ended(spawn(fn -> outer(:head) end))
   def spawned_clause, do: ended(spawn(fn -> {:ok, zero(Map.keys(Map.new([{:id, 1}])))} end))
 
@@ -91,9 +99,26 @@ defmodule ProcessReports do
     number + 1
   end
 
+  def inner(:library) do
+    largest = Enum.max(empty(zero([])))
+    {:largest, largest}
+  end
+
+  def inner(:reduced) do
+    sum = Enum.reduce(empty(zero([])), fn a, b -> a + b end)
+    {:sum, sum}
+  end
+
+  def inner(:arity) do
+    known = is_function(&zero/1, zero([]) - 1)
+    {:known, known}
+  end
+
   def first_tail(kind), do: second_tail(kind)
   def second_tail(kind), do: inner(kind)
   def account(%Account{id: 2}, _), do: :two
+  def trimmed(text, pattern), do: String.trim(text, pattern)
+  def segment(text, size), do: <<text::binary-size(size)>>
   def zero([]), do: 0
   def text(0), do: "x"
   def text(_), do: "1"

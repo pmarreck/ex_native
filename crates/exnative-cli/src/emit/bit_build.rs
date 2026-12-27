@@ -69,6 +69,7 @@ pub(super) fn build_prefix<'a>(
             rust.push_str("; ");
         }
     }
+    let start = rust.len();
     if owned_prefix.is_some()
         && expr.ty.is_binary()
         && let [prefix, part] = parts.as_slice()
@@ -194,6 +195,7 @@ pub(super) fn build_prefix<'a>(
         finish_bit_writer("_writer", expr.ty, representation)
     )
     .unwrap();
+    super::place_rest(rust, start, expr, representation);
 }
 
 fn emit_slice_view(

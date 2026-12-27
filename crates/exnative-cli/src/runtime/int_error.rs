@@ -222,7 +222,23 @@ impl From<std::io::Error> for RuntimeError {
 }
 
 impl RuntimeError {
+    /// Gives an error without a place this one.
+    #[allow(dead_code, reason = "only a program that reports every place uses it")]
+    fn placed(self, origin: SourceFrame) -> Self {
+        if matches!(self, Self::Source(_)) || self.class().is_none() {
+            return self;
+        }
+        Self::Source(Box::new(SourceFailure {
+            cause: self,
+            origin,
+            origin_arguments: None,
+            builtin: None,
+            callers: Vec::new(),
+        }))
+    }
+
     fn with_source_frame(mut self, frame: SourceFrame) -> Self {
+        /*exn:callers alone*/
         if let Self::Source(failure) = &mut self
             && failure.callers.len()
                 + 1
