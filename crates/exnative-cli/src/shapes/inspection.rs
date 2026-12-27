@@ -55,10 +55,11 @@ impl Shapes {
                 inspect(*key) && inspect(*value)
             }
             Some(Shape::Struct { .. })
-                if self.iso_date_inspection_fields(ty).is_some()
-                    || self.iso_time_inspection_fields(ty).is_some()
-                    || self.iso_naive_datetime_inspection_fields(ty).is_some()
-                    || self.iso_datetime_inspection_fields(ty).is_some()
+                if (self.has_iso_inspection(ty)
+                    && (self.iso_date_inspection_fields(ty).is_some()
+                        || self.iso_time_inspection_fields(ty).is_some()
+                        || self.iso_naive_datetime_inspection_fields(ty).is_some()
+                        || self.iso_datetime_inspection_fields(ty).is_some()))
                     || self.version_requirement_source(ty).is_some() =>
             {
                 true

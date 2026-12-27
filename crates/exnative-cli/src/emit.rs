@@ -2307,6 +2307,7 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
     rust.push_str(include_str!("runtime/inspect_layout.rs"));
     // Only a struct's own inspector writes marks into the text of a value.
     let own = !representation.message_inspections.is_empty();
+    let library = diagnostic_text::prints_library_struct(representation.shapes);
     emit_runtime_template(
         rust,
         include_str!("runtime/message_layout.rs"),
@@ -2327,6 +2328,22 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
                     ""
                 },
             ),
+            (
+                "library text",
+                if library {
+                    "b'~' | b'(' | b'#' if self.library(rest) => {}"
+                } else {
+                    ""
+                },
+            ),
+            (
+                "library item",
+                if library {
+                    "b'~' if rest.get(index + 1).is_some_and(u8::is_ascii_alphabetic) => return false,"
+                } else {
+                    ""
+                },
+            ),
         ],
     );
     rust.push_str(if own {
@@ -2334,6 +2351,9 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
     } else {
         "fn plain_text(text: &str) -> &str {\n    text\n}\n"
     });
+    if library {
+        rust.push_str(include_str!("runtime/library_layout.rs"));
+    }
 }
 
 fn emit_integer_runtime(rust: &mut String, representation: Representation<'_>) {

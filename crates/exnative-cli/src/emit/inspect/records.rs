@@ -177,6 +177,45 @@ pub(in crate::emit) fn iso_call(
     ))
 }
 
+/// Whether `iso_call` can print the value, for a layout that does not tell.
+pub(in crate::emit) fn iso_test(
+    ty: Type,
+    value: &str,
+    representation: Representation<'_>,
+) -> Option<String> {
+    let shapes = representation.shapes;
+    let small = |fields: &str| {
+        if representation.bigint {
+            format!(
+                "[{fields}].map(|part| match part {{ Integer::Small(part) => Some(*part), Integer::Big(_) => None }})"
+            )
+        } else {
+            format!("[{fields}].map(|part| Some(*part))")
+        }
+    };
+    let time = |[hour, minute, second, microsecond]: [usize; 4]| {
+        let parts = small(&format!(
+            "&{value}.{hour}, &{value}.{minute}, &{value}.{second}, &{value}.{microsecond}.0, &{value}.{microsecond}.1"
+        ));
+        format!(" && iso_time_fits({parts})")
+    };
+    let fields = if shapes.iso_date_inspection_fields(ty).is_some() {
+        String::new()
+    } else if let Some(clock) = shapes.iso_time_inspection_fields(ty) {
+        time(clock)
+    } else if let Some((_, clock)) = shapes.iso_naive_datetime_inspection_fields(ty) {
+        time(clock)
+    } else {
+        let (_, clock, [zone, _, utc, standard]) = shapes.iso_datetime_inspection_fields(ty)?;
+        let offsets = small(&format!("&{value}.{utc}, &{value}.{standard}"));
+        format!(
+            "{} && iso_offset_fits({value}.{zone}.as_bytes(), {offsets})",
+            time(clock)
+        )
+    };
+    Some(format!("{value}.0 == \"Elixir.Calendar.ISO\"{fields}"))
+}
+
 fn iso_integer_values(fields: &str, bigint: bool) -> String {
     let integers = if bigint {
         r#".map(|component| match component {

@@ -60,6 +60,7 @@ impl MessageTerm<'_> {
             match byte {
                 b'"' => self.quoted(),
                 /*exn:own text*/
+                /*exn:library text*/
                 b',' => return,
                 b'|' if rest.starts_with(b"| ") && close == b']' => return,
                 b'>' if close == b'>' => return,
@@ -192,6 +193,7 @@ impl MessageTerm<'_> {
                 b'\\' => escaped = true,
                 b'"' => quoted = !quoted,
                 _ if quoted => {}
+                /*exn:library item*/
                 b':' if index > 0 => return rest.get(index + 1) == Some(&b' '),
                 b'{' if rest.get(index + 1) == Some(&b'}') => {}
                 b':' | b',' | b'[' | b']' | b'{' | b'#' | b' ' | b'\x01' => return false,

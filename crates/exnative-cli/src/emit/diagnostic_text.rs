@@ -6,6 +6,9 @@ use crate::shapes::Shape;
 use crate::wire::StructInspection;
 use std::fmt::Write as _;
 
+mod library;
+pub(super) use library::prints_library_struct;
+
 /// The text of a value in a message, on one line.
 pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
     let text = marked_text(value, ty, representation);
@@ -131,6 +134,9 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
                 let name = module.strip_prefix("Elixir.").unwrap_or(module);
                 format!("{:?}.to_owned()", format!("#{name}<...>"))
             }
+            Shape::Struct { .. } if let Some(text) = library::text(value, ty, representation) => {
+                text
+            }
             Shape::Struct {
                 module,
                 fields,
@@ -151,26 +157,27 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
                 module,
                 fields,
                 declaration_order,
-            } => {
-                let fields: Vec<_> = declaration_order
-                    .iter()
-                    .filter(|&&index| fields[index].0 != "__exception__")
-                    .map(|&index| {
-                        let (field, ty) = &fields[index];
-                        let text = marked_text(&format!("&({value}).{index}"), *ty, representation);
-                        format!("format!(\"{{}}: {{}}\", atom_key({field:?}), {text})")
-                    })
-                    .collect();
-                format!(
-                    "format!(\"%{{}}{{}}\", inspect_atom({module:?}), inspect_sequence(\"{{\", \"}}\", [{}]))",
-                    fields.join(", ")
-                )
+            } => struct_text(value, module, fields, declaration_order, representation),
+            Shape::Function { .. }
+                if let Some(text) = representation.shapes.function_inspection(ty) =>
+            {
+                format!("{text:?}.to_owned()")
             }
-            Shape::Function { id, .. } => format!("{:?}.to_owned()", format!("&{id}")),
-            Shape::Closure { .. }
-            | Shape::StreamIterate { .. }
+            Shape::Function {
+                id, remote: true, ..
+            } => {
+                format!("{:?}.to_owned()", format!("&{id}"))
+            }
+            // Without the numbers and the place that depend on Elixir's
+            // compiler, as inspect/1 shows them here.
+            Shape::Closure { .. } | Shape::Function { .. } => {
+                let arity = representation.shapes.function_arity(ty);
+                let arity = arity.expect("local function");
+                format!("\"#Function<{arity}>\".to_owned()")
+            }
+            Shape::StreamIterate { .. }
             | Shape::StreamUnfold { .. }
-            | Shape::StreamResource { .. } => "\"anonymous function\".to_owned()".into(),
+            | Shape::StreamResource { .. } => "\"#Function<2>\".to_owned()".into(),
             Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),
             Shape::BinaryPatternReference => "\"<binary pattern reference>\".to_owned()".into(),
             Shape::ActorPid => "\"<local PID>\".to_owned()".into(),
@@ -182,6 +189,29 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
         },
         Repr::BinaryList => list_text(value, Type::Binary, representation),
     }
+}
+
+/// `%Name{...}` with every field.
+fn struct_text(
+    value: &str,
+    module: &str,
+    fields: &[(String, Type)],
+    order: &[usize],
+    representation: Representation<'_>,
+) -> String {
+    let fields: Vec<_> = order
+        .iter()
+        .filter(|&&index| fields[index].0 != "__exception__")
+        .map(|&index| {
+            let (field, ty) = &fields[index];
+            let text = marked_text(&format!("&({value}).{index}"), *ty, representation);
+            format!("format!(\"{{}}: {{}}\", atom_key({field:?}), {text})")
+        })
+        .collect();
+    format!(
+        "format!(\"%{{}}{{}}\", inspect_atom({module:?}), inspect_sequence(\"{{\", \"}}\", [{}]))",
+        fields.join(", ")
+    )
 }
 
 /// The fields that a derived Inspect shows.
@@ -244,15 +274,8 @@ fn range_text(value: &str, representation: Representation<'_>) -> String {
 }
 
 fn list_text(value: &str, element: Type, representation: Representation<'_>) -> String {
-    let item = marked_text("_item", element, representation);
-    let list = format!("inspect_sequence(\"[\", \"]\", ({value}).iter().map(|_item| {item}))");
-    if let Some(keyword) = keyword_item_text("_item", element, representation) {
-        // Inspect.List shows a list as a keyword list when every item is a
-        // pair whose key is an atom other than an alias.
-        return format!(
-            "match ({value}).iter().map(|_item| {keyword}).collect::<Option<Vec<String>>>() {{ Some(_items) => inspect_sequence(\"[\", \"]\", _items), None => {list} }}"
-        );
-    }
+    let items = format!("({value}).iter()");
+    let list = items_text(&items, element, representation);
     if !element.is_integer() {
         return list;
     }
@@ -261,7 +284,21 @@ fn list_text(value: &str, element: Type, representation: Representation<'_>) -> 
     } else {
         "u8::try_from(*_item).ok()"
     };
-    format!("inspect_charlist(({value}).iter().map(|_item| {ascii})).unwrap_or_else(|| {list})")
+    format!("inspect_charlist({items}.map(|_item| {ascii})).unwrap_or_else(|| {list})")
+}
+
+/// The items of an iterator as a list or a keyword list.
+fn items_text(items: &str, element: Type, representation: Representation<'_>) -> String {
+    let item = marked_text("_item", element, representation);
+    let list = format!("inspect_sequence(\"[\", \"]\", {items}.map(|_item| {item}))");
+    if let Some(keyword) = keyword_item_text("_item", element, representation) {
+        // Inspect.List shows a list as a keyword list when every item is a
+        // pair whose key is an atom other than an alias.
+        return format!(
+            "match {items}.map(|_item| {keyword}).collect::<Option<Vec<String>>>() {{ Some(_items) => inspect_sequence(\"[\", \"]\", _items), None => {list} }}"
+        );
+    }
+    list
 }
 
 /// `Option<String>`: a list item shown as `key: value`, when it is a pair

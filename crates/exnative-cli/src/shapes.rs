@@ -603,16 +603,20 @@ impl Shapes {
         Some([source, options])
     }
 
+    /// Whether each value of this layout is known to have fields that
+    /// `Calendar.ISO` can print.
+    pub fn has_iso_inspection(&self, ty: Type) -> bool {
+        matches!(ty, Type::Shape(id) if self.shapes[id.0].iso_inspection)
+    }
+
     fn iso_inspection_fields(&self, ty: Type, expected_module: &str) -> Option<&[(String, Type)]> {
         let Type::Shape(id) = ty else {
             return None;
         };
-        let layout = &self.shapes[id.0];
-        let Shape::Struct { module, fields, .. } = &layout.shape else {
+        let Shape::Struct { module, fields, .. } = &self.shapes[id.0].shape else {
             return None;
         };
-        (layout.iso_inspection
-            && module == expected_module
+        (module == expected_module
             && fields
                 .first()
                 .is_some_and(|(name, ty)| name == "calendar" && ty.is_atom()))

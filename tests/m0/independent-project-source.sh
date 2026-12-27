@@ -39,6 +39,8 @@ compiled_reports() {
 source_reports() {
   sed -nE 's/^  def (root_[a-z]+|spawned_[a-z]+|task|server)(,| do).*/\1/p' "$1" | LC_ALL=C sort
 }
+# As the functions of a program show here.
+local_functions='s|#Function<[0-9]+\.[0-9]+/([0-9]+) in [^>]*>|#Function<\1>|g'
 while (( $# )); do
   name=$1 file=$2 target=$3 entry=$4
   shift 4
@@ -80,6 +82,18 @@ while (( $# )); do
             # Elixir pads the lines of this report with spaces.
             sed -i 's/ *$//' "$out/$name-$function.err"
           fi
+        done
+      fi
+      if [[ $name == report-values* ]]; then
+        # Elixir numbers its functions and names their place.
+        sed -Ei "$local_functions" "$out/$name.out"
+        for function in arguments key; do
+          rc=0
+          elixir -pa "$name" -e "Logger.configure(level: :none); ReportValues.crash_$function()" \
+            >"$out/$name-$function.out" 2>"$name.report" || rc=$?
+          test "$rc" = 1
+          grep -vE '^    \((elixir|stdlib) ' "$name.report" |
+            sed -E -e "$local_functions" -e 's/ *$//' >"$out/$name-$function.err"
         done
       fi
       if [[ $name == process-reports ]]; then
@@ -410,6 +424,30 @@ BANNER
           fi
           tail -n "+$((skipped + 1))" "$name-$function/stderr" >"$out/$name-$function.err"
         done
+      fi
+      if [[ $name == report-values* ]]; then
+        for function in arguments key inspectors; do
+          exn emit-rust "$file" "--$target" --entry "ReportValues.crash_$function/0" --out-dir "$name-$function"
+          cargo build --offline --frozen --manifest-path "$name-$function/Cargo.toml"
+          rc=0
+          env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-$function/target/debug/exnative-application" \
+            >"$name-$function/stdout" 2>"$name-$function/stderr" || rc=$?
+          test "$rc" = 1
+          if grep -F sentinel "$name-$function/stderr"; then
+            echo "an uncaught error shows a hidden field" >&2
+            exit 1
+          fi
+        done
+        for function in arguments key; do
+          cp "$name-$function/stdout" "$out/$name-$function.out"
+          cp "$name-$function/stderr" "$out/$name-$function.err"
+        done
+        # Elixir calls these inspectors for its report.
+        test ! -s "$name-inspectors/stdout"
+        head -n 1 "$name-inspectors/stderr" |
+          grep -Fx '** (FunctionClauseError) no function clause matching in ReportValues.only/2'
+        grep -Fx '        {#ReportValues.Loud<...>, #ReportValues.Failing<...>, %Time{hour: 99, minute: 2, second: 3, microsecond: {0, 0}, calendar: Calendar.ISO}, #Stream<...>}' \
+          "$name-inspectors/stderr"
       fi
       if [[ $name == inspect-derived-* ]]; then
         # The report of an uncaught error shows the public fields only.

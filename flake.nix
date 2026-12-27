@@ -1320,6 +1320,8 @@
         "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"
         "raised-again ${./tests/project/raised-again.ex} native RaisedAgain.main"
         "raised-again-actor ${./tests/project/raised-again.ex} actor RaisedAgain.actor"
+        "report-values ${./tests/project/report-values.ex} native ReportValues.main"
+        "report-values-actor ${./tests/project/report-values.ex} actor ReportValues.main"
         "regex-clause ${./tests/project/regex-clause.ex} actor RegexClause.run"
         "clause-arguments ${./tests/project/clause-arguments.ex} native ClauseArguments.regexes"
         "clause-arguments-actor ${./tests/project/clause-arguments.ex} actor ClauseArguments.main"

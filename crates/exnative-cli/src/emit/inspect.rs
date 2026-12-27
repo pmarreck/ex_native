@@ -12,7 +12,9 @@ mod keyword;
 mod records;
 mod stream;
 pub(super) use keyword::keyword_item;
-use records::{inspected_struct, iso_call, regex, version};
+pub(super) use records::{VERSION_LABELS, iso_call, iso_test, regex_modifiers, version_conditions};
+use records::{inspected_struct, regex, version};
+pub(super) use stream::{Printer, stream_functions, stream_hides_source, stream_source};
 pub(super) fn function(ty: Repr) -> String {
     match ty {
         Repr::Integer => "inspect_integer".into(),

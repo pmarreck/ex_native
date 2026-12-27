@@ -60,6 +60,46 @@ pub(in crate::emit) fn stream_functions(
     }
 }
 
+/// Whether the source that the stream shows is one that a stage of the library
+/// did not keep. Layouts do not tell the tags apart. With an amount of zero, a
+/// stage shows no source, or prints it as a value of its own.
+pub(in crate::emit) fn stream_hides_source(
+    ty: Type,
+    value: &str,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    let Some(StreamFields { source, stage }) = shapes.stream_fields(ty) else {
+        return "false".into();
+    };
+    let earlier = members(
+        source,
+        &format!("{value}.{SOURCE_FIELD}"),
+        representation,
+        &|ty, value| stream_hides_source(ty, value, representation),
+    );
+    let hides = members(stage, "(*stage)", representation, &|ty, value| {
+        let tagged = matches!(shapes.get(ty), Some(Shape::Tuple(fields))
+            if fields.first().is_some_and(|field| field.is_atom()));
+        if tagged {
+            format!("{value}.0 == \"delegated\"")
+        } else {
+            "false".into()
+        }
+    });
+    let here = format!("{value}.{STAGES_FIELD}.iter().any(|stage| {hides})");
+    let hidden = match (hides.as_str(), earlier.as_str()) {
+        ("false", _) => earlier,
+        (_, "false") => here,
+        _ => format!("{here} || {earlier}"),
+    };
+    let tags = [EMPTY_AT_ZERO, WHOLE_AT_ZERO];
+    match amount_is_zero(stage, value, &tags, representation) {
+        Some(zero) if hidden != "false" => format!("!{zero} && ({hidden})"),
+        _ => hidden,
+    }
+}
+
 /// The code that shows a value, and the one for an empty list.
 pub(in crate::emit) struct Printer<'a> {
     pub(in crate::emit) value: &'a dyn Fn(Type, &str) -> String,

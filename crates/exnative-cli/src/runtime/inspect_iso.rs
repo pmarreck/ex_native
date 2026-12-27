@@ -68,6 +68,23 @@ fn iso_datetime(
     text.push(if sigil { b']' } else { b'>' });
 }
 
+/// Whether these are parts of a time, so that it prints as Elixir prints it.
+fn iso_time_fits(parts: [Option<i64>; 5]) -> bool {
+    let limits = [23, 59, 59, 999_999, 6];
+    parts
+        .into_iter()
+        .zip(limits)
+        .all(|(part, limit)| part.is_some_and(|part| (0..=limit).contains(&part)))
+}
+
+/// Whether the offsets are whole minutes, and none for UTC.
+fn iso_offset_fits(zone: &[u8], offsets: [Option<i64>; 2]) -> bool {
+    let limit = if zone == b"Etc/UTC" { 0 } else { 86_400 };
+    offsets.into_iter().all(|offset| {
+        offset.is_some_and(|offset| offset % 60 == 0 && offset.abs() <= limit)
+    })
+}
+
 fn iso_datetime_parts(text: &mut Vec<u8>, date: [&impl std::fmt::Display; 3], time: [i64; 5]) {
     iso_date_part(text, date);
     text.push(b' ');
