@@ -27,6 +27,17 @@ impl BuiltinCall<'_> {
         }
     }
 
+    /// Whether the call, as the last one of a function, replaces its frame.
+    /// The erlang module defines these in Erlang, so that calling one is an
+    /// ordinary tail call. Others keep the frame of their caller.
+    pub fn replaces_caller(&self) -> bool {
+        match (self.module, self.function) {
+            ("erlang", "binary_to_integer" | "list_to_integer") => true,
+            ("erlang", "binary_to_existing_atom" | "binary_to_atom") => self.operands.len() == 1,
+            _ => false,
+        }
+    }
+
     pub fn argument_list(&self, lists: &ArgumentLists, shapes: &Shapes) -> Option<Type> {
         lists.get(&self.layouts(shapes)).copied()
     }

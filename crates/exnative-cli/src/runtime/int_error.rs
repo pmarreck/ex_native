@@ -161,6 +161,22 @@ struct BuiltinFrame {
     error_info_module: &'static str,
     error_info_cause: Option<&'static str>,
     arguments: Box<MatchExceptionTerm>,
+    /// Whether it took the place of the function at the origin, as a last call.
+    replaces_caller: bool,
+}
+
+impl SourceFailure {
+    fn origin_replaced(&self) -> bool {
+        self.builtin.as_ref().is_some_and(|builtin| builtin.replaces_caller)
+    }
+
+    /// The frames of the program, the innermost first.
+    #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
+    fn frames(&self) -> impl Iterator<Item = &SourceFrame> {
+        std::iter::once(&self.origin)
+            .skip(usize::from(self.origin_replaced()))
+            .chain(&self.callers)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -244,7 +260,8 @@ impl RuntimeError {
                 + 1
                 + usize::from(failure.builtin.is_some() || matches!(failure.cause, Self::MapLookup { map_get: true, .. }) /*exn:arithmetic frame*/)
                 < DEFAULT_BACKTRACE_DEPTH
-            && failure.callers.last().unwrap_or(&failure.origin) != &frame
+            && (failure.callers.last().unwrap_or(&failure.origin) != &frame
+                || (failure.callers.is_empty() && failure.origin_replaced()))
         {
             failure.callers.push(frame);
         }
@@ -569,7 +586,7 @@ impl RuntimeError {
                     "    {}:{}: {}",
                     failure.origin.file, failure.origin.line, function.formatted
                 );
-            } else {
+            } else if !failure.origin_replaced() {
                 report_source_frame(&failure.origin);
             }
             for frame in &failure.callers {

@@ -46,6 +46,9 @@ defmodule ProcessReports do
   def spawned_segment, do: ended(spawn(fn -> {:ok, segment("x", 5)} end))
   def spawned_arity, do: ended(spawn(fn -> outer(:arity) end))
   def root_library, do: root(:library)
+  # A conversion that is the last call replaces the frame of its caller.
+  def spawned_last, do: ended(spawn(fn -> {:ok, last_conversion("x")} end))
+  def root_last, do: {:ok, last_conversion("x")}
   def spawned_head, do: ended(spawn(fn -> outer(:head) end))
   def spawned_clause, do: ended(spawn(fn -> {:ok, zero(Map.keys(Map.new([{:id, 1}])))} end))
 
@@ -117,6 +120,7 @@ defmodule ProcessReports do
   def first_tail(kind), do: second_tail(kind)
   def second_tail(kind), do: inner(kind)
   def account(%Account{id: 2}, _), do: :two
+  def last_conversion(text), do: String.to_integer(text)
   def trimmed(text, pattern), do: String.trim(text, pattern)
   def segment(text, size), do: <<text::binary-size(size)>>
   def zero([]), do: 0

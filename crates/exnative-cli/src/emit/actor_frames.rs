@@ -90,6 +90,28 @@ pub(super) fn collect(
     (frames, native_arithmetic, float_multiply, blame)
 }
 
+/// The built-ins that replace the frame of the function they are in.
+pub(super) fn replaced_callers(program: &Program) -> Frames<'_> {
+    let mut frames = BTreeMap::new();
+    let selected = |expr: &TypedExpr, tail: bool| {
+        tail && expr
+            .kind
+            .builtin_call()
+            .is_some_and(|call| call.replaces_caller())
+    };
+    for function in program.functions.values() {
+        collect_calls(
+            &function.body,
+            &function.origin,
+            true,
+            &selected,
+            false,
+            &mut frames,
+        );
+    }
+    frames
+}
+
 fn reported_failures(program: &Program) -> (bool, bool) {
     let mut has_failure = false;
     let mut has_arithmetic = false;

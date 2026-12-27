@@ -222,6 +222,9 @@ struct Representation<'a> {
     actor_frames: &'a actor_frames::Frames<'a>,
     handlers: &'a certain_rescue::Handlers,
     keeps_process: bool,
+    /// The built-ins that are the last call of a function and leave no frame
+    /// of it.
+    replaced_callers: &'a actor_frames::Frames<'a>,
     client_frames: &'a actor_frames::Frames<'a>,
     compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
     /// The frontend's directory, whose files a frame names relative to it.
@@ -541,6 +544,7 @@ pub fn package(
     let handlers = certain_rescue::Handlers::collect(program);
     let (actor_frames, native_arithmetic, native_float_multiply, arithmetic_blame) =
         actor_frames::collect(program);
+    let replaced_callers = actor_frames::replaced_callers(program);
     let compiled_frame_files = program
         .functions
         .values()
@@ -730,6 +734,7 @@ pub fn package(
         warning_callers: warning_callers.as_ref(),
         native_float_multiply: &native_float_multiply,
         arithmetic_blame: &arithmetic_blame,
+        replaced_callers: &replaced_callers,
         optional_guard_bindings: None,
         parameters: &parameters,
     };
@@ -8501,7 +8506,7 @@ fn expression<'a>(
                         ("erlang", "is_map_key", "erl_erts_errors")
                     };
                     format!(
-                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
+                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, replaces_caller: false, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
                     )
                 } else {
                     error
@@ -11617,7 +11622,7 @@ fn located_builtin(
     let Some(arguments) =
         failures.and_then(|failures| call.argument_list(&failures.argument_lists, shapes))
     else {
-        return places_only(representation)
+        return (places_only(representation) && !replaces_caller(expression, representation))
             .then(|| located_error(error.into(), origin, &expression.span, representation));
     };
     let values = |arguments| {
@@ -11682,6 +11687,7 @@ fn located_bif_error_in(
             .expect("actor BIF arguments retained");
         let frame = source_frame(origin, &expression.span, representation);
         let values = values(arguments);
+        let replaces_caller = replaces_caller(expression, representation);
         // Only a call of the ets module binds the error to this name.
         let cause = if module == "ets" {
             "error.table_cause()"
@@ -11689,9 +11695,10 @@ fn located_bif_error_in(
             "None"
         };
         format!(
-            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
+            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, replaces_caller: {replaces_caller}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
         )
     } else if places_only(representation)
+        && !replaces_caller(expression, representation)
         && let Some(origin) = representation
             .actor_frames
             .get(&actor_frames::site(expression))
@@ -11700,6 +11707,12 @@ fn located_bif_error_in(
     } else {
         error
     }
+}
+
+/// Whether the built-in took the place of the function that calls it.
+fn replaces_caller(expression: &TypedExpr, representation: Representation<'_>) -> bool {
+    let site = actor_frames::site(expression);
+    representation.replaced_callers.contains_key(&site)
 }
 
 /// The place of this expression, if the report needs it for an error that a
