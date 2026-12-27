@@ -150,6 +150,14 @@ struct SourceFailure {
     /// places are for reports and exit reasons, not for a handler.
     #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
     partial: bool,
+    /// Whether an error that was raised again came with error_info in the
+    /// first frame, which its stack keeps.
+    #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
+    error_info: bool,
+    /// The frames of Elixir's library before the origin.
+    library: &'static [SourceFrame],
+    /// Whether the call was the last one of the origin and took its place.
+    origin_replaced: bool,
     #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
     origin_arguments: Option<Box<MatchExceptionTerm>>,
     #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
@@ -165,20 +173,23 @@ struct BuiltinFrame {
     error_info_module: &'static str,
     error_info_cause: Option<&'static str>,
     arguments: Box<MatchExceptionTerm>,
-    /// Whether it took the place of the function at the origin, as a last call.
-    replaces_caller: bool,
 }
 
 impl SourceFailure {
-    fn origin_replaced(&self) -> bool {
-        self.builtin.as_ref().is_some_and(|builtin| builtin.replaces_caller)
+    /// Another error with the stack of this one.
+    #[allow(dead_code, reason = "only programs that raise an error again use it")]
+    fn raised_again(mut self, cause: RuntimeError) -> Self {
+        self.error_info |= !self.partial && self.cause.has_exception_info();
+        self.cause = cause;
+        self
     }
 
-    /// The frames of the program, the innermost first.
+    /// The frames after that of a built-in, the innermost first.
     #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
     fn frames(&self) -> impl Iterator<Item = &SourceFrame> {
-        std::iter::once(&self.origin)
-            .skip(usize::from(self.origin_replaced()))
+        self.library
+            .iter()
+            .chain(std::iter::once(&self.origin).skip(usize::from(self.origin_replaced)))
             .chain(&self.callers)
     }
 }
@@ -252,21 +263,56 @@ impl RuntimeError {
             cause: self,
             origin,
             partial: true,
+            error_info: false,
+            library: &[],
+            origin_replaced: false,
             origin_arguments: None,
             builtin: None,
             callers: Vec::new(),
         }))
     }
 
+    /// Gives the error of a library function its frames and the place of the
+    /// call. The library raises its other errors, such as a missing clause,
+    /// from other places.
+    #[allow(dead_code, reason = "only a program that calls such a function uses it")]
+    fn placed_library(
+        self,
+        library: &'static [SourceFrame],
+        origin: SourceFrame,
+        origin_replaced: bool,
+    ) -> Self {
+        let known = matches!(
+            self,
+            Self::RaisedArgument(_)
+                | Self::EmptyEnumeration
+                | Self::RegexCompile(..)
+                | Self::RegexPattern(..)
+                | Self::RegexLimit(..)
+        );
+        match self.placed(origin) {
+            Self::Source(mut failure) if failure.partial => {
+                failure.origin_replaced = origin_replaced;
+                if known {
+                    failure.partial = false;
+                    failure.library = library;
+                }
+                Self::Source(failure)
+            }
+            error => error,
+        }
+    }
+
     fn with_source_frame(mut self, frame: SourceFrame) -> Self {
         /*exn:callers alone*/
         if let Self::Source(failure) = &mut self
             && failure.callers.len()
-                + 1
+                + failure.library.len()
+                + usize::from(!failure.origin_replaced)
                 + usize::from(failure.builtin.is_some() || matches!(failure.cause, Self::MapLookup { map_get: true, .. }) /*exn:arithmetic frame*/)
                 < DEFAULT_BACKTRACE_DEPTH
             && (failure.callers.last().unwrap_or(&failure.origin) != &frame
-                || (failure.callers.is_empty() && failure.origin_replaced()))
+                || (failure.callers.is_empty() && failure.origin_replaced))
         {
             failure.callers.push(frame);
         }
@@ -430,7 +476,7 @@ impl RuntimeError {
 
     fn has_exception_info(&self) -> bool {
         match self {
-            Self::Raised(_) => true,
+            Self::Raised(_) | Self::EmptyEnumeration => true,
             Self::KeyStruct(error) => error.error_info,
             Self::Exception(error) => error.error_info,
             _ => false,
@@ -591,7 +637,7 @@ impl RuntimeError {
                     "    {}:{}: {}",
                     failure.origin.file, failure.origin.line, function.formatted
                 );
-            } else if !failure.origin_replaced() {
+            } else if !failure.origin_replaced {
                 report_source_frame(&failure.origin);
             }
             for frame in &failure.callers {

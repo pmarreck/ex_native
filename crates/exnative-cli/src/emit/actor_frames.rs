@@ -50,11 +50,11 @@ pub(super) fn collect(
     let all_failures = !native || program.actor_failures.is_some();
     if all_failures || reported_frames || native_float_frames {
         // The report of an uncaught error names its place and its callers.
-        let selected = |expr: &TypedExpr, tail: bool| {
+        let selected = |expr: &TypedExpr, _: bool| {
             reported_failure(expr)
                 || (native && actor_division_name(&expr.kind).is_some())
                 || (all_failures && actor_failure(expr))
-                || (!native && placed_failure(expr, tail))
+                || (all_failures && placed_failure(expr))
         };
         for function in program.functions.values() {
             let callers = !native_float_frames || function.origin_verified;
@@ -90,14 +90,17 @@ pub(super) fn collect(
     (frames, native_arithmetic, float_multiply, blame)
 }
 
-/// The built-ins that replace the frame of the function they are in.
+/// The calls that replace the frame of the function they are in.
 pub(super) fn replaced_callers(program: &Program) -> Frames<'_> {
     let mut frames = BTreeMap::new();
     let selected = |expr: &TypedExpr, tail: bool| {
-        tail && expr
-            .kind
-            .builtin_call()
-            .is_some_and(|call| call.replaces_caller())
+        let library = || matches!(failure_site(expr), FailureSite::Call);
+        let builtin = || {
+            expr.kind
+                .builtin_call()
+                .is_some_and(|call| call.replaces_caller())
+        };
+        tail && (library() || builtin())
     };
     for function in program.functions.values() {
         collect_calls(
@@ -199,12 +202,11 @@ fn collect_calls<'a>(
     }
 }
 
-fn placed_failure(expression: &TypedExpr, tail: bool) -> bool {
-    match failure_site(expression) {
-        FailureSite::Place => true,
-        FailureSite::Call => !tail,
-        _ => false,
-    }
+fn placed_failure(expression: &TypedExpr) -> bool {
+    matches!(
+        failure_site(expression),
+        FailureSite::Place | FailureSite::Call
+    )
 }
 
 fn actor_failure(expression: &TypedExpr) -> bool {

@@ -35,6 +35,7 @@ mod inet_text;
 mod inspect;
 mod iodata;
 mod layout;
+mod library_frames;
 mod list_myers;
 mod local_nodes;
 mod loop_label;
@@ -4432,7 +4433,7 @@ fn expression<'a>(
                     .expect("source error arguments retained");
                 let frame = source_frame(origin, &expr.span, representation);
                 format!(
-                    "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, partial: false, origin_arguments: Some(Box::new(MatchExceptionTerm::V{member}(_source_arguments))), builtin: None, callers: Vec::new() }}))"
+                    "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, partial: false, error_info: false, library: &[], origin_replaced: false, origin_arguments: Some(Box::new(MatchExceptionTerm::V{member}(_source_arguments))), builtin: None, callers: Vec::new() }}))"
                 )
             } else {
                 error
@@ -8510,7 +8511,7 @@ fn expression<'a>(
                         ("erlang", "is_map_key", "erl_erts_errors")
                     };
                     format!(
-                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, partial: false, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, replaces_caller: false, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
+                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, partial: false, error_info: false, library: &[], origin_replaced: false, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
                     )
                 } else {
                     error
@@ -8853,8 +8854,7 @@ fn expression<'a>(
                         ListEnd::First => "first",
                         ListEnd::Last => "last",
                     };
-                    let place = place_frame(expr, representation)
-                        .map_or_else(String::new, |frame| format!(".placed({frame})"));
+                    let place = placed(expr, representation).unwrap_or_default();
                     format!(
                         "return Err(RuntimeError::RaisedArgument(b\"attempted to get the {item} element of an empty list\".to_vec()){place})"
                     )
@@ -11553,7 +11553,7 @@ fn located_error(
 ) -> String {
     let origin = source_frame(origin, span, representation);
     format!(
-        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, partial: false, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
+        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, partial: false, error_info: false, library: &[], origin_replaced: false, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
     )
 }
 
@@ -11711,7 +11711,7 @@ fn located_bif_error_in(
             "None"
         };
         format!(
-            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, partial: false, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, replaces_caller: {replaces_caller}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
+            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, partial: false, error_info: false, library: &[], origin_replaced: {replaces_caller}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
         )
     } else if representation.reports_places
         && !replaces_caller(expression, representation)
@@ -11725,25 +11725,32 @@ fn located_bif_error_in(
     }
 }
 
-/// Whether the built-in took the place of the function that calls it.
+/// Whether the call took the place of the function that it is in.
 fn replaces_caller(expression: &TypedExpr, representation: Representation<'_>) -> bool {
     let site = actor_frames::site(expression);
     representation.replaced_callers.contains_key(&site)
 }
 
-/// The place of this expression, if the report needs it for an error that a
-/// handler which reads the stack must not see.
-fn place_frame(expression: &TypedExpr, representation: Representation<'_>) -> Option<String> {
+/// The call that gives an error the place of this expression. Without the
+/// frames of its library or built-in function, only reports and exit reasons
+/// use the place.
+fn placed(expression: &TypedExpr, representation: Representation<'_>) -> Option<String> {
     let origin = representation
         .actor_frames
-        .get(&actor_frames::site(expression))
-        .filter(|_| representation.reports_places)?;
-    Some(source_frame(origin, &expression.span, representation))
+        .get(&actor_frames::site(expression))?;
+    let frame = source_frame(origin, &expression.span, representation);
+    if let Some(library) = library_frames::slice(&expression.kind) {
+        let replaced = replaces_caller(expression, representation);
+        return Some(format!(".placed_library({library}, {frame}, {replaced})"));
+    }
+    representation
+        .reports_places
+        .then(|| format!(".placed({frame})"))
 }
 
 fn place_error(expression: &TypedExpr, representation: Representation<'_>) -> Option<String> {
-    let frame = place_frame(expression, representation)?;
-    Some(format!(".map_err(|error| error.placed({frame}))"))
+    let placed = placed(expression, representation)?;
+    Some(format!(".map_err(|error| error{placed})"))
 }
 
 /// Gives the errors of an open block from `start` on the place of the
@@ -12112,12 +12119,11 @@ fn emit_actor_failures(
             ));
         }
     }
-    // Elixir's stack has the frames of its library first. They are not here.
     for (&exception, layout) in &failures.library {
         let (pattern, value) = library_value(exception, "failure.cause");
         let payload = representation.rust_type(layout.payload);
         let reason = shapes.convert("reason", layout.reason, target);
-        writeln!(rust, "        {pattern} => {{ let exception: {payload} = {value}; let reason = crate::ExnShared::new((exception, raised_stack(failure, false, None))); {reason} }},").unwrap();
+        writeln!(rust, "        {pattern} => {{ let exception: {payload} = {value}; let reason = crate::ExnShared::new((exception, raised_stack(failure, !failure.partial && failure.cause.has_exception_info(), None))); {reason} }},").unwrap();
         let (pattern, value) = library_value(exception, "error");
         unplaced.push_str(&without_frames(pattern, &value, layout));
     }

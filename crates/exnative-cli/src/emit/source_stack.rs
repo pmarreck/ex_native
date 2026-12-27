@@ -129,7 +129,7 @@ pub(super) fn emit(
                   source_argument: &str| {
         let stack = representation.rust_type(ty);
         format!(
-            "fn {name}(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in failure.frames(){callers}.enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}\n"
+            "fn {name}(failure: &SourceFailure, exception_info: bool, stop_before: Option<&str>) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in failure.frames(){callers}.enumerate() {{\n        if stop_before == Some(origin.module) {{ break; }}\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && (exception_info || failure.error_info) {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}\n"
         )
     };
     rust.push_str(&frames(
@@ -164,7 +164,7 @@ pub(super) fn raised(
     use crate::analysis::RaiseOrigin;
     match origin {
         Some(RaiseOrigin::Caught) => format!(
-            "{{ let RuntimeError::Source(mut failure) = _try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; failure.cause = {error}; RuntimeError::Source(failure) }}"
+            "{{ let RuntimeError::Source(failure) = _try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; RuntimeError::Source(Box::new(failure.raised_again({error}))) }}"
         ),
         Some(RaiseOrigin::Call(source)) => {
             super::sourced_error(error, Some(source), span, representation)
