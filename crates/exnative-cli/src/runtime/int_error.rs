@@ -266,6 +266,7 @@ impl RuntimeError {
 
     // Both catch :error and rescue ErlangError inspect the original
     // reason. The normalized exception class alone loses that distinction.
+    // The match names every error: one without a reason passes a catch.
     fn raw_atom_reason(&self) -> Option<&'static str> {
         Some(match self.source_error() {
             Self::ErlangAtom { reason, .. } => reason,
@@ -278,11 +279,35 @@ impl RuntimeError {
             | Self::TupleElementIndex(..) | Self::BifArgument(_) | Self::ComputedBifArgument(_) | Self::InvalidModule(..)
             | Self::BitSizeType | Self::TupleSizeType | Self::InvalidBinaryPart | Self::ArgumentRange(_)
             | Self::NonbinaryArgument | Self::BinaryPartTypeAndPosition
-            | Self::NonemptyList | Self::InvalidListLength | Self::InvalidChardata => "badarg",
+            | Self::NonemptyList | Self::InvalidListLength | Self::InvalidChardata
+            | Self::InvalidIntegerText | Self::InvalidRadix | Self::BinaryCopyCount
+            | Self::BitConstruction(..) | Self::InvalidBoolean | Self::RegexOptions
+            | Self::SocketArgument | Self::ProcessArgument(_) | Self::ProcessRegistration(..)
+            | Self::InvalidTrapExit => "badarg",
             Self::FunctionClause(_) | Self::SourceFunctionClause(..)
             | Self::TypedFunctionClause { .. } => "function_clause",
             Self::UndefinedMfa { .. } => "undef",
-            _ => return None,
+            Self::Source(failure) => return failure.cause.raw_atom_reason(),
+            // The reason is a term, and has_raw_erlang_reason knows it.
+            Self::BadArgumentValue(..) | Self::CaseClause(_) | Self::BadFunction(_)
+            | Self::BadArity(_) | Self::Key(_) | Self::MapKey { .. } | Self::MapLookup { .. }
+            | Self::BadMap(_) | Self::Match(_) | Self::WithClause(_) | Self::TryClause(_)
+            | Self::TypedMatchException { .. } | Self::BadBoolean(..) | Self::TypedBadBoolean(..)
+            | Self::Erlang(_) | Self::TypedErlang(_)
+            // The reason is an exception.
+            | Self::RaisedArgument(_) | Self::ExplicitArgument(_) | Self::Raised(_)
+            | Self::ExplicitRuntime(_) | Self::KeyStruct(_) | Self::Exception(_)
+            | Self::EmptyTrimPattern | Self::RegexLimit(..) | Self::RegexCompile(..)
+            | Self::RegexPattern(..) | Self::EmptyEnumeration | Self::EnumerableAtom(_)
+            | Self::UnicodeConversion { .. }
+            // Not an error of Elixir.
+            | Self::ZeroWidthGenerator | Self::ForeignArgument(..) | Self::ForeignCallbackResult(_)
+            | Self::ForeignCallbackThread | Self::ForeignCallbackReentered | Self::Io(_)
+            | Self::UnsupportedEtsMatchExpression | Self::UnsupportedActorOption(_)
+            | Self::UnsupportedRuntimeInformation | Self::UnsupportedStacktrace
+            | Self::UnsupportedUnicodeEncoding(_) | Self::IntegerInvariant
+            | Self::AtomWordInvariant | Self::Thrown(_) | Self::Exited(_)
+            | Self::ActorPanicked | Self::ActorTerminated(_) => return None,
         })
     }
 

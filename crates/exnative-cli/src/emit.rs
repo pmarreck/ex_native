@@ -3939,7 +3939,7 @@ fn parse_integer_optional_binary(text: Option<&[u8]>, base: {integer}) -> Result
         (Some(text), Ok(radix)) => parse_integer_digits(text, radix),
         (Some(_), Err(error)) => Err(error),
         (None, Ok(_)) => Err(RuntimeError::NonbinaryArgument),
-        (None, Err(_)) => Err(RuntimeError::RaisedArgument(b"errors were found at the given arguments:\n\n  * 1st argument: not a binary\n  * 2nd argument: not an integer in the range 2 through 36\n".to_vec())),
+        (None, Err(_)) => Err(RuntimeError::ComputedBifArgument(b"  * 1st argument: not a binary\n  * 2nd argument: not an integer in the range 2 through 36\n".to_vec())),
     }}
 }}
 
@@ -3981,14 +3981,14 @@ fn format_integer_arguments(value: Option<{integer}>, base: Option<{integer}>) -
     let (value, radix) = match (value, radix) {{
         (Some(value), Some(radix)) => (value, radix),
         (value, radix) => {{
-            let mut message = String::from("errors were found at the given arguments:\n\n");
+            let mut message = String::new();
             if value.is_none() {{
                 message.push_str("  * 1st argument: not an integer\n");
             }}
             if radix.is_none() {{
                 message.push_str("  * 2nd argument: not an integer in the range 2 through 36\n");
             }}
-            return Err(RuntimeError::RaisedArgument(message.into_bytes()));
+            return Err(RuntimeError::ComputedBifArgument(message.into_bytes()));
         }}
     }};
     Ok({render})
@@ -6648,7 +6648,7 @@ fn expression<'a>(
                 write!(rust, "{input:?} => ").unwrap();
                 match atom_words::atoms(input) {
                     Ok(words) => write!(rust, "List::from_array({words:?}), ").unwrap(),
-                    Err(WordError::InvalidEncoding) => rust.push_str("return Err(RuntimeError::RaisedArgument(b\"errors were found at the given arguments:\\n\\n  * 1st argument: invalid UTF8 encoding\\n\".to_vec())), "),
+                    Err(WordError::InvalidEncoding) => rust.push_str("return Err(RuntimeError::ComputedBifArgument(b\"  * 1st argument: invalid UTF8 encoding\\n\".to_vec())), "),
                     Err(WordError::LongAtom) => rust.push_str("return Err(RuntimeError::SystemLimit), "),
                 }
             }
