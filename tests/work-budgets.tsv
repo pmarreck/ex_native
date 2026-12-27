@@ -339,6 +339,8 @@ bit-segments	instructions	2687171181	2687955558	elixir -r m5/regex.ex -e NativeR
 bit-segments	instructions	68157	73792	exnative-application-0.0.0 ??(
 bit-segments	instructions	2802889895	2803887388	elixir -r m5/regex.ex -e NativeRegexFixture.limits() --
 bit-segments	instructions	334142	335490	exnative-application-0.0.0
+bit-segments	instructions	2348937478	2349208161	elixir -r m5/regex-stacks.ex -e NativeRegexStacks.main() --
+bit-segments	instructions	1859597	2650932	exnative-application-0.0.0
 bit-segments	instructions	2688495102	2688124734	elixir -r m5/regex.ex -e NativeRegexFixture.bytes_only() --
 bit-segments	instructions	9604	9591	exnative-application-0.0.0
 bit-segments	instructions	6386129	6386113	readelf -d exnative-application-0.0.0

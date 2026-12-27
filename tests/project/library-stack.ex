@@ -79,8 +79,8 @@ defmodule LibraryStack do
   defp show([]), do: IO.puts("end")
   defp show([{LibraryStack, :handled, 0, _} | _]), do: IO.puts("end")
 
-  defp show([{module, name, arity, location} | rest]) do
-    IO.inspect({module, name, arity, Keyword.get(location, :line), length(location)})
+  defp show([frame | rest]) do
+    IO.inspect(frame)
     show(rest)
   end
 

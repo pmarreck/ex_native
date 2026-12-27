@@ -8523,6 +8523,7 @@
         regex-dynamic-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_dynamic_compile/0" { pcre2 = regexPcre2.out; };
         regex-dynamic-result = applicationWith bitFixtures "regex" "NativeRegexFixture.compile_result/0" { pcre2 = regexPcre2.out; };
         regex-limits = applicationWith bitFixtures "regex" "NativeRegexFixture.limits/0" { pcre2 = regexPcre2.out; };
+        regex-stacks = applicationWith bitFixtures "regex-stacks" "NativeRegexStacks.main/0" { pcre2 = regexPcre2.out; };
         regex-dynamic-floats = applicationWith bitFixtures "float-text" "NativeFloatText.regex/0" {
           pcre2 = regexPcre2.out;
           ryu = floatShort;

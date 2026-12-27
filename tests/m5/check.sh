@@ -380,6 +380,9 @@ printf -v limits '%s\n' false "$matching" "$depth" "$matching" "$matching" "$mat
     "$matching" system_limit 0 0 2
 check regex-limits regex NativeRegexFixture.limits "$limits"
 expect_bytes "$stderr" ''
+pair 0 regex-stacks regex-stacks NativeRegexStacks.main
+expect_bytes "$stderr" ''
+[[ $(grep -c '"lib/regex.ex"' "$stdout") == 27 ]] || die 'unexpected library frames of regex errors'
 check binary-search regex NativeRegexFixture.bytes_only $'true\n'
 evidence=$(artifact binary-search evidence) || exit
 if grep -Fq pcre2_compile_8 "$evidence/main.rs"; then die 'binary search included PCRE2'; fi
@@ -524,6 +527,7 @@ while IFS= read -r app; do
         def prefix($prefix): $name | startswith($prefix);
         def flag($cap): .capabilities | has($cap);
         (oneof(["float-text", "regex-dynamic-floats"])) as $float |
+        (oneof(["regex-limits", "regex-stacks"])) as $regex_errors |
         ([if oneof(["binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction",
               "bit-population", "encoding", "grapheme-big", "grapheme-clip", "binary-part-errors",
               "regex-options-invalid", "regex-dynamic-values", "float-text"]) then "ibig" else empty end,
@@ -535,14 +539,14 @@ while IFS= read -r app; do
         flag("float-formatting") == $float and
         flag("unicode-grapheme") == prefix("grapheme") and
         flag("regex") == prefix("regex") and
-        flag("regex-captures") == (prefix("regex-captures") or prefix("regex-options") or $name == "regex-limits") and
-        flag("regex-run-options") == (prefix("regex-options") or $name == "regex-limits") and
-        flag("regex-compile") == (prefix("regex-dynamic") or prefix("regex-replace")) and
-        flag("regex-replace") == (prefix("regex-replace") or $name == "regex-limits") and
-        flag("regex-replace-callback") == ($name == "regex-replace-callback") and
+        flag("regex-captures") == (prefix("regex-captures") or prefix("regex-options") or $regex_errors) and
+        flag("regex-run-options") == (prefix("regex-options") or $regex_errors) and
+        flag("regex-compile") == (prefix("regex-dynamic") or prefix("regex-replace") or $name == "regex-stacks") and
+        flag("regex-replace") == (prefix("regex-replace") or $regex_errors) and
+        flag("regex-replace-callback") == oneof(["regex-replace-callback", "regex-stacks"]) and
         flag("binary-part") == (prefix("binary-part") or oneof(["grapheme-clip", "construction"])) and
         flag("bit-segments") == (
-            oneof(["regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback"]) or
+            oneof(["regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback", "regex-stacks"]) or
             ((oneof(["invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors",
                      "trim-empty-pattern"]) | not) and (prefix("chardata") | not) and (prefix("regex") | not))) and
         flag("binary-slices") == oneof(["binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes",
@@ -553,7 +557,7 @@ while IFS= read -r app; do
         flag("decoded-bit-segments") == oneof(["decoded-segments", "float-text"]) and
         flag("bit-construction") == (
             oneof(["binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats",
-                "regex-replace-callback", "pinned-prefixes", "word-sigil", "word-sigil-charlists",
+                "regex-replace-callback", "regex-stacks", "pinned-prefixes", "word-sigil", "word-sigil-charlists",
                 "trim-edges", "float-text", "bit-population", "bit-bindings", "bit-construction-order",
                 "binary-part-buffer"]) or
             prefix("construction") or prefix("encoding")) and

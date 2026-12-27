@@ -385,6 +385,7 @@ m5/population.ex Elixir.NativePopulationFold
 m5/raw-bytes.ex Elixir.NativeRawBytes
 m5/regex-replace.ex Elixir.NativeRegexReplace
 m5/regex-replace.ex Elixir.RPNForthThing
+m5/regex-stacks.ex Elixir.NativeRegexStacks
 m5/regex.ex Elixir.NativeInterpolationLabel
 m5/regex.ex Elixir.NativeInterpolationMissing
 m5/regex.ex Elixir.NativeRegexFixture
