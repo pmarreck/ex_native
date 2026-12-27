@@ -5620,7 +5620,8 @@ fn expression<'a>(
                 };
                 if call.scans_all() {
                     if matches!(run.capture, RegexCapture::None) {
-                        write!(rust, "; {program}.scan_subject({subject}.as_bytes(), {offset}, |_| Ok(()))?; List::from_array([]) }}").unwrap();
+                        let list = empty_list(expr.ty, representation);
+                        write!(rust, "; {program}.scan_subject({subject}.as_bytes(), {offset}, |_| Ok(()))?; {list} }}").unwrap();
                     } else {
                         let captures =
                             regex_capture_result(run, program, subject, representation.bigint);
@@ -7913,7 +7914,10 @@ fn expression<'a>(
                     list_iteration(rust, left.ty, left_domain, shapes);
                     rust.push_str(".collect(); List::from_values(_items.into_iter()) }");
                 }
-                (None, _) => rust.push_str("; let _ = (_source, _right); List::from_array([]) }"),
+                (None, _) => {
+                    let list = empty_list(expr.ty, representation);
+                    write!(rust, "; let _ = (_source, _right); {list} }}").unwrap();
+                }
             }
         }
         ExprKind::ListMyers { .. } => {
@@ -7944,7 +7948,8 @@ fn expression<'a>(
                 list_iteration(rust, value.ty, domain, representation.shapes);
                 write!(rust, " {{ if _items.last().is_none_or(|previous| !{compare}(previous, &item)) {{ _items.push(item); }} }} List::from_values(_items.into_iter()) }}").unwrap();
             } else {
-                rust.push_str("; List::from_array([]) }");
+                let list = empty_list(expr.ty, representation);
+                write!(rust, "; let _ = _source; {list} }}").unwrap();
             }
         }
         ExprKind::ListPredicate {
@@ -10645,6 +10650,11 @@ fn append_tail(source: Type, layout: Type, result: Type, shapes: &Shapes) -> Str
         list_prepend("_right", source, layout, shapes)
     };
     shapes.convert(&appended, layout, result)
+}
+
+/// An empty list with its type, which its use need not tell.
+fn empty_list(ty: Type, representation: Representation<'_>) -> String {
+    format!("<{}>::from_array([])", representation.rust_type(ty))
 }
 
 fn list_wrap(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {

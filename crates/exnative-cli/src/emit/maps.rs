@@ -4,7 +4,7 @@
 
 use super::equality::map_key_call;
 use super::{
-    Mapping, Representation, actor_frames, case, exception, expression, list_element,
+    Mapping, Representation, actor_frames, case, empty_list, exception, expression, list_element,
     list_iteration, located_bif_error, map_keys, match_term_error, needs_clone, owned,
     reported_error,
 };
@@ -203,7 +203,8 @@ pub(super) fn maps<'a>(
     match operation {
         MapsOperation::List(part) => {
             let Some(element) = shapes.list_element(expr.ty).flatten() else {
-                rust.push_str("let _ = _map; List::from_array([]) }");
+                let list = empty_list(expr.ty, representation);
+                write!(rust, "let _ = _map; {list} }}").unwrap();
                 return;
             };
             let members = shapes.alternatives(&operands[0].ty);

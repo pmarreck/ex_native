@@ -1347,6 +1347,8 @@
         "failing-calls-actor ${./tests/project/failing-calls.ex} actor FailingCalls.run"
         "catch-library-exception-native ${./tests/project/catch-library-exception.ex} native CatchLibraryException.run"
         "catch-library-exception-actor ${./tests/project/catch-library-exception.ex} actor CatchLibraryException.run"
+        "empty-keys-native ${./tests/project/empty-keys.ex} native EmptyKeys.run"
+        "empty-keys-actor ${./tests/project/empty-keys.ex} actor EmptyKeys.run"
         "catch-bad-argument-native ${./tests/project/catch-bad-argument.ex} native CatchBadArgument.run"
         "catch-bad-argument-actor ${./tests/project/catch-bad-argument.ex} actor CatchBadArgument.run"
         "raise-in-process ${./tests/project/raise-in-process.ex} actor RaiseInProcess.run"
