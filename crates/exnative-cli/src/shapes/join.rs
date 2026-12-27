@@ -300,3 +300,42 @@ impl Shapes {
         )]))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::Shapes;
+    use crate::analysis::Type;
+
+    /// The start value and the function of a stream are written as a tuple.
+    #[test]
+    fn a_stream_does_not_take_its_start_for_a_tag() {
+        let mut shapes = Shapes::default();
+        let start = shapes.atom("nil");
+        let next = shapes.atom("next");
+        for stream in [
+            shapes.stream_unfold(start, next),
+            shapes.stream_iterate(start, next),
+        ] {
+            let tagged = shapes.union_with_tags([(stream, Some("nil")), (Type::Integer, None)]);
+            assert!(!shapes.tuple_tags_covered(tagged, stream, &["nil"]));
+            let plain = shapes.union([stream, Type::Integer]);
+            assert_eq!(tagged.canonical_key(), plain.canonical_key());
+        }
+    }
+
+    #[test]
+    fn a_tuple_takes_the_tag_of_its_expression() {
+        let mut shapes = Shapes::default();
+        let tuple = shapes.tuple(vec![Type::ATOM, Type::Integer]);
+        let tagged = shapes.union_with_tags([(tuple, Some("ok")), (Type::Integer, None)]);
+        assert!(shapes.tuple_tags_covered(tagged, tuple, &["ok"]));
+        assert!(!shapes.tuple_tags_covered(tagged, tuple, &["error"]));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "only a tuple has a tag")]
+    fn nothing_else_takes_a_tag() {
+        Shapes::default().union_with_tags([(Type::Integer, Some("ok"))]);
+    }
+}

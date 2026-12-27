@@ -1172,9 +1172,16 @@ impl Shapes {
                 _ => ty,
             };
             for &member in self.alternatives(&ty) {
-                let tags = if let Some(tag) = explicit_tag {
+                // A stream is written as a tuple of its start value and its
+                // function, but it is none.
+                let stream = matches!(
+                    self.get(member),
+                    Some(Shape::StreamIterate { .. } | Shape::StreamUnfold { .. })
+                );
+                let tags = if let Some(tag) = explicit_tag.filter(|_| !stream) {
                     debug_assert!(
-                        matches!(self.get(member), Some(Shape::Tuple(fields)) if fields.first().is_some_and(|field| field.is_atom()))
+                        matches!(self.get(member), Some(Shape::Tuple(fields)) if fields.first().is_some_and(|field| field.is_atom())),
+                        "only a tuple has a tag"
                     );
                     Some(BTreeSet::from([tag.to_owned()]))
                 } else {
