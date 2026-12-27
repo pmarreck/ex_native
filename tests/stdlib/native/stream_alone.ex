@@ -159,3 +159,31 @@ defmodule StreamAlone.Case22 do
     IO.inspect(map_size(Map.new(stream, fn n -> {n, n} end)))
   end
 end
+
+defmodule StreamAlone.Case23 do
+  def main do
+    stream = Stream.map([1, 2, 3], fn n -> n end)
+    IO.inspect(Enum.fetch(stream, 1))
+  end
+end
+
+defmodule StreamAlone.Case24 do
+  def main do
+    stream = Stream.map([1, 2, 3], fn n -> n end)
+    IO.inspect(Enum.fetch(stream, -1))
+  end
+end
+
+defmodule StreamAlone.Case25 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.fetch(stream, 1))
+  end
+end
+
+defmodule StreamAlone.Case26 do
+  def main do
+    stream = Stream.map([1, 2, 3], fn n -> n end)
+    IO.inspect(Enum.find_index(stream, fn n -> n == 2 end))
+  end
+end

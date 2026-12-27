@@ -85,6 +85,7 @@ pub(super) fn consumer(adapter: Adapter) -> Option<&'static str> {
         Adapter::Iterate(Iteration::EnumFilter) => "filter",
         Adapter::Iterate(Iteration::EnumFlatMap) => "flat_map",
         Adapter::ListPredicate(ListPredicate::SplitWith) => "split_with",
+        Adapter::ListPredicate(ListPredicate::FindIndex) => "find_index",
         Adapter::ListDedup => "dedup",
         Adapter::ListSequence(ListOperation::Uniq) => "uniq",
         Adapter::ListSequence(ListOperation::Reverse) => "reverse",

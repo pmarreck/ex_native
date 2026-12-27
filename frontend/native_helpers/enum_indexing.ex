@@ -10,7 +10,7 @@ defmodule ExNative.Native.EnumIndexing do
     end
   end
 
-  defp fetch(enumerable, index) when is_integer(index) do
+  def fetch(enumerable, index) when is_integer(index) do
     case slice_count(enumerable, index, 1, :strict) do
       [] -> :error
       [value] -> {:ok, value}

@@ -56,8 +56,10 @@ fn a_call_of_stream_selects_the_readers_of_enum() {
     ] {
         let mut refs = References::default();
         request(&mut refs, module, name, arity);
-        let selected = refs.helpers.contains(&Helper::Finite);
-        assert_eq!(selected, expected, "{module}.{name}/{arity}");
+        for helper in [Helper::Finite, Helper::Indexing] {
+            let selected = refs.helpers.contains(&helper);
+            assert_eq!(selected, expected, "{module}.{name}/{arity}");
+        }
     }
 }
 

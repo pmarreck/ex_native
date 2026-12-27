@@ -61,6 +61,18 @@ defmodule ExNative.Native.EnumFinite do
     {:lists.reverse(kept), :lists.reverse(others)}
   end
 
+  def find_index(enumerable, predicate) do
+    {found, _position} = EnumConsumers.reduce_while(enumerable, {nil, 0}, fn item, {_none, position} ->
+      case predicate.(item) do
+        false -> {:cont, {nil, position + 1}}
+        nil -> {:cont, {nil, position + 1}}
+        _ -> {:halt, {position, position}}
+      end
+    end)
+
+    found
+  end
+
   def flat_map(enumerable, mapper) do
     :lists.reverse(reduce(enumerable, [], fn item, reversed -> prepend(mapper.(item), reversed) end))
   end

@@ -1317,6 +1317,8 @@
         changed "$file" missing-arity.ex
       '';
       projectSourceArgs = [
+        "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"
+        "stream-without-enum-actor ${./tests/stdlib/native/stream_without_enum.ex} actor StreamWithoutEnum.main"
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
         "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
         "app-defaults-native ${./tests/project/application-defaults.ex} native AppClient.run"
@@ -6755,6 +6757,8 @@
         stream_lists_actor = withOptions "actor" "stream_lists" "StreamListsContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
         stream_joins = withOptions "native" "stream_joins" "StreamJoinsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         stream_joins_actor = withOptions "actor" "stream_joins" "StreamJoinsContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
+        stream_positions = withOptions "native" "stream_positions" "StreamPositionsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        stream_positions_actor = withOptions "actor" "stream_positions" "StreamPositionsContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
         stream_reduce = native "stream_reduce" "StreamReduceContract.main/0" bigintVendor;
         stream_reduce_actor = withOptions "actor" "stream_reduce" "StreamReduceContract.main/0" { actorVendor = actorBigintVendor; };
         stream_sources = native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
@@ -7026,13 +7030,19 @@
         ${stdlibNativeApplications.stream_joins_actor} > stream-joins-actor.out
         diff -u stream-joins-beam.out stream-joins-actor.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_joins.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_positions.ex} -e 'StreamPositionsContract.main()' > stream-positions-beam.out
+        ${stdlibNativeApplications.stream_positions} > stream-positions-native.out
+        diff -u stream-positions-beam.out stream-positions-native.out
+        ${stdlibNativeApplications.stream_positions_actor} > stream-positions-actor.out
+        diff -u stream-positions-beam.out stream-positions-actor.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_positions.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/stream_reduce.ex} -e 'StreamReduceContract.main()' > stream-reduce-beam.out
         ${stdlibNativeApplications.stream_reduce} > stream-reduce-native.out
         diff -u stream-reduce-beam.out stream-reduce-native.out
         ${stdlibNativeApplications.stream_reduce_actor} > stream-reduce-actor.out
         diff -u stream-reduce-beam.out stream-reduce-actor.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_reduce.src}/reachability.json > /dev/null
-        bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 22 \
+        bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 26 \
           ${independentCompiler}/bin/exn ${mixCompiler}/bin/exn
         for entry in alone beside_stream; do
           for target in native actor; do
@@ -7257,7 +7267,7 @@
         "list_nested_myers" "list_tuple_sorter" "map" "map_path" "map_path_independent"
         "mapset_enumerable" "stream" "stream_actor" "stream_chunks"
         "stream_composition" "stream_cycle_timers" "stream_distinct"
-        "stream_joins" "stream_joins_actor" "stream_lists" "stream_lists_actor" "stream_map" "stream_map_actor" "stream_reduce" "stream_reduce_actor" "stream_sources" "stream_stateful" "stream_transform" "stream_transforms"
+        "stream_joins" "stream_joins_actor" "stream_lists" "stream_lists_actor" "stream_map" "stream_map_actor" "stream_positions" "stream_positions_actor" "stream_reduce" "stream_reduce_actor" "stream_sources" "stream_stateful" "stream_transform" "stream_transforms"
         "zip_group" "zip_pair"
       ] stdlibNativeApplications // {
         upstream_map = upstreamApplications.map;

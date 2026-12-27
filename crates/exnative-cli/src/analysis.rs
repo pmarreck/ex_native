@@ -13632,6 +13632,11 @@ impl Analyzer<'_> {
                     };
                     return self.consume_stream(operation, list, bound, span);
                 }
+                if operation == ListOperation::Fetch && self.may_be_stream(list.ty) {
+                    let position = args.next().expect("resolved fetch position");
+                    let fetch = FunctionId::new("ExNative.Native.EnumIndexing", "fetch", 2);
+                    return self.lower_call(fetch, None, vec![list, position], span);
+                }
                 if operation == ListOperation::Take
                     && matches!(self.shapes.get(list.ty), Some(Shape::Struct { .. }))
                 {

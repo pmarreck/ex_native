@@ -762,6 +762,10 @@ stdlib/native/stream_alone.ex Elixir.StreamAlone.Case19
 stdlib/native/stream_alone.ex Elixir.StreamAlone.Case20
 stdlib/native/stream_alone.ex Elixir.StreamAlone.Case21
 stdlib/native/stream_alone.ex Elixir.StreamAlone.Case22
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case23
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case24
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case25
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case26
 stdlib/native/stream_chunks.ex Elixir.StreamChunkContract
 stdlib/native/stream_composition.ex Elixir.StreamCompositionContract
 stdlib/native/stream_cycle_timers.ex Elixir.CycleTimersContract
@@ -771,11 +775,13 @@ stdlib/native/stream_joins.ex Elixir.StreamJoinsContract.Loud
 stdlib/native/stream_joins.ex Elixir.String.Chars.StreamJoinsContract.Loud
 stdlib/native/stream_lists.ex Elixir.StreamListsContract
 stdlib/native/stream_map.ex Elixir.StreamMapContract
+stdlib/native/stream_positions.ex Elixir.StreamPositionsContract
 stdlib/native/stream_reduce.ex Elixir.StreamReduceContract
 stdlib/native/stream_sources.ex Elixir.StreamSourcesContract
 stdlib/native/stream_stateful.ex Elixir.StreamStatefulContract
 stdlib/native/stream_transform.ex Elixir.StreamTransformOracle
 stdlib/native/stream_transforms.ex Elixir.StreamTransformsContract
+stdlib/native/stream_without_enum.ex Elixir.StreamWithoutEnum
 stdlib/native/system_information.ex Elixir.NativeSystemInformationContract
 stdlib/native/task_await.ex Elixir.NativeTaskAwaitContract
 stdlib/native/task_await_many.ex Elixir.NativeTaskAwaitManyContract
