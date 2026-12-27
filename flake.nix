@@ -1318,6 +1318,8 @@
       '';
       projectSourceArgs = [
         "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"
+        "unread-values ${./tests/project/unread-values.ex} native UnreadValues.main"
+        "unread-values-actor ${./tests/project/unread-values.ex} actor UnreadValues.main"
         "raising-parts ${./tests/project/raising-parts.ex} native RaisingParts.main"
         "raising-parts-actor ${./tests/project/raising-parts.ex} actor RaisingParts.main"
         "raised-again ${./tests/project/raised-again.ex} native RaisedAgain.main"

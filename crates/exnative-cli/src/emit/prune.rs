@@ -15,13 +15,16 @@ use items::{Item, Items, Role, Way};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
+use tokens::Tokens;
 
+mod contents;
 mod items;
 mod tokens;
 
 /// Removes the unused items, and moves the lines of the source map.
 pub(super) fn apply(rust: &mut String, mappings: &mut Vec<Mapping<'_>>) {
-    let removed = unused(rust);
+    let mut read = tokens::read(rust);
+    let removed = unused(rust, &mut read);
     let lines = new_lines(rust, &removed);
     mappings.retain_mut(|mapping| match lines[mapping.generated_line] {
         Some(line) => {
@@ -30,14 +33,32 @@ pub(super) fn apply(rust: &mut String, mappings: &mut Vec<Mapping<'_>>) {
         }
         None => false,
     });
-    let mut kept = String::with_capacity(rust.len());
+    let mut gone = removed.iter().peekable();
+    read.tokens.retain(|token| {
+        while gone
+            .next_if(|range| range.end <= token.range.start)
+            .is_some()
+        {}
+        gone.peek()
+            .is_none_or(|range| token.range.start < range.start)
+    });
+    let mut edits = contents::unread(rust, &read);
+    edits.extend(removed.into_iter().map(|range| (range, "")));
+    edits.sort_unstable_by_key(|(range, _)| range.start);
+    *rust = edited(rust, &edits);
+}
+
+/// The source with new text for some parts of its lines.
+fn edited(source: &str, edits: &[(Range<usize>, &str)]) -> String {
+    let mut result = String::with_capacity(source.len());
     let mut at = 0;
-    for range in removed {
-        kept.push_str(&rust[at..range.start]);
-        at = range.end;
+    for (part, text) in edits {
+        result.push_str(&source[at..part.start]);
+        result.push_str(text);
+        at = part.end;
     }
-    kept.push_str(&rust[at..]);
-    *rust = kept;
+    result.push_str(&source[at..]);
+    result
 }
 
 /// A hash for names of the program itself. The default one resists chosen
@@ -155,14 +176,13 @@ impl<'a> Definitions<'a> {
 
 /// The parts of the source to leave out, in order. Every item is visited
 /// once and every mention looked up once: O(source) with hashing.
-fn unused(source: &str) -> Vec<Range<usize>> {
-    let mut read = tokens::read(source);
+fn unused(source: &str, read: &mut Tokens) -> Vec<Range<usize>> {
     let Items {
         items,
         modules,
         aliases: stand_ins,
         variants,
-    } = items::split(source, &read);
+    } = items::split(source, read);
     // Code names a variant after its enum, or imports it from there.
     for variant in variants {
         read.tokens[variant].kind = tokens::Kind::Other;
