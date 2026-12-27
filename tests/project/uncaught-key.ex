@@ -190,6 +190,16 @@ defmodule UncaughtKey do
     raise ArgumentError, "after the process"
   end
 
+  # A built-in fails here, and in no process that somebody watches.
+  def converted do
+    crash()
+    value = String.to_integer(word(data().id))
+    {:done, value + 1}
+  end
+
+  defp word(1), do: "x"
+  defp word(_), do: "1"
+
   # The same report as `hidden`, in a program that watches a process.
   def watched do
     crash()

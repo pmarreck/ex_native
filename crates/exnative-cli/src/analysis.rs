@@ -6670,15 +6670,25 @@ fn lower_functions<'a>(
                 // Recheck these hints against the next complete lowering.
                 retain_return_hints =
                     bound_stack.is_some() && refined_stack.is_some() && !server_changed;
+                // An argument in a frame can hold an earlier stack, for example
+                // in the metadata of an event. It may have reached the call
+                // through a parameter, which widens it like an exit.
+                let recurs =
+                    caught_stack_layout
+                        .zip(refined_stack)
+                        .is_some_and(|(previous, body)| {
+                            let widened = analyzer.shapes.parameter(previous);
+                            previous.canonical_key() != body.canonical_key()
+                                && [previous, widened]
+                                    .into_iter()
+                                    .any(|layout| analyzer.shapes.layout_contains(body, layout))
+                        });
                 caught_stack_layout = match (caught_stack_layout, refined_stack) {
                     (Some(slot), Some(body)) if bound_stack.is_some() => {
                         analyzer.shapes.bind_recursive_source_stack(slot, body);
                         Some(slot)
                     }
-                    (Some(previous), Some(body))
-                        if previous.canonical_key() != body.canonical_key()
-                            && analyzer.shapes.layout_contains(body, previous) =>
-                    {
+                    (_, Some(body)) if recurs => {
                         Some(analyzer.shapes.reserve_recursive_source_stack(body))
                     }
                     (_, layout) => layout,

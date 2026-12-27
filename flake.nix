@@ -1352,6 +1352,8 @@
         "catch-bad-argument-native ${./tests/project/catch-bad-argument.ex} native CatchBadArgument.run"
         "catch-bad-argument-actor ${./tests/project/catch-bad-argument.ex} actor CatchBadArgument.run"
         "raise-in-process ${./tests/project/raise-in-process.ex} actor RaiseInProcess.run"
+        "event-stack ${./tests/project/event-stack.ex} actor EventStack.run"
+        "exit-reasons ${./tests/project/exit-reasons.ex} actor ExitReasons.run"
         "process-reports ${./tests/project/process-reports.ex} actor ProcessReports.run"
         "message-layout-native ${./tests/project/message-layout.ex} native MessageLayout.run"
         "message-layout-actor ${./tests/project/message-layout.ex} actor MessageLayout.run"

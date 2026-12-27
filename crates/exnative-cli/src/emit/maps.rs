@@ -74,13 +74,14 @@ pub(super) fn get_required<'a>(
         );
         format!("return Err({error})")
     };
-    // A program that handles no error still reports the place.
+    // A native program that handles no error still reports the place. In the
+    // others located_bif_error adds it.
     let place = |error| {
         let origin = representation
             .actor_frames
             .get(&actor_frames::site(lookup))
             .copied();
-        if representation.actor_failures.is_none() {
+        if !representation.locates_failures {
             reported_error(error, origin, &lookup.span, representation)
         } else {
             error

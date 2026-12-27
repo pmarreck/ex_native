@@ -121,9 +121,9 @@ impl Analyzer<'_> {
         self.target == Target::Actor || self.caught_stack_layout.is_some()
     }
 
-    /// Keeps the type of the arguments when a handler reads the stack.
+    /// Keeps the type of the arguments that a stack or an exit reason shows.
     pub(super) fn retain_builtin_arguments(&mut self, kind: &ExprKind) {
-        if self.caught_stack_layout.is_none() {
+        if !self.retains_arguments() {
             return;
         }
         // integer_to_list formats a binary first, and that part can fail.

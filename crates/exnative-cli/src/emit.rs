@@ -11582,10 +11582,7 @@ fn located_builtin(
     let Some(arguments) =
         failures.and_then(|failures| call.argument_list(&failures.argument_lists, shapes))
     else {
-        // The report names the place only. A handler that reads the stack
-        // would miss the frame of the built-in, and gets none.
-        let read = failures.is_some_and(|failures| failures.reads_stack);
-        return (representation.locates_failures && !read)
+        return places_only(representation)
             .then(|| located_error(error.into(), origin, &expression.span, representation));
     };
     let values = |arguments| {
@@ -11659,9 +11656,23 @@ fn located_bif_error_in(
         format!(
             "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
         )
+    } else if places_only(representation)
+        && let Some(origin) = representation
+            .actor_frames
+            .get(&actor_frames::site(expression))
+    {
+        located_error(error, origin, &expression.span, representation)
     } else {
         error
     }
+}
+
+/// Whether the error of a built-in whose arguments no process or handler
+/// needs still gets its place, for the report. A handler that reads the
+/// stack would miss the frame of the built-in, and gets none.
+fn places_only(representation: Representation<'_>) -> bool {
+    let failures = representation.actor_failures;
+    representation.locates_failures && !failures.is_some_and(|failures| failures.reads_stack)
 }
 
 fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>) -> String {
@@ -11989,7 +12000,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = shapes.convert("reason", layout, target);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::InvalidModule(..) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", source_stack(failure, false, None))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        cause if cause.raw_atom_reason() == Some("badarg") => {{ let reason = crate::ExnShared::new(("badarg", source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.erlang_atom {
         let reason = shapes.convert("reason", layout, target);
