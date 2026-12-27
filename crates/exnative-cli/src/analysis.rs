@@ -7421,11 +7421,11 @@ impl Analyzer<'_> {
                                 ),
                             })
                         });
-                    let arguments = (self.target == Target::Actor
+                    let arguments = (self.retains_arguments()
                         && mfa.is_some()
-                        && subjects
-                            .iter()
-                            .all(|subject| self.shapes.is_sendable(subject.ty)))
+                        && subjects.iter().all(|subject| {
+                            can_retain_exception_term(&self.shapes, self.target, subject.ty)
+                        }))
                     .then(|| {
                         let element = (!subjects.is_empty())
                             .then(|| self.shapes.union(subjects.iter().map(|subject| subject.ty)));
