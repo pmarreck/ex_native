@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 
 mod keyword;
 mod records;
+mod stream;
 pub(super) use keyword::keyword_item;
 use records::*;
 pub(super) fn function(ty: Repr) -> String {
@@ -245,6 +246,10 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 let arity = representation.shapes.function_arity(ty).expect("local function");
                 format!("out.text.push_str(\"#Function<{arity}>\");")
             }
+            // In Elixir, these streams are functions of a command and a reducer.
+            Shape::StreamIterate { .. }
+            | Shape::StreamUnfold { .. }
+            | Shape::StreamResource { .. } => "out.text.push_str(\"#Function<2>\");".into(),
             Shape::Function { remote: true, .. } => {
                 let text = representation.shapes.function_inspection(ty).expect("external capture inspection");
                 format!("out.text.push_str({text:?});")
@@ -286,6 +291,9 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     "let [utc, standard] = {offsets}; out.iso_datetime([&value.{year}, &value.{month}, &value.{day}], \
                     {time}, {sigil}, value.{zone}.as_bytes(), value.{abbreviation}.as_bytes(), utc + standard);"
                 )
+            }
+            Shape::Struct { module, .. } if module == "Elixir.Stream" => {
+                stream::stream(ty, representation)
             }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
                 let compare = scalar_order(Comparison::LessEqual, Type::Integer, Type::Integer, representation);

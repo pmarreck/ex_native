@@ -1,0 +1,144 @@
+use super::{Representation, function};
+use crate::analysis::Type;
+use crate::shapes::{
+    EMPTY_AT_ZERO, Repr, SOURCE_FIELD, STAGES_FIELD, Shape, StreamFields, WHOLE_AT_ZERO,
+};
+use std::fmt::Write as _;
+
+/// Prints a `%Stream{}` as Elixir does, with its first source and one function
+/// for each stage. Here, a stage of a stream holds that stream as its source.
+/// A function prints without the numbers that depend on Elixir's compiler.
+pub(super) fn stream(ty: Type, representation: Representation<'_>) -> String {
+    let functions = functions(ty, "value", representation);
+    let source = source(ty, "value", representation);
+    format!(
+        "let functions: usize = {functions};
+        out.text.push_str(\"#Stream<\");
+        out.sequence(\"[\", \"]\", SectionStyle::Keywords, 0..2, |out, field| if field == 0 {{
+            out.keyword(\"enum\"); {source}
+        }} else {{
+            out.keyword(\"funs\");
+            out.sequence(\"[\", \"]\", SectionStyle::List, 0..functions, |out, _| out.text.push_str(\"#Function<1>\"));
+        }});
+        out.text.push_str(\">\");"
+    )
+}
+
+/// How many functions the stream shows.
+fn functions(ty: Type, value: &str, representation: Representation<'_>) -> String {
+    let Some(StreamFields { source, stage }) = representation.shapes.stream_fields(ty) else {
+        return "0".into();
+    };
+    let earlier = members(
+        source,
+        &format!("{value}.{SOURCE_FIELD}"),
+        representation,
+        &functions,
+    );
+    let more = match earlier.as_str() {
+        "0" => "1".into(),
+        number if number.starts_with("1") => format!("1 + {number}"),
+        choice => format!("1 + ({choice})"),
+    };
+    let tags = [EMPTY_AT_ZERO, WHOLE_AT_ZERO];
+    match amount_is_zero(stage, value, &tags, representation) {
+        Some(zero) => format!("if {zero} {{ 0 }} else {{ {more} }}"),
+        None => more,
+    }
+}
+
+/// Prints the first source of the stream.
+fn source(ty: Type, value: &str, representation: Representation<'_>) -> String {
+    let print = |ty: Type, value: &str| {
+        format!(
+            "{}(out, &{value});",
+            function(representation.shapes.repr(ty))
+        )
+    };
+    let Some(fields) = representation.shapes.stream_fields(ty) else {
+        return print(ty, value);
+    };
+    let held = format!("{value}.{SOURCE_FIELD}");
+    let mut body = members(fields.source, &held, representation, &source);
+    if let Some(zero) = amount_is_zero(fields.stage, value, &[WHOLE_AT_ZERO], representation) {
+        body = format!(
+            "if {zero} {{ {} }} else {{ {body} }}",
+            print(fields.source, &held)
+        );
+    }
+    if let Some(zero) = amount_is_zero(fields.stage, value, &[EMPTY_AT_ZERO], representation) {
+        body = format!(
+            "if {zero} {{ out.colored_text(\"[]\", InspectColor::List); }} else {{ {body} }}"
+        );
+    }
+    body
+}
+
+/// The code `each` gives for the value, whichever of its layouts it has.
+fn members(
+    ty: Type,
+    value: &str,
+    representation: Representation<'_>,
+    each: &dyn Fn(Type, &str, Representation<'_>) -> String,
+) -> String {
+    let shapes = representation.shapes;
+    let (Repr::Shape(id), Some(Shape::Union(members))) = (shapes.repr(ty), shapes.get(ty)) else {
+        return each(ty, value, representation);
+    };
+    let bodies = members
+        .iter()
+        .map(|&ty| each(ty, "(*item)", representation))
+        .collect::<Vec<_>>();
+    if bodies.iter().all(|body| body == "0") {
+        return "0".into();
+    }
+    let mut code = format!("match &{value} {{ ");
+    for (index, body) in bodies.iter().enumerate() {
+        let item = if body.contains("item") { "item" } else { "_" };
+        write!(code, "Shape{id}::V{index}({item}) => {{ {body} }}, ").unwrap();
+    }
+    code.push('}');
+    code
+}
+
+/// Whether the stage has one of the tags and an amount of zero. `None` if its
+/// layout has no amount.
+fn amount_is_zero(
+    stage: Type,
+    value: &str,
+    tags: &[[&'static str; 2]],
+    representation: Representation<'_>,
+) -> Option<String> {
+    let shapes = representation.shapes;
+    let zero = if representation.bigint {
+        "Integer::Small(0)"
+    } else {
+        "0"
+    };
+    let names = tags.iter().flatten().map(|name| format!("{name:?}"));
+    let test = format!(
+        "matches!(stage.0, {}) && matches!(stage.1, {zero})",
+        names.collect::<Vec<_>>().join(" | ")
+    );
+    let has_zero = match (shapes.repr(stage), shapes.get(stage)) {
+        (Repr::Shape(id), Some(Shape::Union(members))) => {
+            let amounts = members.iter().enumerate();
+            let amounts = amounts.filter(|&(_, &member)| shapes.stage_has_amount(member));
+            let arms = amounts.map(|(index, _)| format!("Shape{id}::V{index}(stage) => {test}, "));
+            let arms = arms.collect::<String>();
+            if arms.is_empty() {
+                return None;
+            }
+            let covered = members
+                .iter()
+                .all(|&member| shapes.stage_has_amount(member));
+            let rest = if covered { "" } else { "_ => false" };
+            format!("match stage {{ {arms}{rest} }}")
+        }
+        _ if shapes.stage_has_amount(stage) => test,
+        _ => return None,
+    };
+    Some(format!(
+        "{value}.{STAGES_FIELD}.iter().next().is_some_and(|stage| {has_zero})"
+    ))
+}

@@ -1071,6 +1071,12 @@ Local function inspection prints `#Function<arity>`, including inside
 lists and tuples. This native description omits VM identifiers and
 captured values. Remote captures retain their module and function names.
 
+A `%Stream{}` prints as in Elixir, with its first source and one function for
+each stage: `#Stream<[enum: [1, 2], funs: [#Function<1>]]>`. Streams that are
+functions in Elixir, such as those of `Stream.iterate/2`, print as
+`#Function<2>`. A stream of `Stream.chunk_every/2` and the other `chunk`
+functions cannot be printed yet, because its value does not keep the source.
+
 ### Forwarding application names and keys
 
 The Rust frontend marks parameters that supply an application name or

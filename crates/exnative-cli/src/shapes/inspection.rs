@@ -76,6 +76,9 @@ impl Shapes {
                         .all(|((name, ty), field)| name == field && ty.is_integer())
                     && inspect(Type::Integer)
             }
+            Some(Shape::Struct { module, .. }) if module == "Elixir.Stream" => self
+                .inspected_sources(ty)
+                .is_some_and(|sources| sources.into_iter().all(inspect)),
             Some(Shape::Struct { fields, .. })
                 if let Some([_, options]) = self.regex_inspection_fields(ty) =>
             {
@@ -91,7 +94,13 @@ impl Shapes {
             }
             Some(Shape::List(None)) => true,
             Some(Shape::ActorPid | Shape::ActorReference | Shape::RawFile { .. }) => true,
-            Some(Shape::Closure { .. } | Shape::Function { remote: false, .. }) => true,
+            Some(
+                Shape::Closure { .. }
+                | Shape::Function { remote: false, .. }
+                | Shape::StreamIterate { .. }
+                | Shape::StreamUnfold { .. }
+                | Shape::StreamResource { .. },
+            ) => true,
             Some(Shape::Function { remote: true, .. }) => self.function_inspection(ty).is_some(),
             None if ty.is_binary_list() => inspect(Type::Binary),
             _ => ty.comparison_rank().is_some(),

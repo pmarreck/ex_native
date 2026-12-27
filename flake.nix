@@ -1318,6 +1318,8 @@
       '';
       projectSourceArgs = [
         "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"
+        "stream-shown ${./tests/project/stream-shown.ex} native StreamShown.main"
+        "stream-shown-actor ${./tests/project/stream-shown.ex} actor StreamShown.actor"
         "stream-without-enum-actor ${./tests/stdlib/native/stream_without_enum.ex} actor StreamWithoutEnum.main"
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
         "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
@@ -7096,6 +7098,13 @@
             test "$status" = 1
             grep -F 'error[EXN-UNSUPPORTED]: Enum.reduce/3 takes a function as its enumerable only if Stream made it' own-enumerable.log
           done
+        done
+        for refused in native.every native.by native.below native.inside native.either \
+          actor.every actor.by actor.below actor.inside actor.either actor.frame; do
+          status=0
+          exn check ${./tests/project/stream-shown.ex} "--''${refused%.*}" --entry "StreamShown.refused_''${refused#*.}/0" > stream-refused.log 2>&1 || status=$?
+          test "$status" = 1
+          grep -F 'error[EXN-TYPE]: native Kernel.inspect/1 requires a supported value layout' stream-refused.log
         done
         elixir -r ${./tests/stdlib/native/stream_cycle_timers.ex} -e 'CycleTimersContract.main()' > stream-cycle-timers-beam.out
         ${stdlibNativeApplications.stream_cycle_timers} > stream-cycle-timers-native.out

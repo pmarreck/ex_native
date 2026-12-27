@@ -8,7 +8,11 @@ mod recursive_cons;
 mod recursive_tuple;
 pub(crate) use key::TypeKey;
 mod repr;
+mod stream_inspection;
 pub(crate) use repr::Repr;
+pub use stream_inspection::{
+    EMPTY_AT_ZERO, SOURCE_FIELD, STAGES_FIELD, StreamFields, WHOLE_AT_ZERO,
+};
 
 use crate::analysis::{FunctionId, Type};
 use crate::wire::StructInspection;
