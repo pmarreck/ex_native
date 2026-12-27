@@ -177,7 +177,7 @@ defmodule UncaughtKey do
     {:done, value}
   end
 
-  # A process reports its error without a stack. Then the main one fails.
+  # A process reports its error. Then the main one fails.
   def child do
     crash()
     value = outer(data(), :root)

@@ -1348,6 +1348,7 @@
         "catch-bad-argument-native ${./tests/project/catch-bad-argument.ex} native CatchBadArgument.run"
         "catch-bad-argument-actor ${./tests/project/catch-bad-argument.ex} actor CatchBadArgument.run"
         "raise-in-process ${./tests/project/raise-in-process.ex} actor RaiseInProcess.run"
+        "process-reports ${./tests/project/process-reports.ex} actor ProcessReports.run"
         "message-layout-native ${./tests/project/message-layout.ex} native MessageLayout.run"
         "message-layout-actor ${./tests/project/message-layout.ex} actor MessageLayout.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"
@@ -3912,10 +3913,10 @@
       mapIteratorEvidence = compareCorpus "map-iterator" ''
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/map_iterator.ex} \
           -e 'NativeMapIteratorContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
-        timeout 120 elixir -e 'IO.puts(Exception.format_banner(:error,
-          %KeyError{key: {:missing, 2}, term: %{item: 1}}));
-          IO.puts(Exception.format_banner(:error, %BadMapError{term: :invalid}));
-          IO.puts(Exception.format_banner(:error, %KeyError{key: :absent, term: %{item: 1}}))' > "$out/beam-key-error.banner"
+        ELIXIR_REPORTS=${./tests/m9/elixir-reports.exs} timeout 120 bash ${./tests/m9/elixir-reports.sh} \
+          elixir 3 ${./tests/stdlib/prerequisites/map_iterator.ex} NativeMapIteratorContract actor_required \
+          > "$out/actor.beam.reports"
+        test -s "$out/actor.beam.reports"
         for workers in 1 2 4; do
           prefix="$out/actor-$workers"
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/prerequisites/map_iterator.ex} \
@@ -3949,7 +3950,8 @@
           test "$(tail -n 1 "$prefix.beam")" = 'actor completed'
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${mapLookupActor} \
             > "$prefix.native" 2> "$prefix.native.stderr"
-          cmp "$out/beam-key-error.banner" "$prefix.native.stderr"
+          bash ${./tests/m9/elixir-reports.sh} native 3 "$prefix.native.stderr" |
+            diff -u "$out/actor.beam.reports" -
           cmp "$prefix.beam" "$prefix.native"
         done
         report=${mapLookupActor.src}/reachability.json
@@ -4282,14 +4284,17 @@
         test "$(tail -n 1 "$out/beam.out")" = completed
         cmp "$out/beam.out" "$out/native.out"
         cmp "$out/beam.stderr" "$out/native.stderr"
-        printf '%s\n' '** (BadMapError) expected a map, got:' "" '    5' "" > "$out/actor/stderr.expected"
+        # The report of the process names the place, as Elixir's log does.
+        printf '%s\n' '** (BadMapError) expected a map, got:' "" '    5' "" \
+          '    erlang_match_error.ex:26: NativeErlangMatchErrorContract.bad_map/1' > "$out/actor/stderr.expected"
         for workers in 1 2 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${erlangMatchErrorActor} \
             > "$out/actor/$workers.native" 2> "$out/actor/$workers.native.stderr"
           test "$(tail -n 1 "$out/actor/$workers.beam")" = 'actor completed'
           test ! -s "$out/actor/$workers.beam.stderr"
           cmp "$out/actor/$workers.beam" "$out/actor/$workers.native"
-          cmp "$out/actor/stderr.expected" "$out/actor/$workers.native.stderr"
+          sed -E 's|^    [^ ]*erlang_match_error\.ex:|    erlang_match_error.ex:|' "$out/actor/$workers.native.stderr" |
+            diff -u "$out/actor/stderr.expected" -
         done
         cp ${erlangMatchErrorApp.src}/reachability.json "$out/main/reachability.json"
         cp ${erlangMatchErrorActor.src}/reachability.json "$out/actor/reachability.json"
@@ -4319,6 +4324,10 @@
               -e 'Logger.configure(level: :none); NativeErlangAtomErrorContract.actor()' \
               > "$out/atom-error-$workers.beam" 2> "$out/atom-error-$workers.beam.stderr"
           done
+          ELIXIR_REPORTS=${./tests/m9/elixir-reports.exs} timeout 120 bash ${./tests/m9/elixir-reports.sh} \
+            elixir 2 ${./tests/stdlib/prerequisites/erlang_atom_error.ex} NativeErlangAtomErrorContract actor \
+            > "$out/atom-error.beam.reports"
+          test -s "$out/atom-error.beam.reports"
         '' ''
           timeout 120 env -i PATH=/unavailable ${binaryDeviceApp} \
             > "$out/native.out" 2>"$out/native.stderr"
@@ -4355,15 +4364,14 @@
           test "$(tail -n 1 "$out/atom-error.beam")" = completed
           cmp "$out/atom-error.beam" "$out/atom-error.native"
           cmp "$out/atom-error.beam.stderr" "$out/atom-error.native.stderr"
-          printf '%s\n' '** (ErlangError) Erlang error: :rejected' \
-            '** (SystemLimitError) a system limit has been reached' > "$out/atom-error.actor.stderr"
           for workers in ${workerCounts}; do
             timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${erlangAtomErrorActor} \
               > "$out/atom-error-$workers.native" 2> "$out/atom-error-$workers.native.stderr"
             test "$(tail -n 1 "$out/atom-error-$workers.beam")" = 'actor completed'
             test ! -s "$out/atom-error-$workers.beam.stderr"
             cmp "$out/atom-error-$workers.beam" "$out/atom-error-$workers.native"
-            LC_ALL=C sort "$out/atom-error-$workers.native.stderr" | cmp - "$out/atom-error.actor.stderr"
+            bash ${./tests/m9/elixir-reports.sh} native 2 "$out/atom-error-$workers.native.stderr" |
+              diff -u "$out/atom-error.beam.reports" -
           done
           mkdir "$out/atom-error" "$out/atom-error-actor"
           cp ${erlangAtomErrorApp.src}/reachability.json "$out/atom-error/reachability.json"

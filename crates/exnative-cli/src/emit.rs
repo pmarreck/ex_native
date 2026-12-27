@@ -216,6 +216,9 @@ struct Representation<'a> {
     ets_row: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
+    /// Whether each error keeps its place: an actor program reports those of
+    /// every process, and a handler may read the stack.
+    locates_failures: bool,
     actor_frames: &'a actor_frames::Frames<'a>,
     handlers: &'a certain_rescue::Handlers,
     keeps_process: bool,
@@ -715,6 +718,8 @@ pub fn package(
         ets_row: program.ets_row,
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
+        locates_failures: program.target == crate::analysis::Target::Actor
+            || program.actor_failures.is_some(),
         actor_frames: &actor_frames,
         handlers: &handlers,
         keeps_process: clause_report::keeps_process(program),
@@ -4959,7 +4964,7 @@ fn expression<'a>(
             write!(rust, "{separator}{spawn}({initial}move |child| async move {{ let _actor = &child; let _result = {start}(async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
-            write!(rust, ") }}).await{finish}; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(error.source_error(), RuntimeError::Exited(_)) {{ let _ = error.report(false, false); }} }} }}").unwrap();
+            write!(rust, ") }}).await{finish}; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(error.source_error(), RuntimeError::Exited(_)) {{ let _ = error.report(true, false); }} }} }}").unwrap();
             match (settings, signal) {
                 (Some(settings), _) => {
                     rust.push_str(&process_spawn::finish(settings, expr.ty, representation));
@@ -7024,7 +7029,15 @@ fn expression<'a>(
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str(", ");
             expression(right, indices, rust, line, mappings, representation);
-            rust.push_str(")?");
+            rust.push(')');
+            if representation.locates_failures
+                && actor_division_name(&expr.kind).is_some()
+                && let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr))
+            {
+                let error = located_error("error".into(), origin, &expr.span, representation);
+                write!(rust, ".map_err(|error| {error})").unwrap();
+            }
+            rust.push('?');
         }
         ExprKind::FloatUnary(operation, value) => {
             let (prefix, suffix) = match operation {
@@ -11459,7 +11472,7 @@ fn sourced_error(
     representation: Representation<'_>,
 ) -> String {
     match origin {
-        Some(origin) if representation.actor_failures.is_some() => {
+        Some(origin) if representation.locates_failures => {
             located_error(error, origin, span, representation)
         }
         _ => error,
@@ -11554,11 +11567,19 @@ fn located_builtin(
 ) -> Option<String> {
     let call = expression.kind.builtin_call()?;
     let shapes = representation.shapes;
-    let lists = &representation.actor_failures?.argument_lists;
-    let arguments = call.argument_list(lists, shapes)?;
-    representation
+    let origin = representation
         .actor_frames
         .get(&actor_frames::site(expression))?;
+    let failures = representation.actor_failures;
+    let Some(arguments) =
+        failures.and_then(|failures| call.argument_list(&failures.argument_lists, shapes))
+    else {
+        // The report names the place only. A handler that reads the stack
+        // would miss the frame of the built-in, and gets none.
+        let read = failures.is_some_and(|failures| failures.reads_stack);
+        return (representation.locates_failures && !read)
+            .then(|| located_error(error.into(), origin, &expression.span, representation));
+    };
     let values = |arguments| {
         let element = list_element(arguments, shapes).expect("BIF arguments have an element");
         let operands = call.operands.iter().zip(names);

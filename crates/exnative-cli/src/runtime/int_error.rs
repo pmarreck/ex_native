@@ -534,10 +534,23 @@ impl RuntimeError {
             }
         }
         if include_source && let Self::Source(failure) = self {
+            // An empty line follows the arguments. Some texts lack it.
+            if failure.cause.argument_trailing_newline() {
+                eprintln!();
+            }
             if let Self::MapLookup { key, map, map_get: true, .. } = &failure.cause {
                 eprintln!("    :erlang.map_get({}, {})", plain_text(key), plain_text(map));
             }
-            if let Self::SourceFunctionClause(function, Some(_)) = &failure.cause {
+            // The report of a process shows the arguments in the frame.
+            let called = match &failure.cause {
+                Self::SourceFunctionClause(_, Some(report)) if !blame => Some((report.0)()),
+                Self::TypedFunctionClause { arguments, report, .. } if !blame => Some(/*exn:arguments call*/),
+                _ => None,
+            };
+            if let Some(report) = called {
+                let arguments = format!("({})", report.arguments.join(", "));
+                eprintln!("{}", format_source_frame(&failure.origin, Some(arguments), ""));
+            } else if let Self::SourceFunctionClause(function, Some(_)) = &failure.cause {
                 eprintln!(
                     "    {}:{}: {}",
                     failure.origin.file, failure.origin.line, function.formatted

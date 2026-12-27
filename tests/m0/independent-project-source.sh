@@ -31,6 +31,14 @@ identified='own_process|own_process_kept|same_process|another_process|same_proce
 target_cases() {
   if [[ $1 == native ]]; then grep -vxE "run|$watching|$identified"; else grep -vx run; fi | LC_ALL=C sort
 }
+# The functions of process-reports.ex, by the same two ways.
+compiled_reports() {
+  elixir -pa "$1" -e 'for {name, 0} <- ProcessReports.__info__(:functions), do: IO.puts(name)' |
+    grep -E '^(root_|spawned_|task$|server$)' | LC_ALL=C sort
+}
+source_reports() {
+  sed -nE 's/^  def (root_[a-z]+|spawned_[a-z]+|task|server)(,| do).*/\1/p' "$1" | LC_ALL=C sort
+}
 while (( $# )); do
   name=$1 file=$2 target=$3 entry=$4
   shift 4
@@ -70,6 +78,57 @@ while (( $# )); do
             # Elixir pads the lines of this report with spaces.
             sed -i 's/ *$//' "$out/$name-$function.err"
           fi
+        done
+      fi
+      if [[ $name == process-reports ]]; then
+        # Elixir's log writes a report at some later time. This handler
+        # gives each one to the main process, which then lets a last process
+        # fail: the reports before that one are complete.
+        cat >relay.exs <<'EX'
+defmodule Relay do
+  def log(event, %{config: %{owner: owner}, formatter: {module, config}}) do
+    send(owner, {:report, IO.chardata_to_string(module.format(event, config))})
+  end
+
+  def print do
+    receive do
+      {:report, text} ->
+        if not String.contains?(text, "the last report") do
+          IO.write(:stderr, text)
+          print()
+        end
+    end
+  end
+end
+
+[function] = System.argv()
+:ok = :logger.remove_handler(:default)
+formatter = Logger.Formatter.new(format: "$message\n", colors: [enabled: false])
+:ok = :logger.add_handler(:relay, Relay, %{config: %{owner: self()}, formatter: formatter})
+Code.ensure_loaded!(ProcessReports)
+apply(ProcessReports, String.to_existing_atom(function), [])
+spawn(fn -> raise "the last report" end)
+Relay.print()
+EX
+        compiled_reports "$name" >"$out/$name.cases"
+        mapfile -t functions <"$out/$name.cases"
+        for function in "${functions[@]}"; do
+          rc=0
+          if [[ $function == root_* ]]; then
+            elixir -pa "$name" -e "ProcessReports.$function()" >"$out/$name-$function.out" 2>"$name.report" || rc=$?
+            test "$rc" = 1
+            sed -i '/^    (stdlib /d' "$name.report"
+          else
+            elixir -pa "$name" relay.exs "$function" >"$out/$name-$function.out" 2>"$name.report"
+          fi
+          # What an actor program does not show yet: the line that names the
+          # process, the frame of a built-in with its arguments, and Task's
+          # own frames and function.
+          sed -E -e '/^(Process|Task) #PID<[0-9.]+> .*(raised an exception|terminating)$/d' \
+            -e '/^    :erlang\.[a-z_]+\(.*\)$/d' -e '/^    \(elixir [0-9.]+\) /d' \
+            -e '/^Function: /d' -e '/^    Args: /d' -e 's/^(\*\* \(ArithmeticError\) .*expression): .*/\1/' \
+            -e 's/#PID<[0-9.]+>/<local PID>/' "$name.report" >"$out/$name-$function.err"
+          test -s "$out/$name-$function.err"
         done
       fi
       ;;
@@ -277,13 +336,43 @@ EX
 
 BANNER
       fi
+      if [[ $name == process-reports ]]; then
+        source_reports "$file" >"$out/$name.cases"
+        mapfile -t functions <"$out/$name.cases"
+        for function in "${functions[@]}"; do
+          exn emit-rust "$file" "--$target" --entry "ProcessReports.$function/0" --out-dir "$name-$function"
+          build_independent_program "$name-$function"
+          for workers in 1 4; do
+            rc=0
+            env -i PATH=/unavailable EXN_WORKER_THREADS=$workers "$name-$function/target/debug/exnative-application" \
+              >"$name-$function/stdout-$workers" 2>"$name-$function/stderr-$workers" || rc=$?
+            if [[ $function == root_* ]]; then test "$rc" = 1; else test "$rc" = 0; fi
+          done
+          diff -u "$name-$function/stderr-1" "$name-$function/stderr-4"
+          diff -u "$name-$function/stdout-1" "$name-$function/stdout-4"
+          cp "$name-$function/stdout-1" "$out/$name-$function.out"
+          if grep -F hidden-marker "$name-$function/stdout-1" "$name-$function/stderr-1"; then
+            echo "the report of a process shows a hidden field" >&2
+            exit 1
+          fi
+          if [[ $function == task ]]; then
+            # The function that Task runs, where Elixir has frames of Task.
+            grep -c '^    frontend/native_helpers/task\.ex:[0-9]*: anonymous fn/2 in Task\.async/1$' \
+              "$name-$function/stderr-1" | grep -qx 1
+          fi
+          sed '/^    frontend\/native_helpers\/task\.ex:/d' "$name-$function/stderr-1" >"$out/$name-$function.err"
+        done
+      fi
       if [[ $name == raise-in-process ]]; then
         exn emit-rust "$file" "--$target" --entry RaiseInProcess.silent/0 --out-dir "$name-silent"
-        cargo build --offline --frozen --manifest-path "$name-silent/Cargo.toml"
+        build_independent_program "$name-silent"
         env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-silent/target/debug/exnative-application" \
           >"$name-silent/stdout" 2>"$name-silent/stderr"
         test ! -s "$name-silent/stdout"
-        echo '** (RuntimeError) boom' | diff -u - "$name-silent/stderr"
+        line=$(grep -nF 'spawn(fn -> raise "boom" end)' "$file" | cut -d: -f1)
+        printf '%s\n' '** (RuntimeError) boom' \
+          "    $file:$line: anonymous fn/0 in RaiseInProcess.silent/0" |
+          diff -u - "$name-silent/stderr"
       fi
       if [[ $name == unmatched-calls-* ]]; then
         # An error that is certain to be rescued holds no report. Where a
@@ -308,10 +397,13 @@ BANNER
           test "$rc" = 1
           skipped=0
           if [[ $function =~ ^($watching)$ ]]; then
-            # The report of a process has no frames.
+            # The report of the process, which Elixir's side leaves to its
+            # log. The function that the process runs ends with this call.
+            line=$(grep -nFx '    value = Map.fetch!(map, key)' "$file" | cut -d: -f1)
             printf '%s\n' '** (KeyError) key :child not found in:' '' \
-              '    %{id: 1, name: 2}' '' >child-report
-            skipped=4
+              '    %{id: 1, name: 2}' '' '    :erlang.map_get(:child, %{id: 1, name: 2})' \
+              "    $file:$line: UncaughtKey.read/2" >child-report
+            skipped=6
             head -n "$skipped" "$name-$function/stderr" | diff -u child-report -
           fi
           tail -n "+$((skipped + 1))" "$name-$function/stderr" >"$out/$name-$function.err"

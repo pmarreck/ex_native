@@ -44,14 +44,16 @@ pub(super) fn collect(
         }
     }
     let native_float_frames = !frames.is_empty();
-    if program.actor_failures.is_some() || reported_frames || native_float_frames {
-        // The report of an uncaught error names its place and its callers, in
-        // a native program and in the root process of an actor program. A
-        // program has `actor_failures` when a handler reads a stack.
+    // An actor program reports the errors of every process, and any call may
+    // be the one that fails. A program has `actor_failures` when a handler
+    // reads a stack.
+    let all_failures = !native || program.actor_failures.is_some();
+    if all_failures || reported_frames || native_float_frames {
+        // The report of an uncaught error names its place and its callers.
         let selected = |expr: &TypedExpr, _: bool| {
             reported_failure(expr)
                 || (native && actor_division_name(&expr.kind).is_some())
-                || (program.actor_failures.is_some() && actor_failure(expr))
+                || (all_failures && actor_failure(expr))
         };
         for function in program.functions.values() {
             let callers = !native_float_frames || function.origin_verified;

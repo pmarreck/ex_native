@@ -23,13 +23,30 @@ pair() {
     cmp -s "$stdout" beam.out || { diff -u beam.out "$stdout" >&2; die "stdout differs for $app ($*)"; }
 }
 
+# The reports of failed processes, or nothing at all. A location follows each
+# report; tests/project/process-reports.ex compares them with Elixir's.
+expect_reports() {
+    local expected_text=$1
+    if [[ -n $expected_text ]]; then
+        awk '
+            /^\*\* \(/ { if (reports++ && !places) bare = 1; places = 0 }
+            /^    [^ ]+\.(ex|erl):[0-9]+: / { places++; next }
+            { print >"reports.txt" }
+            END { exit !reports || !places || bare }
+        ' "$stderr" || { cat "$stderr" >&2; die "a report without a location in ${app-this program}"; }
+        expect_bytes reports.txt "$expected_text"
+    else
+        expect_bytes "$stderr" ''
+    fi
+}
+
 exact() {
     local app=$1 fixture=$2 expression=$3 output_text=$4 native_error=$5
     shift 5
     pair "$app" "$fixture" "$expression" 0 "$@"
     expect_bytes "$stdout" "$output_text"
     expect_bytes beam.err ''
-    expect_bytes "$stderr" "$native_error"
+    expect_reports "$native_error"
 }
 
 banner() {
@@ -117,7 +134,7 @@ exact reasons reasons 'NativeActorReasons.main()' $'caught throw\nreason payload
 
 pair failures failures "${logger}NativeActorFailures.main()" 0
 expect_bytes beam.err ''
-expect_bytes "$stderr" \
+expect_reports \
     $'** (RuntimeError) runtime message\n** (ArgumentError) argument message\n** (throw) {:data, [17, 32]}\n** (RuntimeError) nested message\n** (RuntimeError) deep message\n** (RuntimeError) varied message\n** (RuntimeError) anonymous message\n'
 mapfile -t lines <"$stdout"
 [[ ${lines[0]} == 'runtime message' && ${lines[1]} == runtime_failure &&
@@ -151,7 +168,7 @@ with_failure() {
     local mode=$1 name=$2 arity=$3 count=$4
     pair with-failures failures "${logger}NativeActorFailures.with_frames()" 0 "$mode"
     expect_bytes beam.err ''
-    expect_bytes "$stderr" $'** (WithClauseError) no with clause matching:\n\n    {:payload, "with failure"}\n\n'
+    expect_reports $'** (WithClauseError) no with clause matching:\n\n    {:payload, "with failure"}\n\n'
     mapfile -t lines <"$stdout"
     [[ ${#lines[@]} == "$((1 + count * 4))" && ${lines[0]} == else_clause &&
         ${lines[1]} == "-$name/"* && ${lines[2]} == "$arity" ]] || die "wrong with frames for $mode"
@@ -167,7 +184,7 @@ for mode in first second; do
     if [[ $mode == first ]]; then arity=1; else arity=2; fi
     pair with-frame-identity with-frame-identity "${logger}NativeWithFrameIdentity.main()" 0 distinct "$mode" retry other
     expect_bytes beam.err ''
-    expect_bytes "$stderr" "$with_frame_error"
+    expect_reports "$with_frame_error"
     mapfile -t lines <"$stdout"
     [[ ${#lines[@]} == 4 && ${lines[0]} == '-distinct/3-fun-'* &&
         ${lines[1]} == "$arity" && ${lines[2]} == "$sources/with-frame-identity.ex" ]] ||
@@ -181,7 +198,7 @@ ambiguous_frames=()
 for mode in first second; do
     pair with-frame-identity with-frame-identity "${logger}NativeWithFrameIdentity.main()" 0 ambiguous "$mode" retry other
     expect_bytes beam.err ''
-    expect_bytes "$stderr" "$with_frame_error"
+    expect_reports "$with_frame_error"
     mapfile -t lines <"$stdout"
     [[ ${#lines[@]} == 4 && ${lines[0]} == '-ambiguous/4-fun-'* &&
         ${lines[1]} == 2 && ${lines[2]} == "$sources/with-frame-identity.ex" ]] ||
@@ -203,14 +220,14 @@ for operator in and or; do
         expect_bytes beam.err ''
         if [[ $value == café ]]; then
             printf -v message '** (BadBooleanError) expected a boolean on left-side of "%s", got:\n\n    {:payload, "café"}\n\n' "$operator"
-            expect_bytes "$stderr" "$message"
+            expect_reports "$message"
             mapfile -t lines <"$stdout"
             [[ ${#lines[@]} == 5 && ${lines[0]} == "$operator" && ${lines[1]} == perform &&
                 ${lines[2]} == 2 && ${lines[3]} == "$sources/bad-boolean.ex" ]] || die 'wrong bad boolean frame'
             line_contains bad-boolean "${lines[4]}" "perform(\"$operator\", value)"
         else
             expect_bytes "$stdout" $'normal\n'
-            expect_bytes "$stderr" ''
+            expect_reports ''
         fi
     done
 done
@@ -221,9 +238,9 @@ done
     cp -- "$sources/bad-boolean.ex" "$root/project/bad-boolean.ex" || exit
     cd -- "$root/project" || exit
     run 0 elixirc "$PWD/bad-boolean.ex" -o "$root/local-beam"
-    expect_bytes "$stderr" ''
+    expect_reports ''
     run 0 elixirc "$sources/bad-boolean.ex" -o "$root/outside-beam"
-    expect_bytes "$stderr" ''
+    expect_reports ''
     origin=$(source_line bad-boolean 'def perform("and", value)') || die 'missing compiled actor frame origin'
     expression="${logger}NativeBadBoolean.main()"
     for variant in local outside; do
@@ -239,10 +256,10 @@ done
             cd -- "$directory" || exit
             run 0 elixir -pa "$root/$variant-beam" -e "$expression" -- and café
             expect_bytes "$stdout" "$output_text"
-            expect_bytes "$stderr" ''
+            expect_reports ''
             run 0 "$executable" and café
             expect_bytes "$stdout" "$output_text"
-            expect_bytes "$stderr" $'** (BadBooleanError) expected a boolean on left-side of "and", got:\n\n    {:payload, "café"}\n\n'
+            expect_reports $'** (BadBooleanError) expected a boolean on left-side of "and", got:\n\n    {:payload, "café"}\n\n'
         done
     done
     evidence=$(artifact bad-boolean-local evidence) || exit
@@ -298,7 +315,7 @@ for word in valid café; do
     [[ ${#lines[@]} == 3 && ${lines[0]} == '&NativeMapUpdateFrame.print/1' &&
         ${lines[1]} == true && ${lines[2]} == true ]] || die 'wrong Map.update failure frame'
     printf -v error '** (BadMapError) expected a map, got:\n\n    {:invalid, "%s"}\n\n' "$word"
-    expect_bytes "$stderr" "$error"
+    expect_reports "$error"
     # The frame names the file of the Map each runs, as a stable relative
     # path: never the frontend's absolute build path.
     run 0 elixir -r "$sources/map-update-frames.ex" -e "$expression" -- invalid "$word" file
@@ -409,6 +426,7 @@ for values in 'tuple -1' 'tuple 3' 'empty 0' 'non 1' 'non -1' 'non -922337203685
     pair runtime-tuple-element runtime-tuple-element 'NativeRuntimeTupleElement.main()' 1 "$kind" "$index"
     expect_bytes "$stdout" "$element_effects"
     expect_banner beam.err "$expected"
+    # A native program does not name the place of this error yet.
     expect_bytes "$stderr" "$expected"$'\n\n'
 done
 for values in 'tuple 3' 'non 1' 'non -1'; do
@@ -453,7 +471,7 @@ printf -v output_text '%s\nno caller\n' "$atom_origin"
 exact monitor-atom-binary atom-binary "$expression" "$output_text" "$atom_error" binary-only binary café
 
 bit_caller=$(source_line bit-size 'size = check_size(') || die 'missing bitstring size caller'
-bit_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n'
+bit_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n\n'
 for unit in bits bytes; do
     expression="${logger}NativeActorBitSize.main()"
     if [[ $unit == bits ]]; then
@@ -526,6 +544,7 @@ for arity in two three; do
                         if [[ $failure == type-and-position ]]; then
                             message+=$'  * 2nd argument: out of range\n'
                         fi
+                        message+=$'\n'
                         ;;
                     generic)
                         message=$'** (ArgumentError) argument error\n'
@@ -742,7 +761,7 @@ exact isolation isolation "${logger}NativeActorIsolation.main()" \
     $'** (RuntimeError) worker failed\n'
 pair messages messages 'NativeActorMessages.main()' 0
 expect_bytes beam.err ''
-expect_bytes "$stderr" ''
+expect_reports ''
 pair no-return no-return 'NoReturnServer.main()' 0
 # A server that stops, and a sleep that ends, do return.
 while IFS='|' read -r entry line detail; do

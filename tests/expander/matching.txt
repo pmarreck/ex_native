@@ -516,6 +516,8 @@ m9/binary-part.ex Elixir.NativeActorBinaryPart
 m9/bit-size.ex Elixir.NativeActorBitSize
 m9/branch-closure.ex Elixir.BranchClosureProbe
 m9/cond-clause.ex Elixir.NativeCondClause
+m9/elixir-reports.exs Elixir.ElixirReports
+m9/elixir-reports.exs Elixir.ExNative.Script.S899FE46C65B04394F29EB88E5E51C28DD0A910706A0C21FB4EF18EC4DC825ABC
 m9/failures.ex Elixir.NativeActorFailures
 m9/function-clause.ex Elixir.NativeFunctionClause
 m9/integer-branch-closure.ex Elixir.IntegerBranchClosureProbe

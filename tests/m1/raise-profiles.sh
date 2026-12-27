@@ -7,11 +7,10 @@ shift
 work=$(mktemp -d)
 export EXN_WORKER_THREADS=2
 printf '%s\n' '** (ArgumentError) bad argument' > "$work/expected.err"
-# This program watches a process, so it keeps the place of every error. The
-# report of its main process shows that place, as Elixir does. The report of
-# the child does not.
+# An actor program keeps the place of every error. The reports of its main
+# process and of the child show that place, as Elixir does.
 printf '%s\n' '** (ArgumentError) bad argument' \
-    '    raise-profiles.ex:3: NativeRaiseProfiles.fail/0' > "$work/main.err"
+    '    raise-profiles.ex:3: NativeRaiseProfiles.fail/0' > "$work/actor.err"
 printf '%s\n' 'parent received: bad argument' > "$work/parent.out"
 : > "$work/empty"
 observe() {
@@ -32,8 +31,8 @@ for profile in debug release fast small; do
     [[ $1 == "$profile" ]]
     echo "Checking ArgumentError in --$profile"
     observe 1 expected.err empty "$2"
-    observe 1 main.err empty "$3"
-    observe 0 expected.err parent.out "$3" child
+    observe 1 actor.err empty "$3"
+    observe 0 actor.err parent.out "$3" child
     shift 3
 done
 [[ $# == 0 ]]

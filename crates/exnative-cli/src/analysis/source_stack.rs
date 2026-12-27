@@ -205,6 +205,7 @@ impl Analyzer<'_> {
             })
             .collect();
         let all = ActorFailures {
+            reads_stack: self.stacktrace_requested,
             raised_stack,
             stack,
             stack_body,

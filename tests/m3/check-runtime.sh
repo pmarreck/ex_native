@@ -415,7 +415,8 @@ for mode in apply invalid; do
     check_clean catch-arity direct-arity NativeDirectArity.catch_error "$prefix$caught" "$mode" café
     check monitor-arity direct-arity "$monitor" "$prefix$caught$line"$'\n' "$mode" café
     expect_bytes beam.err ''
-    expect_bytes "$stderr" "$error"
+    # The report of the process names the place of the call.
+    expect_bytes "$stderr" "$error    $sources/direct-arity.ex:$line: NativeDirectArity.invoke/2"$'\n'
     if [[ $mode == invalid ]]; then
         check_failure direct-arity direct-arity NativeDirectArity.main "${effects}"$'cleanup\n' "$error" "$mode" café
     fi
@@ -436,7 +437,8 @@ done
 
 dot_line=$(awk '/record\(mode, value\)\.text/ { print NR }' "$sources/map-dot.ex")
 update_line=$(awk '/%\{map \| text: value\}/ { print NR }' "$sources/map-dot.ex")
-[[ -n $dot_line && -n $update_line ]] || die 'missing field failure lines'
+dot_caller=$(awk '/spawn_monitor\(fn -> IO.inspect\(read/ { print NR }' "$sources/map-dot.ex")
+[[ -n $dot_line && -n $update_line && -n $dot_caller ]] || die 'missing field failure lines'
 for mode in absent empty runtime-missing invalid update; do
     line=$dot_line
     case $mode in
@@ -463,12 +465,14 @@ for mode in absent empty runtime-missing invalid update; do
         fi
     fi
     error="** ($class) $message"$'\n'
+    places="    $sources/map-dot.ex:$line: NativeMapDot.read/2"$'\n'
+    places+="    $sources/map-dot.ex:$dot_caller: anonymous fn/2 in NativeMapDot.monitored/0"$'\n'
     check_failure map-dot-main map-dot NativeMapDot.main "$receiver" "$error" "$mode" café
     check_clean map-dot-rescue map-dot NativeMapDot.rescued "$receiver$exception"$'\n'"$message"$'\n' "$mode" café
     check_clean map-dot-catch map-dot NativeMapDot.caught "$receiver$reason"$'\n' "$mode" café
     check map-dot-monitor map-dot "$monitor" "$receiver$reason"$'\n'"$line"$'\n' "$mode" café
     expect_bytes beam.err ''
-    expect_bytes "$stderr" "$error"
+    expect_bytes "$stderr" "$error$places"
     if [[ $mode != update ]]; then
         check_clean map-dot-guard map-dot NativeMapDot.guarded $'unmatched\n' "$mode" café
     fi
