@@ -54,6 +54,29 @@ impl Analyzer<'_> {
             ExprKind::ShortBoolean(BooleanOp::And, left, right) => {
                 self.statically_true(left) && self.statically_true(right)
             }
+            ExprKind::HasFunctionArity(input, arity)
+                if matches!(input.kind, ExprKind::Variable(_)) =>
+            {
+                let ExprKind::Integer(arity) = arity.kind else {
+                    return false;
+                };
+                let alternatives = self.shapes.alternatives(&input.ty);
+                usize::try_from(arity).is_ok_and(|arity| {
+                    alternatives
+                        .iter()
+                        .all(|&ty| self.shapes.function_arity(ty) == Some(arity))
+                })
+            }
+            // One side decides. The right one does only if the left one
+            // cannot raise, which would fail the guard.
+            ExprKind::ShortBoolean(BooleanOp::Or, left, right)
+                if self.statically_true(left)
+                    || (matches!(&left.kind, ExprKind::TypePredicate(_, input)
+                        if matches!(input.kind, ExprKind::Variable(_)))
+                        && self.statically_true(right)) =>
+            {
+                true
+            }
             // The alternatives may pass different tests. Restrict this
             // proof to total predicates on the very same variable.
             ExprKind::ShortBoolean(BooleanOp::Or, left, right) => {
