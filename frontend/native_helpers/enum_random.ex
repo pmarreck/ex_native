@@ -2,24 +2,34 @@ defmodule ExNative.Native.EnumRandom do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
 
-  def random([]), do: :exnative_bif.empty_enumeration()
+  def random([]), do: :exnative_bif.empty_enumeration(:random_list)
 
   def random(list) when is_list(list),
     do: item_at(list, draw(length(list)))
 
+  # Elixir raises for an empty range in a clause of its own.
+  def random(%Range{} = range) do
+    case pick(range) do
+      [] -> :exnative_bif.empty_enumeration(:random_range)
+      [item] -> item
+    end
+  end
+
   def random(source) do
-    items = case Enumerable.slice(source) do
+    case pick(source) do
+      [] -> :exnative_bif.empty_enumeration(:random)
+      [item] -> item
+    end
+  end
+
+  defp pick(source) do
+    case Enumerable.slice(source) do
       {:ok, 0, _} -> []
       {:ok, size, reader} when is_function(reader, 1) ->
         list = reader.(source)
         [item_at(list, draw(size))]
       {:ok, size, reader} when is_function(reader, 3) -> reader.(draw(size), 1, 1)
       {:error, _} -> take_random(source, 1)
-    end
-
-    case items do
-      [] -> :exnative_bif.empty_enumeration()
-      [item] -> item
     end
   end
 

@@ -7492,8 +7492,9 @@ fn expression<'a>(
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
-        ExprKind::EmptyEnumeration => {
-            rust.push_str("return Err(RuntimeError::EmptyEnumeration)");
+        ExprKind::EmptyEnumeration(_) => {
+            let place = placed(expr, representation).unwrap_or_default();
+            write!(rust, "return Err(RuntimeError::EmptyEnumeration{place})").unwrap();
         }
         ExprKind::BifArgumentError { details, origin } => {
             use crate::analysis::BifArgumentDetails;

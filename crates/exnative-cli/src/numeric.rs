@@ -717,7 +717,7 @@ impl Proof<'_> {
             | ExprKind::RaiseException { .. }
             | ExprKind::ExceptionMessage { .. }
             | ExprKind::BifArgumentError { .. }
-            | ExprKind::EmptyEnumeration => {
+            | ExprKind::EmptyEnumeration(_) => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }

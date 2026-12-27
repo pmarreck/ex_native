@@ -4,27 +4,28 @@ defmodule ExNative.Native.EnumExtrema do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
 
-  def max(source), do: max_or(source, &missing/0)
+  # Each names the clause of Enum that raises, for the stack of the error.
+  def max(source), do: max_or(source, fn -> :exnative_bif.empty_enumeration(:max) end)
   def max_or(source, empty), do: max(source, &greater_or_equal/2, empty)
-  def max(source, sorter), do: max(source, sorter, &missing/0)
+  def max(source, sorter), do: max(source, sorter, fn -> :exnative_bif.empty_enumeration(:max_sorter) end)
   def max(source, sorter, empty), do: pick(source, sorter, empty)
 
-  def min(source), do: min_or(source, &missing/0)
+  def min(source), do: min_or(source, fn -> :exnative_bif.empty_enumeration(:min) end)
   def min_or(source, empty), do: min(source, &less_or_equal/2, empty)
-  def min(source, sorter), do: min(source, sorter, &missing/0)
+  def min(source, sorter), do: min(source, sorter, fn -> :exnative_bif.empty_enumeration(:min_sorter) end)
   def min(source, sorter, empty), do: pick(source, sorter, empty)
 
-  def max_by(source, key), do: max_by_or(source, key, &missing/0)
+  def max_by(source, key), do: max_by_or(source, key, fn -> :exnative_bif.empty_enumeration(:max_by) end)
   def max_by_or(source, key, empty), do: max_by(source, key, &greater_or_equal/2, empty)
-  def max_by(source, key, sorter), do: max_by(source, key, sorter, &missing/0)
+  def max_by(source, key, sorter), do: max_by(source, key, sorter, fn -> :exnative_bif.empty_enumeration(:max_by_sorter) end)
   def max_by(source, key, sorter, empty), do: pick_by(source, key, sorter, empty)
 
-  def min_by(source, key), do: min_by_or(source, key, &missing/0)
+  def min_by(source, key), do: min_by_or(source, key, fn -> :exnative_bif.empty_enumeration(:min_by) end)
   def min_by_or(source, key, empty), do: min_by(source, key, &less_or_equal/2, empty)
-  def min_by(source, key, sorter), do: min_by(source, key, sorter, &missing/0)
+  def min_by(source, key, sorter), do: min_by(source, key, sorter, fn -> :exnative_bif.empty_enumeration(:min_by_sorter) end)
   def min_by(source, key, sorter, empty), do: pick_by(source, key, sorter, empty)
 
-  def min_max(source), do: min_max_or(source, &missing/0)
+  def min_max(source), do: min_max_or(source, fn -> :exnative_bif.empty_enumeration(:min_max) end)
   def min_max_or(%Range{} = source, empty) do
     case endpoints(source) do
       :empty -> empty.()
@@ -32,19 +33,18 @@ defmodule ExNative.Native.EnumExtrema do
     end
   end
   def min_max_or(source, empty), do: min_max(source, &less/2, empty)
-  def min_max(source, sorter), do: min_max(source, sorter, &missing/0)
+  def min_max(source, sorter), do: min_max(source, sorter, fn -> :exnative_bif.empty_enumeration(:min_max_sorter) end)
   def min_max(source, sorter, empty), do: min_max_by(source, &identity/1, sorter, empty)
 
-  def min_max_by(source, key), do: min_max_by_or(source, key, &missing/0)
+  def min_max_by(source, key), do: min_max_by_or(source, key, fn -> :exnative_bif.empty_enumeration(:min_max_by) end)
   def min_max_by_or(source, key, empty), do: min_max_by(source, key, &less/2, empty)
-  def min_max_by(source, key, sorter), do: min_max_by(source, key, sorter, &missing/0)
+  def min_max_by(source, key, sorter), do: min_max_by(source, key, sorter, fn -> :exnative_bif.empty_enumeration(:min_max_by_sorter) end)
   def min_max_by(source, key, sorter, empty), do: choose_pair(source, key, sorter, empty)
 
   defp identity(value), do: value
   defp greater_or_equal(first, second), do: first >= second
   defp less_or_equal(first, second), do: first <= second
   defp less(first, second), do: first < second
-  defp missing, do: :exnative_bif.empty_enumeration()
 
   def maximum_order(compare), do: fn a, b -> compare.(a, b) != :lt end
   def minimum_order(compare), do: fn a, b -> compare.(a, b) != :gt end

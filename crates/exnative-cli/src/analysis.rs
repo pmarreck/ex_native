@@ -4,6 +4,7 @@ mod application;
 pub mod atom_words;
 pub(crate) mod builtin_call;
 mod catch;
+mod empty_enumeration;
 mod receive;
 mod reraise;
 mod source_stack;
@@ -149,6 +150,7 @@ pub use binary_search::{BinaryMatchCall, BinaryMatchKind};
 pub use bit_build::{BitPart, BitPartKind};
 pub use decode_packet::{DecodePacketCall, HttpLineTypes, HttpTypes, PacketType, UriTypes};
 pub use dictionary::DictAction;
+pub use empty_enumeration::EmptyEnumeration;
 #[cfg(feature = "independent")]
 pub(crate) use gen_server::directory_operation;
 pub use gen_server::{
@@ -1992,7 +1994,7 @@ impl Adapter {
             // The intrinsic that Erlang definitions of built-in functions use
             // to report argument errors (frontend/stdlib).
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
-            ("exnative_bif", "empty_enumeration", 0) => Some(Self::BifEmptyEnumeration),
+            ("exnative_bif", "empty_enumeration", 1) => Some(Self::BifEmptyEnumeration),
             ("exnative_bif", "inspect_enumerable", 1) => Some(Self::BifInspectEnumerable),
             ("exnative_bif", "keysort_first", 2) => Some(Self::BifKeysortFirst),
             ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
@@ -2683,7 +2685,7 @@ impl Adapter {
             Self::TupleSetElement { zero_based: true } => "Kernel.put_elem/3",
             Self::ErlangElement => "erlang.element/2",
             Self::BifArgumentError => "exnative_bif.argument_error/1",
-            Self::BifEmptyEnumeration => "exnative_bif.empty_enumeration/0",
+            Self::BifEmptyEnumeration => "exnative_bif.empty_enumeration/1",
             Self::BifInspectEnumerable => "exnative_bif.inspect_enumerable/1",
             Self::BifKeysortFirst => "exnative_bif.keysort_first/2",
             Self::BifMapUpdate => "exnative_bif.map_update/4",
@@ -4269,7 +4271,7 @@ impl TypedExpr {
                 details: BifArgumentDetails::Literal(_),
                 ..
             }
-            | ExprKind::EmptyEnumeration
+            | ExprKind::EmptyEnumeration(_)
             | ExprKind::Struct(_) => (&[], &[], None),
         };
         let entries = match &self.kind {
@@ -4501,7 +4503,7 @@ impl TypedExpr {
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
             | ExprKind::BifArgumentError { .. }
-            | ExprKind::EmptyEnumeration
+            | ExprKind::EmptyEnumeration(_)
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::UndefinedMfa { .. }
@@ -5456,7 +5458,7 @@ pub enum ExprKind {
         details: BifArgumentDetails,
         origin: Option<FunctionId>,
     },
-    EmptyEnumeration,
+    EmptyEnumeration(EmptyEnumeration),
     /// erlang:error/1 with a reason the native runtime can report.
     ErlangRaise {
         reason: Box<TypedExpr>,
@@ -14064,8 +14066,14 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::BifEmptyEnumeration => {
+                let clause = args.next().expect("resolved empty enumeration arity");
+                let clause = match &clause.kind {
+                    ExprKind::Atom(name) => EmptyEnumeration::from_name(name),
+                    _ => None,
+                }
+                .expect("a helper names the clause that raises");
                 self.record_capability("raise", adapter.name());
-                (Type::ATOM, ExprKind::EmptyEnumeration)
+                (Type::ATOM, ExprKind::EmptyEnumeration(clause))
             }
             Adapter::BifInspectEnumerable => {
                 let value = args.next().expect("resolved enumerable inspection arity");

@@ -6,7 +6,13 @@ defmodule ExNative.Native.EnumFinite do
 
   def to_list(enumerable), do: :lists.reverse(prepend(enumerable, []))
 
-  def reduce(enumerable, function) do
+  def reduce(list, function) when is_list(list),
+    do: reduce_or(list, function, fn -> :exnative_bif.empty_enumeration(:reduce_list) end)
+
+  def reduce(enumerable, function),
+    do: reduce_or(enumerable, function, fn -> :exnative_bif.empty_enumeration(:reduce) end)
+
+  defp reduce_or(enumerable, function, empty) do
     result = EnumConsumers.reduce_while(enumerable, :empty, fn
       item, :empty -> {:cont, {:value, item}}
       item, {:value, acc} -> {:cont, {:value, function.(item, acc)}}
@@ -14,7 +20,7 @@ defmodule ExNative.Native.EnumFinite do
 
     case result do
       {:value, value} -> value
-      :empty -> :exnative_bif.empty_enumeration()
+      :empty -> empty.()
     end
   end
 

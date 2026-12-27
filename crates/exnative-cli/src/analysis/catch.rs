@@ -444,7 +444,7 @@ fn rescue_class(kind: &ExprKind) -> Option<Result<String, ()>> {
         ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
             Some(Ok("ArgumentError".to_owned()))
         }
-        ExprKind::EmptyEnumeration => Some(Ok("Enum.EmptyError".to_owned())),
+        ExprKind::EmptyEnumeration(_) => Some(Ok("Enum.EmptyError".to_owned())),
         ExprKind::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder, left, right)
             if left.ty.is_integer() && right.ty.is_integer() =>
         {
@@ -507,7 +507,7 @@ pub(super) fn raises_argument_error(kind: &ExprKind) -> bool {
 /// The other exception that native code raises for a library function.
 pub(super) fn library_exception(kind: &ExprKind) -> Option<LibraryException> {
     match kind {
-        ExprKind::EmptyEnumeration
+        ExprKind::EmptyEnumeration(_)
         | ExprKind::ListSequence {
             operation: ListOperation::Min | ListOperation::Max,
             ..

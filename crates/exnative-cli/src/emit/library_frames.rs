@@ -1,6 +1,6 @@
 //! The frames of Elixir's library in the stack of an error that native code
 //! raises for a library function, as in the pinned version of Elixir.
-use crate::analysis::{ExprKind, ListEnd, ListOperation, RegexCall, TrimOp};
+use crate::analysis::{EmptyEnumeration, ExprKind, ListEnd, ListOperation, RegexCall, TrimOp};
 use std::fmt::Write as _;
 
 struct LibraryFrame {
@@ -35,6 +35,30 @@ const fn string(function: &'static str, arity: u8, line: u16) -> LibraryFrame {
     frame("Elixir.String", function, arity, "lib/string.ex", line)
 }
 
+const fn empty(clause: EmptyEnumeration) -> LibraryFrame {
+    use EmptyEnumeration::*;
+    let (function, arity, line) = match clause {
+        Max => ("-max/1-fun-0-", 0, 1926),
+        MaxSorter => ("-max/2-fun-0-", 0, 1926),
+        Min => ("-min/1-fun-0-", 0, 2111),
+        MinSorter => ("-min/2-fun-0-", 0, 2111),
+        MaxBy => ("-max_by/2-fun-0-", 0, 1996),
+        MaxBySorter => ("-max_by/3-fun-0-", 0, 1996),
+        MinBy => ("-min_by/2-fun-0-", 0, 2181),
+        MinBySorter => ("-min_by/3-fun-0-", 0, 2181),
+        MinMax => ("-min_max/1-fun-0-", 0, 2238),
+        MinMaxSorter => ("-min_max/2-fun-0-", 0, 2262),
+        MinMaxBy => ("-min_max_by/2-fun-0-", 0, 2359),
+        MinMaxBySorter => ("-min_max_by/3-fun-0-", 0, 2359),
+        RandomList => ("random", 1, 2485),
+        RandomRange => ("random", 1, 2492),
+        Random => ("random", 1, 2522),
+        ReduceList => ("reduce", 2, 2565),
+        Reduce => ("reduce", 2, 2575),
+    };
+    frame("Elixir.Enum", function, arity, "lib/enum.ex", line)
+}
+
 const SAFE_RUN: LibraryFrame = regex("safe_run", 3, 626);
 const RUN: LibraryFrame = regex("run", 3, 389);
 
@@ -43,23 +67,12 @@ fn frames(kind: &ExprKind) -> Option<Vec<LibraryFrame>> {
         ExprKind::ListSequence {
             operation: ListOperation::Max,
             ..
-        } => vec![frame(
-            "Elixir.Enum",
-            "-max/1-fun-0-",
-            0,
-            "lib/enum.ex",
-            1926,
-        )],
+        } => vec![empty(EmptyEnumeration::Max)],
         ExprKind::ListSequence {
             operation: ListOperation::Min,
             ..
-        } => vec![frame(
-            "Elixir.Enum",
-            "-min/1-fun-0-",
-            0,
-            "lib/enum.ex",
-            2111,
-        )],
+        } => vec![empty(EmptyEnumeration::Min)],
+        ExprKind::EmptyEnumeration(clause) => vec![empty(*clause)],
         ExprKind::ListEndpoint { end, .. } => vec![match end {
             ListEnd::First => frame("Elixir.List", "first!", 1, "lib/list.ex", 325),
             ListEnd::Last => frame("Elixir.List", "last!", 1, "lib/list.ex", 381),

@@ -96,7 +96,8 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::RegexCompile { .. }
         | ExprKind::Regex { .. }
         | ExprKind::RegexReplace { .. }
-        | ExprKind::RegexSplit { .. } => FailureSite::Call,
+        | ExprKind::RegexSplit { .. }
+        | ExprKind::EmptyEnumeration(_) => FailureSite::Call,
         ExprKind::Iodata { .. }
         | ExprKind::ActorIdentityText { .. }
         | ExprKind::BadArity { .. }
@@ -249,7 +250,6 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::StrictBoolean { .. }
         | ExprKind::BooleanNot { .. }
         | ExprKind::Discard { .. }
-        | ExprKind::EmptyEnumeration
         | ExprKind::KeyExceptionMessage { .. }
         | ExprKind::ForCollect { .. }
         | ExprKind::ForCustomCollect { .. }

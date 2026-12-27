@@ -48,7 +48,7 @@ while (( $# )); do
       elixirc -o "$name" "$file"
       command="$entry()"
       case $name in
-        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception|exit-reasons|exit-reasons-library|exit-reasons-observed|last-conversion-watched|library-stack-watched)
+        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception|exit-reasons|exit-reasons-library|exit-reasons-observed|last-conversion-watched|library-stack-watched|empty-stack-watched)
           # Compare monitor and link signals. OTP also logs the crash with
           # a timestamp and process ID specific to this VM.
           command="Logger.configure(level: :none); $command" ;;
@@ -664,6 +664,10 @@ EX
             # Elixir leaves the reports to its log, which is off. Of the 34
             # processes six exit on purpose.
             test "$(grep -c '^\*\* (ArgumentError) ' "$run/stderr")" = 28
+            : >"$out/$name.err"
+          fi
+          if [[ $name == empty-stack-watched ]]; then
+            test "$(grep -c '^\*\* (Enum.EmptyError) ' "$run/stderr")" = 12
             : >"$out/$name.err"
           fi
           if [[ $name == library-stack-watched ]]; then
