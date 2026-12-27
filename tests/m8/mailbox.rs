@@ -2,6 +2,10 @@
 #[path = "actor.rs"]
 mod actor;
 
+#[cfg(all(test, feature = "actor-random"))]
+#[path = "random_runtime.rs"]
+mod random_runtime;
+
 #[cfg(all(test, not(feature = "actor-ets")))]
 #[path = "ets.rs"]
 mod ets;

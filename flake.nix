@@ -1366,6 +1366,10 @@
         "empty-stack-randoms ${./tests/project/empty-stack.ex} native EmptyStack.randoms"
         "empty-stack-actor ${./tests/project/empty-stack.ex} actor EmptyStack.handled"
         "empty-stack-watched ${./tests/project/empty-stack.ex} actor EmptyStack.watched"
+        "process-random ${./tests/project/process-random.ex} actor ProcessRandom.run"
+        "process-random-uniform ${./tests/project/process-random.ex} actor ProcessRandom.uniform_alone"
+        "process-random-legacy ${./tests/project/process-random.ex} actor ProcessRandom.legacy_alone"
+        "empty-stack-randoms-actor ${./tests/project/empty-stack.ex} actor EmptyStack.randoms"
         "extrema-alone-range ${./tests/stdlib/native/extrema_alone.ex} native ExtremaAlone.Case01.main"
         "extrema-alone-stream ${./tests/stdlib/native/extrema_alone.ex} actor ExtremaAlone.Case06.main"
         "extrema-alone-empty ${./tests/stdlib/native/extrema_alone.ex} native ExtremaAlone.Case15.main"
@@ -6780,6 +6784,7 @@
         enum_reductions = native "enum_reductions" "EnumReductionsContract.main/0" bigintVendor;
         enum_extrema = native "enum_extrema" "EnumExtremaContract.main/0" bigintVendor;
         enum_random = withOptions "native" "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; coreMath = true; };
+        enum_random_actor = withOptions "actor" "enum_random" "NativeEnumRandomContract.actor/0" { actorVendor = actorBigintVendor; inherit mathVendor; ryu = floatShort; coreMath = true; };
         enum_slide = native "enum_slide" "NativeEnumSlideContract.main/0" bigintVendor;
         stream_actor = withOptions "actor" "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
         stream_transforms = native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
@@ -7006,6 +7011,10 @@
         ${stdlibNativeApplications.enum_random} > enum-random-native.out
         diff -u enum-random-beam.out enum-random-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enum_random.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_random.ex} -e 'NativeEnumRandomContract.actor()' > enum-random-actor-beam.out
+        ${stdlibNativeApplications.enum_random_actor} > enum-random-actor-native.out
+        diff -u enum-random-actor-beam.out enum-random-actor-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_random_actor.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enum_slide.ex} -e 'NativeEnumSlideContract.main()' > enum-slide-beam.out
         ${stdlibNativeApplications.enum_slide} > enum-slide-native.out
         diff -u enum-slide-beam.out enum-slide-native.out
@@ -7297,7 +7306,7 @@
       # source on BEAM, so it cannot show that a function compiles natively.
       collectionApplications = pkgs.lib.getAttrs [
         "collection_into" "enum" "enum_consumers" "enum_extrema" "enum_finite"
-        "enum_indexing" "enum_module_order" "enum_ordering" "enum_random"
+        "enum_indexing" "enum_module_order" "enum_ordering" "enum_random" "enum_random_actor"
         "enum_reductions" "enum_slide" "enum_sum_bounded" "enum_sum_wide"
         "enumerable" "list" "list_atom_actors" "list_atoms" "list_myers"
         "list_nested_myers" "list_tuple_sorter" "map" "map_path" "map_path_independent"
@@ -8821,6 +8830,11 @@
         cp ${./crates/exnative-cli/src/runtime/ets.rs} ets.rs
         cat ${./crates/exnative-cli/src/runtime/actor.rs} > actor.rs
         cp ${./crates/exnative-cli/src/runtime/supervisor.rs} supervisor.rs
+        cat ${./crates/exnative-cli/src/runtime/random.rs} ${./crates/exnative-cli/src/runtime/random_process.rs} > random_runtime.rs
+        cat >> random_runtime.rs <<'EOF'
+        #[path = "${./tests/m8/process_random.rs}"]
+        mod tests;
+        EOF
         cat >> actor.rs <<'EOF'
         #[cfg(feature = "actor-aliases")]
         include!("${./crates/exnative-cli/src/runtime/process_alias.rs}");
@@ -8913,6 +8927,7 @@
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-global
+        ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-random
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-saved-calls
         ${progressLimit} 60 2m cargo test --frozen --target ${target} --features actor-status
         touch "$out"

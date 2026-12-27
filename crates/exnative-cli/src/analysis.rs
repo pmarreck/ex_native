@@ -12250,9 +12250,6 @@ impl Analyzer<'_> {
                 return self.lower_dictionary(op, args.collect(), span);
             }
             Adapter::Random(operation) => {
-                if self.target == Target::Actor {
-                    return Err(self.actor_error(adapter.name(), span));
-                }
                 if operation == RandomOp::Uniform {
                     self.record_capability("float-arithmetic", adapter.name());
                     return Ok((Type::Float, ExprKind::RandomUniform));

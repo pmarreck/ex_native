@@ -14,11 +14,6 @@ enum Word {
     Modern(u64),
 }
 
-thread_local! {
-    static LEGACY: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
-    static RAND: Cell<Option<Generator>> = const { Cell::new(None) };
-}
-
 #[derive(Clone, Copy)]
 enum Generator {
     Exs64(u64),

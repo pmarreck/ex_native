@@ -170,6 +170,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "actor-saved-calls",
     "actor-status",
     "actor-location",
+    "actor-random",
     "actor-client-frames",
     "actor-ets",
     "actor-raw-file",
@@ -873,6 +874,11 @@ pub fn package(
     if random {
         rust.push_str("\nmod random_runtime {\n");
         rust.push_str(include_str!("runtime/random.rs"));
+        rust.push_str(if program.target == crate::analysis::Target::Actor {
+            include_str!("runtime/random_process.rs")
+        } else {
+            include_str!("runtime/random_thread.rs")
+        });
         if representation.bigint && random_bounded {
             rust.push_str(include_str!("runtime/random_big.rs"));
         }
@@ -2063,6 +2069,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if representation.track_function {
         runtime_features.push("actor-location");
+    }
+    if program.target == crate::analysis::Target::Actor && capabilities.contains_key("random") {
+        runtime_features.push("actor-random");
     }
     if representation.active_sockets {
         runtime_features.push("active-sockets");

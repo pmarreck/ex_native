@@ -30,6 +30,32 @@ defmodule NativeEnumRandomContract do
     :ok
   end
 
+  # The same with processes. The other process has a generator of its own,
+  # which it keeps while it waits.
+  def actor do
+    main()
+    parent = self()
+
+    other =
+      spawn(fn ->
+        :rand.seed(:exsss, {4, 5, 6})
+        first = Enum.take_random([1, 2, 3, 4], 2)
+
+        receive do
+          :go -> send(parent, {first, Enum.take_random(Range.new(1, 200), 3)})
+        end
+      end)
+
+    IO.inspect(Enum.take_random(Range.new(1, 200), 3))
+    send(other, :go)
+
+    receive do
+      {first, second} -> IO.inspect({first, second})
+    end
+
+    IO.inspect(Enum.take_random(Range.new(1, 200), 3))
+  end
+
   defp sample_checksum(items) do
     checksum = Enum.reduce(items, 0, fn
       item, acc when is_integer(item) -> rem(acc * 131 + item, 1_000_000_007)

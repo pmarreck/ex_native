@@ -687,6 +687,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         let mut signal = pin!(self.signals.ready.notified());
         #[cfg(feature = "actor-status")]
         let future = process_status::track(&self.signals.status, future);
+        #[cfg(feature = "actor-random")]
+        let future = crate::random_runtime::per_process(future);
         let mut future = pin!(Some(future));
         let result = poll_fn(|context| {
             if signal.as_mut().poll(context).is_ready() {

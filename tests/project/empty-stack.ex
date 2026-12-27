@@ -9,7 +9,6 @@ defmodule EmptyStack do
     :ok
   end
 
-  # Actor programs have no random numbers yet.
   def randoms do
     seen(fn -> {:ok, Enum.random(empty())} end)
     seen(fn -> {:ok, Enum.random(1..none()//1)} end)
