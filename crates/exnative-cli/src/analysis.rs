@@ -111,6 +111,7 @@ mod undefined;
 mod unicode_adapter;
 mod unicode_codepoint;
 mod unicode_conversion;
+mod watched_reasons;
 pub use file_info::FileInfoCall;
 pub use unicode_codepoint::{
     FlatCodepointCall, GraphemeLengthCall, ImproperCodepointCall, NestedCodepointCall,
@@ -6098,6 +6099,7 @@ pub fn analyze(
         application_env: analyzer.env.cells,
         application_lifecycle,
     };
+    watched_reasons::check(&program)?;
     if program.reachability.capabilities.contains_key("etf-worker") {
         for function in program.functions.values() {
             let mut invalid = None;

@@ -27,26 +27,9 @@ impl Analyzer<'_> {
                         unreachable!("init callback")
                     };
                     startups.entry(target.clone()).or_insert(&plan.init);
-                    pending.push((&plan.init, false));
                     // A failed callback terminates the server. Callers and
                     // ordinary monitors both receive the exception and trace.
-                    pending.extend(
-                        plan.callbacks
-                            .iter()
-                            .map(|callback| (&callback.invocation, false)),
-                    );
-                    if let Some(actions) = &plan.actions {
-                        pending.extend(
-                            actions
-                                .received
-                                .iter()
-                                .chain(&actions.continued)
-                                .map(|event| (&event.invocation, false)),
-                        );
-                    }
-                    // The protected report policy runs after termination.
-                    // Its failures never become monitor or startup reasons.
-                    pending.extend(plan.terminate.iter().map(|call| (call, false)));
+                    pending.extend(plan.process_bodies().map(|body| (body, false)));
                 }
                 ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
                     pending.push((body.as_ref(), true))

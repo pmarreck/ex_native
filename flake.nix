@@ -1320,6 +1320,7 @@
         "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"
         "raised-again ${./tests/project/raised-again.ex} native RaisedAgain.main"
         "raised-again-actor ${./tests/project/raised-again.ex} actor RaisedAgain.actor"
+        "regex-clause ${./tests/project/regex-clause.ex} actor RegexClause.run"
         "clause-arguments ${./tests/project/clause-arguments.ex} native ClauseArguments.regexes"
         "clause-arguments-actor ${./tests/project/clause-arguments.ex} actor ClauseArguments.main"
         "stream-shown ${./tests/project/stream-shown.ex} native StreamShown.main"
@@ -7109,6 +7110,12 @@
           exn check ${./tests/project/stream-shown.ex} "--''${refused%.*}" --entry "StreamShown.refused_''${refused#*.}/0" > stream-refused.log 2>&1 || status=$?
           test "$status" = 1
           grep -F 'error[EXN-TYPE]: native Kernel.inspect/1 requires a supported value layout' stream-refused.log
+        done
+        for refused in monitor nested branch later link server raise literal class again stack; do
+          status=0
+          exn check ${./tests/project/regex-clause.ex} --actor --entry "RegexClause.refused_$refused/0" > regex-refused.log 2>&1 || status=$?
+          test "$status" = 1
+          grep -E '^error\[EXN-ACTOR-UNSUPPORTED\]: the (exit reason|stack) of an unmatched call to RegexClause.only/2 holds its arguments' regex-refused.log
         done
         elixir -r ${./tests/stdlib/native/stream_cycle_timers.ex} -e 'CycleTimersContract.main()' > stream-cycle-timers-beam.out
         ${stdlibNativeApplications.stream_cycle_timers} > stream-cycle-timers-native.out

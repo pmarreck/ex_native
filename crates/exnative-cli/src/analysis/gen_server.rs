@@ -54,6 +54,23 @@ pub struct GenServerStartPlan {
     pub failure: Type,
 }
 
+impl GenServerStartPlan {
+    /// What the process of the server evaluates, and can end with. The
+    /// protected report policy runs after termination. Its failures never
+    /// become monitor or startup reasons.
+    pub fn process_bodies(&self) -> impl Iterator<Item = &TypedExpr> {
+        let callbacks = self.callbacks.iter().map(|callback| &callback.invocation);
+        let events = self.actions.iter().flat_map(|actions| {
+            let events = actions.received.iter().chain(&actions.continued);
+            events.map(|event| &event.invocation)
+        });
+        std::iter::once(&self.init)
+            .chain(callbacks)
+            .chain(events)
+            .chain(&self.terminate)
+    }
+}
+
 impl Analyzer<'_> {
     pub(super) fn gen_server_start(
         &mut self,

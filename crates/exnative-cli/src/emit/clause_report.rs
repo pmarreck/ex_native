@@ -3,7 +3,8 @@
 //!
 //! Most of these errors are rescued and never printed. The error therefore
 //! keeps the arguments, and only a report writes their text and repeats the
-//! checks of the clauses.
+//! checks of the clauses. With processes, an error can go to another thread. If
+//! an argument cannot, such as a regex, the text is written at once.
 use super::case::{emit_attempts, view_declarations, view_scope};
 use super::diagnostic_text::value_text;
 use super::tail::narrow_result;
@@ -59,6 +60,13 @@ pub(super) fn runtime(representation: Representation<'_>) -> (&'static str, &'st
     )
 }
 
+/// Another copy of the report that is already written.
+const COPIED_REPORT: &str = "NativeClauseReport { \
+    arguments: _report.arguments.clone(), \
+    attempts: _report.attempts.iter().map(|attempt| NativeClauseAttempt { \
+        text: attempt.text.clone(), unexamined: attempt.unexamined }).collect(), \
+    total: _report.total }";
+
 /// The Rust expression of a `ClauseReport`, where the subjects of the case
 /// are in scope.
 pub(super) fn emit(
@@ -81,6 +89,12 @@ pub(super) fn emit(
     }
     let report = body(subjects, clauses, mfa, indices, line, representation);
     let (keep, process) = kept_process(clauses);
+    let sendable = |subject: &TypedExpr| representation.shapes.is_sendable(subject.ty);
+    if representation.actor_context && !subjects.iter().all(sendable) {
+        return format!(
+            "{{ let _report = {{ {arguments}{keep}{process}{report} }}; ClauseReport(Box::new(move || {COPIED_REPORT})) }}"
+        );
+    }
     format!("{{ {arguments}{keep}ClauseReport(Box::new(move || {{ {process}{report} }})) }}")
 }
 
