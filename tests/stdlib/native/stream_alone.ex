@@ -89,3 +89,45 @@ defmodule StreamAlone.Case12 do
     IO.inspect(Enum.sum(stream))
   end
 end
+
+defmodule StreamAlone.Case13 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.filter(stream, fn n -> n > 1 end))
+  end
+end
+
+defmodule StreamAlone.Case14 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.flat_map(stream, fn n -> [n, n] end))
+  end
+end
+
+defmodule StreamAlone.Case15 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.split_with(stream, fn n -> n > 1 end))
+  end
+end
+
+defmodule StreamAlone.Case16 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.dedup(stream))
+  end
+end
+
+defmodule StreamAlone.Case17 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.uniq(stream))
+  end
+end
+
+defmodule StreamAlone.Case18 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.reverse(stream))
+  end
+end

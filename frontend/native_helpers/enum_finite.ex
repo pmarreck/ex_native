@@ -37,6 +37,38 @@ defmodule ExNative.Native.EnumFinite do
 
   def sum(enumerable), do: EnumConsumers.sum_by(enumerable, fn item -> item end)
 
+  def filter(enumerable, predicate) do
+    reversed = reduce(enumerable, [], fn item, kept ->
+      case predicate.(item) do
+        false -> kept
+        nil -> kept
+        _ -> [item | kept]
+      end
+    end)
+
+    :lists.reverse(reversed)
+  end
+
+  def split_with(enumerable, predicate) do
+    {kept, others} = reduce(enumerable, {[], []}, fn item, {kept, others} ->
+      case predicate.(item) do
+        false -> {kept, [item | others]}
+        nil -> {kept, [item | others]}
+        _ -> {[item | kept], others}
+      end
+    end)
+
+    {:lists.reverse(kept), :lists.reverse(others)}
+  end
+
+  def flat_map(enumerable, mapper) do
+    :lists.reverse(reduce(enumerable, [], fn item, reversed -> prepend(mapper.(item), reversed) end))
+  end
+
+  def dedup(enumerable), do: dedup_by(enumerable, fn item -> item end)
+  def uniq(enumerable), do: Enum.uniq_by(enumerable, fn item -> item end)
+  def reverse(enumerable), do: prepend(enumerable, [])
+
   def flat_map_reduce(enumerable, initial, function) do
     {acc, reversed} = EnumConsumers.reduce_while(enumerable, {initial, []}, fn item, {acc, reversed} ->
       case function.(item, acc) do

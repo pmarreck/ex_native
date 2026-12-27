@@ -6751,6 +6751,8 @@
         stream_transforms = native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
         stream_map = withOptions "native" "stream_map" "StreamMapContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         stream_map_actor = withOptions "actor" "stream_map" "StreamMapContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
+        stream_lists = withOptions "native" "stream_lists" "StreamListsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        stream_lists_actor = withOptions "actor" "stream_lists" "StreamListsContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
         stream_reduce = native "stream_reduce" "StreamReduceContract.main/0" bigintVendor;
         stream_reduce_actor = withOptions "actor" "stream_reduce" "StreamReduceContract.main/0" { actorVendor = actorBigintVendor; };
         stream_sources = native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
@@ -7010,13 +7012,19 @@
         ${stdlibNativeApplications.stream_map_actor} > stream-map-actor.out
         diff -u stream-map-beam.out stream-map-actor.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_map.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_lists.ex} -e 'StreamListsContract.main()' > stream-lists-beam.out
+        ${stdlibNativeApplications.stream_lists} > stream-lists-native.out
+        diff -u stream-lists-beam.out stream-lists-native.out
+        ${stdlibNativeApplications.stream_lists_actor} > stream-lists-actor.out
+        diff -u stream-lists-beam.out stream-lists-actor.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_lists.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/stream_reduce.ex} -e 'StreamReduceContract.main()' > stream-reduce-beam.out
         ${stdlibNativeApplications.stream_reduce} > stream-reduce-native.out
         diff -u stream-reduce-beam.out stream-reduce-native.out
         ${stdlibNativeApplications.stream_reduce_actor} > stream-reduce-actor.out
         diff -u stream-reduce-beam.out stream-reduce-actor.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_reduce.src}/reachability.json > /dev/null
-        bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 12 \
+        bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 18 \
           ${independentCompiler}/bin/exn ${mixCompiler}/bin/exn
         for entry in alone beside_stream; do
           for target in native actor; do
@@ -7241,7 +7249,7 @@
         "list_nested_myers" "list_tuple_sorter" "map" "map_path" "map_path_independent"
         "mapset_enumerable" "stream" "stream_actor" "stream_chunks"
         "stream_composition" "stream_cycle_timers" "stream_distinct"
-        "stream_map" "stream_map_actor" "stream_reduce" "stream_reduce_actor" "stream_sources" "stream_stateful" "stream_transform" "stream_transforms"
+        "stream_lists" "stream_lists_actor" "stream_map" "stream_map_actor" "stream_reduce" "stream_reduce_actor" "stream_sources" "stream_stateful" "stream_transform" "stream_transforms"
         "zip_group" "zip_pair"
       ] stdlibNativeApplications // {
         upstream_map = upstreamApplications.map;

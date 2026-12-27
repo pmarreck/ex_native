@@ -1,4 +1,6 @@
-use super::{Adapter, Analyzer, ExprKind, Iteration, ListOperation, Type, TypedExpr};
+use super::{
+    Adapter, Analyzer, ExprKind, Iteration, ListOperation, ListPredicate, Type, TypedExpr,
+};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 
@@ -80,6 +82,12 @@ pub(super) fn consumer(adapter: Adapter) -> Option<&'static str> {
         Adapter::Iterate(Iteration::EnumMap) => "map",
         Adapter::Iterate(Iteration::EnumEach) => "each",
         Adapter::ListSequence(ListOperation::Sum) => "sum",
+        Adapter::Iterate(Iteration::EnumFilter) => "filter",
+        Adapter::Iterate(Iteration::EnumFlatMap) => "flat_map",
+        Adapter::ListPredicate(ListPredicate::SplitWith) => "split_with",
+        Adapter::ListDedup => "dedup",
+        Adapter::ListSequence(ListOperation::Uniq) => "uniq",
+        Adapter::ListSequence(ListOperation::Reverse) => "reverse",
         _ => return None,
     })
 }

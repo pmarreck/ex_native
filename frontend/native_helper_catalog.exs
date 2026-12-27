@@ -433,6 +433,7 @@ defmodule ExNative.Frontend.NativeHelperCatalog do
     ]},
     # Any function of Enum can take the items of a stream.
     {"enum_finite.ex", "Stream", :any},
+    {"enum_ordering.ex", "Stream", :any},
     {"enum_ordering.ex", "Enum", [
       {"frequencies", 1}, {"frequencies_by", 2}, {"group_by", 2}, {"group_by", 3},
       {"sort", 1}, {"sort", 2}, {"sort_by", 2}, {"sort_by", 3}, {"uniq_by", 2}
