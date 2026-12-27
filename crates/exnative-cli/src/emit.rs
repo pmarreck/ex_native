@@ -5124,18 +5124,16 @@ fn expression<'a>(
             rust.push_str("; let _arity = ");
             expression(arity, indices, rust, line, mappings, representation);
             let expected = representation.project_operand("_arity", arity.ty, Type::Integer);
-            let noninteger =
-                "errors were found at the given arguments:\n\n  * 2nd argument: not an integer";
-            let negative =
-                "errors were found at the given arguments:\n\n  * 2nd argument: out of range";
-            write!(rust, "; let _requested = ({expected}).ok_or_else(|| RuntimeError::RaisedArgument({noninteger:?}.as_bytes().to_vec()))?; ").unwrap();
+            let noninteger = "  * 2nd argument: not an integer\n";
+            let negative = "  * 2nd argument: out of range\n";
+            write!(rust, "; let _requested = ({expected}).ok_or_else(|| RuntimeError::BifArgument({noninteger:?}))?; ").unwrap();
             let count = if representation.bigint {
                 format!(
-                    "match _requested {{ Integer::Small(n) if n >= 0 => Some(n), Integer::Big(n) if n.as_ref() >= &IBig::from(0) => None, _ => return Err(RuntimeError::RaisedArgument({negative:?}.as_bytes().to_vec())), }}"
+                    "match _requested {{ Integer::Small(n) if n >= 0 => Some(n), Integer::Big(n) if n.as_ref() >= &IBig::from(0) => None, _ => return Err(RuntimeError::BifArgument({negative:?})), }}"
                 )
             } else {
                 format!(
-                    "if _requested < 0 {{ return Err(RuntimeError::RaisedArgument({negative:?}.as_bytes().to_vec())); }} else {{ Some(_requested) }}"
+                    "if _requested < 0 {{ return Err(RuntimeError::BifArgument({negative:?})); }} else {{ Some(_requested) }}"
                 )
             };
             write!(rust, "let _expected = {count}; let _actual: Option<i64> = ").unwrap();

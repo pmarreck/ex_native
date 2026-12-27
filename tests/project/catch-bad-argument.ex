@@ -20,9 +20,13 @@ defmodule CatchBadArgument do
     IO.inspect(reason(fn -> elem({1, 2}, 5 + none()) end))
     IO.inspect(reason(fn -> <<text()::binary-size(5 + none())>> end))
     IO.inspect(reason(fn -> :erlang.list_to_binary([300 + none()]) end))
+    IO.inspect(reason(fn -> is_function(one(), none() - 1) end))
+    IO.inspect(reason(fn -> is_function(one(), word(none())) end))
     IO.inspect(reason(fn -> raise ArgumentError, text() end))
     IO.inspect(message(fn -> Integer.to_string(5, 99 + none()) end))
     IO.inspect(message(fn -> String.to_integer("1", 99 + none()) end))
+    IO.inspect(message(fn -> is_function(one(), none() - 1) end))
+    IO.inspect(message(fn -> is_function(one(), word(none())) end))
   end
 
   def ignored(text) do
@@ -81,6 +85,9 @@ defmodule CatchBadArgument do
     error in ArgumentError -> Exception.message(error)
   end
 
+  defp one, do: fn a -> a end
+  defp word(0), do: :two
+  defp word(number), do: number
   defp none, do: map_size(Map.new([]))
   defp empty, do: Map.keys(Map.new([]))
   defp text, do: if(none() == 0, do: "x", else: "1")
