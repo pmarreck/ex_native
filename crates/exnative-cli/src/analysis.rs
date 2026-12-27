@@ -3265,6 +3265,7 @@ pub struct ActorFailures {
     pub file: Type,
     pub error_info: Type,
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
+    pub library: BTreeMap<LibraryException, FailureLayout>,
     pub thrown: BTreeMap<Repr, FailureLayout>,
     pub erlang: BTreeMap<Repr, FailureLayout>,
     pub exceptions: BTreeMap<Repr, FailureLayout>,
@@ -4725,15 +4726,32 @@ pub struct CatchErrorLayout {
     pub variants: Vec<(RawErrorKind, Type)>,
 }
 
+/// The exceptions, other than an ArgumentError, that native code raises for a
+/// library function. Each has only a message.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LibraryException {
+    EmptyEnumeration,
+    RegexCompile,
+    /// A match that reached a limit of its regex.
+    RegexLimit,
+}
+
+impl LibraryException {
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::EmptyEnumeration => "Enum.EmptyError",
+            Self::RegexCompile => "Regex.CompileError",
+            Self::RegexLimit => "SystemLimitError",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RawErrorKind<T = Type> {
     Raised(RaiseKind),
     UnicodeConversion(ChardataMode),
     EnumerableAtom,
-    EmptyEnumeration,
-    RegexCompile,
-    /// A match that reached a limit of its regex.
-    RegexLimit,
+    Library(LibraryException),
     /// An exception struct passed to erlang:error/1, caught as the struct.
     RaisedStruct(T),
     Match(MatchException, T),
@@ -4748,9 +4766,7 @@ impl<T> RawErrorKind<T> {
             Self::Raised(kind) => RawErrorKind::Raised(kind),
             Self::UnicodeConversion(mode) => RawErrorKind::UnicodeConversion(mode),
             Self::EnumerableAtom => RawErrorKind::EnumerableAtom,
-            Self::EmptyEnumeration => RawErrorKind::EmptyEnumeration,
-            Self::RegexCompile => RawErrorKind::RegexCompile,
-            Self::RegexLimit => RawErrorKind::RegexLimit,
+            Self::Library(exception) => RawErrorKind::Library(exception),
             Self::RaisedStruct(term) => RawErrorKind::RaisedStruct(convert(term)),
             Self::Match(exception, term) => RawErrorKind::Match(exception, convert(term)),
             Self::BadBoolean(term) => RawErrorKind::BadBoolean(convert(term)),
@@ -6538,6 +6554,7 @@ fn lower_functions<'a>(
                     failures
                         .raised
                         .values()
+                        .chain(failures.library.values())
                         .chain(failures.thrown.values())
                         .chain(failures.erlang.values())
                         .chain(failures.exceptions.values())
@@ -9178,9 +9195,7 @@ impl Analyzer<'_> {
                     (self.unicode_conversion_shape(mode), None)
                 }
                 RawErrorKind::EnumerableAtom => (self.enumerable_error_shape(), None),
-                RawErrorKind::EmptyEnumeration => (self.exception_shape("Enum.EmptyError"), None),
-                RawErrorKind::RegexCompile => (self.exception_shape("Regex.CompileError"), None),
-                RawErrorKind::RegexLimit => (self.exception_shape("SystemLimitError"), None),
+                RawErrorKind::Library(exception) => (self.exception_shape(exception.class()), None),
                 RawErrorKind::RaisedStruct(term) => (term, None),
                 RawErrorKind::Match(exception, term) => {
                     if !can_retain_exception_term(&self.shapes, self.target, term) {

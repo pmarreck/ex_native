@@ -3,7 +3,7 @@
 use super::{
     ActorFailures, Analyzer, ArithmeticFailureLayout, Diagnostic, ExprKind, FailureLayout,
     FunctionClauseFailureLayout, FunctionId, MatchException, MatchFailure, Projection, RaiseKind,
-    Target, TransferKind, Type, UnitSource, actor_division_name, cond_failure_span,
+    Target, TransferKind, Type, UnitSource, actor_division_name, catch, cond_failure_span,
     match_exception_terms,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,6 +77,7 @@ impl Analyzer<'_> {
         let sites::Sites {
             has_callback_exit,
             raised,
+            library,
             thrown,
             erlang,
             exceptions,
@@ -94,6 +95,7 @@ impl Analyzer<'_> {
             ..
         } = self.failure_sites(pending);
         if raised.is_empty()
+            && library.is_empty()
             && !has_callback_exit
             && thrown.is_empty()
             && erlang.is_empty()
@@ -158,6 +160,14 @@ impl Analyzer<'_> {
                 (kind, FailureLayout { payload, reason })
             })
             .collect();
+        let library = library
+            .into_iter()
+            .map(|exception| {
+                let payload = self.exception_shape(exception.class());
+                let reason = self.shapes.tuple(vec![payload, raised_stack]);
+                (exception, FailureLayout { payload, reason })
+            })
+            .collect();
         let erlang = erlang
             .into_iter()
             .map(|(repr, payload)| {
@@ -214,6 +224,7 @@ impl Analyzer<'_> {
             file,
             error_info,
             raised,
+            library,
             thrown,
             erlang,
             exceptions,

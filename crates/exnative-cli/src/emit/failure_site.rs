@@ -3,7 +3,9 @@
 //! A handler that reads `__STACKTRACE__` needs the place, and so does the
 //! exit reason of an actor. The match names every kind of expression, so
 //! that a new kind does not compile before somebody has decided.
-use crate::analysis::{ExprKind, MatchFailure, Projection, TypedExpr, actor_division_name};
+use crate::analysis::{
+    BitPart, ExprKind, MatchFailure, Projection, TypedExpr, actor_division_name,
+};
 
 pub(super) enum FailureSite {
     /// The generator adds the frame of this expression to its error.
@@ -82,6 +84,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
             ) || (failure.actor_exception().is_some()
                 && !matches!(failure, MatchFailure::WithElse(_))),
         ),
+        ExprKind::BitBuild(parts) if !parts.iter().any(BitPart::may_fail) => FailureSite::Missing,
         ExprKind::BitBuild { .. }
         | ExprKind::HasFunctionArity { .. }
         | ExprKind::StrictFloat { .. } => FailureSite::Place,

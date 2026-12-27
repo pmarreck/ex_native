@@ -92,9 +92,9 @@ use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
     Active, ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, DecodePacketCall,
     FailureLayout, GivenOption, HttpLineTypes, HttpTypes, InetCall, InetOperation, InetTextCall,
-    InetTextOperation, IpFamily, MathLibrary, OptionLiteral, PacketType, RawErrorKind,
-    SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp, UNSUPPORTED_PACKET_TYPES,
-    UdpCall, UdpOperation, UriTypes,
+    InetTextOperation, IpFamily, LibraryException, MathLibrary, OptionLiteral, PacketType,
+    RawErrorKind, SocketMessages, SocketOption, SocketOptionsCall, SystemEnvOp,
+    UNSUPPORTED_PACKET_TYPES, UdpCall, UdpOperation, UriTypes,
 };
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, ChardataMode, Clock, CollectionArm,
@@ -565,17 +565,18 @@ pub fn package(
         })
         .collect();
     let socket_messages = program.socket_messages();
+    // The exit reason of a process keeps the message of its exception.
+    let exit_messages = program
+        .actor_failures
+        .as_ref()
+        .is_some_and(|failures| !failures.raised.is_empty() || !failures.library.is_empty());
     let representation = Representation {
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         lays_out_terms: &std::cell::Cell::new(false),
         message_inspections: &program.message_inspections,
         in_message: false,
         map_order,
-        // The exit reason of a process keeps the message of a raise.
-        owned_binary: program
-            .actor_failures
-            .as_ref()
-            .is_some_and(|failures| !failures.raised.is_empty())
+        owned_binary: exit_messages
             || chardata
             || nested_graphemes
             || improper_codepoints
@@ -11768,6 +11769,26 @@ fn enumerable_error_fields(representation: Representation<'_>) -> &'static str {
     }
 }
 
+/// The pattern of the error of a library function, and its exception.
+fn library_value(exception: LibraryException, error: &str) -> (&'static str, String) {
+    let (pattern, message) = match exception {
+        LibraryException::EmptyEnumeration => (
+            "RuntimeError::EmptyEnumeration",
+            "EMPTY_ENUMERATION_MESSAGE.into()".to_owned(),
+        ),
+        LibraryException::RegexCompile => (
+            "RuntimeError::RegexCompile(..) | RuntimeError::RegexPattern(..)",
+            format!("{error}.regex_compile_message()"),
+        ),
+        LibraryException::RegexLimit => (
+            "RuntimeError::RegexLimit(..)",
+            format!("{error}.system_limit_message()"),
+        ),
+    };
+    let value = format!(r#"crate::ExnShared::new(("true", Binary::from_buffer({message})))"#);
+    (pattern, value)
+}
+
 fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| shapes.convert(value, ty, layout.reason);
@@ -11800,24 +11821,10 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                 );
                 write!(reason, "RuntimeError::{runtime} => Some({payload}), ").unwrap();
             }
-            RawErrorKind::EmptyEnumeration
-            | RawErrorKind::RegexCompile
-            | RawErrorKind::RegexLimit => {
-                let (pattern, message) = match variant {
-                    RawErrorKind::RegexCompile => (
-                        "RegexCompile(..) | RuntimeError::RegexPattern(..)",
-                        "_try_error.source_error().regex_compile_message()",
-                    ),
-                    RawErrorKind::RegexLimit => {
-                        ("RegexLimit(..)", "_try_error.system_limit_message()")
-                    }
-                    _ => ("EmptyEnumeration", "EMPTY_ENUMERATION_MESSAGE.into()"),
-                };
-                let payload = coerce_reason(
-                    &format!(r#"crate::ExnShared::new(("true", Binary::from_buffer({message})))"#),
-                    source,
-                );
-                write!(reason, "RuntimeError::{pattern} => Some({payload}), ").unwrap();
+            RawErrorKind::Library(exception) => {
+                let (pattern, value) = library_value(exception, "_try_error.source_error()");
+                let payload = coerce_reason(&value, source);
+                write!(reason, "{pattern} => Some({payload}), ").unwrap();
             }
             RawErrorKind::UnicodeConversion(mode) => {
                 let (pattern, payload) = exception::unicode_conversion_payload(
@@ -12050,16 +12057,48 @@ fn emit_actor_failures(
         },
     );
     let fallback = shapes.convert("\"error\"", Type::ATOM, target);
+    // A library call that was the last call of the process, and of each function
+    // before it, leaves no frame of the program.
+    let empty = empty_list(failures.raised_stack, representation);
+    let without_frames = |pattern: &str, value: &str, layout: &FailureLayout| {
+        let payload = representation.rust_type(layout.payload);
+        let reason = shapes.convert("reason", layout.reason, target);
+        format!(
+            "        {pattern} => {{ let exception: {payload} = {value}; let reason = crate::ExnShared::new((exception, {empty})); return ActorExitReason({reason}); }},\n"
+        )
+    };
+    let mut unplaced = String::new();
     rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error && !matches!(&failure.cause, RuntimeError::Exited(_)) { return ActorExitReason(match &failure.cause {\n");
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
-            RaiseKind::Runtime => ("Raised", true),
-            RaiseKind::ExplicitRuntime => ("ExplicitRuntime", false),
-            RaiseKind::Argument => ("ExplicitArgument", false),
+            RaiseKind::Runtime => ("Raised(bytes)", true),
+            RaiseKind::ExplicitRuntime => ("ExplicitRuntime(bytes)", false),
+            // Library code raises the second.
+            RaiseKind::Argument => (
+                "ExplicitArgument(bytes) | RuntimeError::RaisedArgument(bytes)",
+                false,
+            ),
         };
         let payload = representation.rust_type(layout.payload);
         let reason = shapes.convert("reason", layout.reason, target);
-        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, raised_stack(failure, {metadata}, None))); {reason} }},").unwrap();
+        let value = "crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone())))";
+        writeln!(rust, "        RuntimeError::{variant} => {{ let exception: {payload} = {value}; let reason = crate::ExnShared::new((exception, raised_stack(failure, {metadata}, None))); {reason} }},").unwrap();
+        if kind == RaiseKind::Argument {
+            unplaced.push_str(&without_frames(
+                "RuntimeError::RaisedArgument(bytes)",
+                value,
+                layout,
+            ));
+        }
+    }
+    // Elixir's stack has the frames of its library first. They are not here.
+    for (&exception, layout) in &failures.library {
+        let (pattern, value) = library_value(exception, "failure.cause");
+        let payload = representation.rust_type(layout.payload);
+        let reason = shapes.convert("reason", layout.reason, target);
+        writeln!(rust, "        {pattern} => {{ let exception: {payload} = {value}; let reason = crate::ExnShared::new((exception, raised_stack(failure, false, None))); {reason} }},").unwrap();
+        let (pattern, value) = library_value(exception, "error");
+        unplaced.push_str(&without_frames(pattern, &value, layout));
     }
     if let Some(layout) = &failures.arithmetic {
         let reason = shapes.convert("reason", layout.reason, target);
@@ -12210,9 +12249,15 @@ fn emit_actor_failures(
             writeln!(rust, "{},", thrown(source, "*value")).unwrap();
         }
     }
+    // Without places a missing frame would look like this too.
+    let unplaced = if unplaced.is_empty() || !places_only(representation) {
+        String::new()
+    } else {
+        format!("    match error {{\n{unplaced}        _ => {{}}\n    }}\n")
+    };
     writeln!(
         rust,
-        "        _ => {fallback},\n    }}); }}\n    {generic}\n}}"
+        "        _ => {fallback},\n    }}); }}\n{unplaced}    {generic}\n}}"
     )
     .unwrap();
 }

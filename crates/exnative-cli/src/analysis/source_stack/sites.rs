@@ -2,10 +2,11 @@
 //! A startup result only carries failures from that initializer. The source
 //! stack and the actor monitor still use the program's shared representation.
 use super::*;
-use crate::analysis::{CanonicalTypes, Repr, SendFileSource, TypedExpr};
+use crate::analysis::{BitPart, CanonicalTypes, LibraryException, Repr, SendFileSource, TypedExpr};
 
 pub(super) struct Sites {
     pub(super) raised: BTreeSet<RaiseKind>,
+    pub(super) library: BTreeSet<LibraryException>,
     pub(super) thrown: BTreeMap<Repr, Type>,
     pub(super) erlang: BTreeMap<Repr, Type>,
     pub(super) exceptions: BTreeMap<Repr, Type>,
@@ -31,6 +32,7 @@ impl Sites {
     ) -> CanonicalTypes {
         let mut types = CanonicalTypes::default();
         types.extend(self.raised.iter().map(|kind| all.raised[kind].reason));
+        types.extend(self.library.iter().map(|kind| all.library[kind].reason));
         types.extend(self.exceptions.keys().map(|key| all.exceptions[key].reason));
         types.extend(self.erlang.keys().map(|key| all.erlang[key].reason));
         types.extend(self.matched.keys().map(|key| all.matched[key].1.reason));
@@ -57,6 +59,7 @@ impl Analyzer<'_> {
     pub(super) fn failure_sites<'a>(&'a self, mut pending: Vec<(&'a TypedExpr, bool)>) -> Sites {
         let mut checked = BTreeSet::new();
         let mut raised = BTreeSet::new();
+        let mut library = BTreeSet::new();
         let mut thrown = BTreeMap::new();
         let mut erlang = BTreeMap::new();
         let mut exceptions = BTreeMap::new();
@@ -86,7 +89,18 @@ impl Analyzer<'_> {
                 ExprKind::Raise(kind, _, Some(_)) => {
                     raised.insert(*kind);
                 }
-                ExprKind::BifArgumentError {
+                ExprKind::BitBuild(parts) if parts.iter().any(BitPart::may_fail) => {
+                    has_badarg = true;
+                }
+                kind if catch::raises_argument_error(kind) => {
+                    raised.insert(RaiseKind::Argument);
+                }
+                kind if let Some(exception) = catch::library_exception(kind) => {
+                    library.insert(exception);
+                }
+                ExprKind::HasFunctionArity(..)
+                | ExprKind::StrictFloat(..)
+                | ExprKind::BifArgumentError {
                     origin: Some(_), ..
                 }
                 | ExprKind::ClockTime {
@@ -265,6 +279,7 @@ impl Analyzer<'_> {
         }
         Sites {
             raised,
+            library,
             thrown,
             erlang,
             exceptions,

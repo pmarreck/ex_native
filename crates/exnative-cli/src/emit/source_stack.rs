@@ -139,7 +139,10 @@ pub(super) fn emit(
         &builtin_arguments,
         &argument,
     ));
-    if !failures.raised.is_empty() || !failures.exceptions.is_empty() {
+    if !failures.raised.is_empty()
+        || !failures.library.is_empty()
+        || !failures.exceptions.is_empty()
+    {
         rust.push_str(&frames(
             "raised_stack",
             failures.raised_stack,

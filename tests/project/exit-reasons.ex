@@ -22,6 +22,43 @@ defmodule ExitReasons do
     both(fn -> exit(:badarg) end)
   end
 
+  # The same for the errors of library functions, which native code raises
+  # itself. Elixir's stack also has the frames of its library, of which a
+  # native program has none, and more about a segment, so this compares the
+  # frames of this module, by function and line.
+  def library do
+    own(fn -> {:ok, largest(empty())} end)
+    own(fn -> {:ok, Enum.min(empty())} end)
+    own(fn -> {:ok, String.trim(text(), "")} end)
+    own(fn -> {:ok, Integer.parse("12", 99 + none())} end)
+    own(fn -> {:ok, Range.new(1, 5, none())} end)
+    own(fn -> {:ok, List.first!(empty())} end)
+    own(fn -> {:ok, <<text()::binary-size(5 + none())>>} end)
+    own(fn -> {:ok, is_function(&inner/1, none() - 1)} end)
+    # As the last call, the library function replaces the frame of its caller.
+    own(fn -> last(empty()) end)
+    own(fn -> String.trim(text(), "") end)
+  end
+
+  def largest(list), do: Enum.max(list) + 1
+  def last(list), do: Enum.max(list)
+
+  defp own(fun) do
+    {pid, reference} = spawn_monitor(fun)
+
+    receive do
+      {:DOWN, ^reference, :process, ^pid, {reason, stack}} ->
+        IO.inspect(reason)
+
+        for {ExitReasons, function, arity, location} <- stack do
+          IO.inspect({function, arity, Keyword.get(location, :line)})
+        end
+
+      {:DOWN, ^reference, :process, ^pid, reason} ->
+        IO.inspect({:no_stack, reason})
+    end
+  end
+
   def outer(text), do: {:ok, inner(text)}
 
   def inner(text) do

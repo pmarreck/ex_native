@@ -14,6 +14,21 @@ pub enum BitPartKind {
     Unicode(BitEncoding, BitOrder),
 }
 
+impl BitPart {
+    /// Whether the value or its size can be wrong. The width of a constant
+    /// or whole binary is right by its type.
+    pub fn may_fail(&self) -> bool {
+        match &self.kind {
+            BitPartKind::Integer(width, _) => {
+                !self.value.ty.is_integer() || matches!(width, BitWidth::Sized { .. })
+            }
+            BitPartKind::Slice(BitWidth::Remaining(1)) => !self.value.ty.is_bit_sequence(),
+            BitPartKind::Slice(BitWidth::Remaining(8)) => !self.value.ty.is_binary(),
+            BitPartKind::Slice(_) | BitPartKind::Float(..) | BitPartKind::Unicode(..) => true,
+        }
+    }
+}
+
 impl BitPartKind {
     pub fn width(&self) -> Option<&BitWidth> {
         match self {
