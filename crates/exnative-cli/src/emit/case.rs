@@ -1165,6 +1165,29 @@ pub(super) fn ungroup(rust: &mut String, start: usize) -> bool {
     grouped
 }
 
+/// Removes the parentheses around a whole value that ends with the statement.
+/// Without a quote or a comma in it, each other one belongs to a pair.
+fn ungroup_statement(rust: &mut String, start: usize) {
+    let is_plain = |ch: char| ch.is_ascii_alphanumeric() || "_*.[]&<> ()".contains(ch);
+    let value = &rust[start..];
+    let mut depth = 0;
+    let whole = value.len() > 2
+        && value.starts_with('(')
+        && value.chars().all(is_plain)
+        && value.char_indices().all(|(index, ch)| {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            depth > 0 || index + 1 == value.len()
+        });
+    if whole {
+        rust.pop();
+        rust.remove(start);
+    }
+}
+
 /// Writes a value where nothing can bind closer than its parts do.
 pub(super) fn operand<'a>(
     value: &'a TypedExpr,
@@ -1201,7 +1224,7 @@ fn emit_bindings<'a>(
         .unwrap();
         let start = rust.len();
         expression(value, indices, rust, line, mappings, representation);
-        ungroup(rust, start);
+        ungroup_statement(rust, start);
         rust.push_str("; ");
     }
     super::window::finish();
@@ -1622,7 +1645,8 @@ fn emit_match_check<'a>(
                     let tail = if list {
                         "_rest".into()
                     } else {
-                        format!("_list{}.clone()", ".1".repeat(count))
+                        let rest = format!("_list{}", ".1".repeat(count));
+                        super::owned(&rest, member.tail, representation)
                     };
                     shapes.convert(&tail, member.tail, output[count])
                 };

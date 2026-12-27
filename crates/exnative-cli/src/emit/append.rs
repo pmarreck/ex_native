@@ -23,12 +23,12 @@ fn is_empty(value: &str, ty: Type, shapes: &Shapes) -> Option<String> {
         if tests.iter().all(Option::is_none) {
             return None;
         }
-        let mut test = format!("(match &{value} {{ ");
+        let mut test = format!("match &{value} {{ ");
         for (index, member) in tests.iter().enumerate() {
             let member = member.as_deref().unwrap_or("false");
             write!(test, "Shape{id}::V{index}(_member) => {member}, ").unwrap();
         }
-        test.push_str("})");
+        test.push('}');
         return Some(test);
     }
     shapes

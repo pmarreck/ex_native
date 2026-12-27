@@ -143,17 +143,25 @@ fn widened_argument(value: &str, source: Repr, target: Repr, shapes: &Shapes) ->
             "{{ let _cons0 = {value}; let mut _items = Vec::with_capacity({}); ",
             heads.len()
         );
+        // Rust copies an atom.
+        let clone = |ty: Type| if ty.is_atom() { "" } else { ".clone()" };
+        let last = heads.len() - 1;
         for (index, head) in heads.iter().enumerate() {
             let pushed = coerce(
-                &format!("_cons{index}.0.clone()"),
+                &format!("_cons{index}.0{}", clone(*head)),
                 shapes.repr(*head),
                 shapes.repr(*item),
                 shapes,
             );
             write!(
                 code,
-                "_items.push({pushed}); let _cons{} = _cons{index}.1.clone(); ",
-                index + 1
+                "_items.push({pushed}); let _cons{} = _cons{index}.1{}; ",
+                index + 1,
+                if index == last {
+                    clone(tail)
+                } else {
+                    ".clone()"
+                }
             )
             .unwrap();
         }

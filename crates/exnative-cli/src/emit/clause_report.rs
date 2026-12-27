@@ -128,9 +128,10 @@ pub(super) fn from_arguments(
         .unwrap();
         for (index, subject) in subjects.iter().enumerate() {
             let ty = representation.rust_type(subject.ty);
-            let item = "_items.next().expect(\"one item for each argument\").clone()";
+            let item = "*_items.next().expect(\"one item for each argument\")";
+            let item = owned(item, element, representation);
             let value = if shapes.repr(element) == shapes.repr(subject.ty) {
-                item.to_owned()
+                item
             } else if let Some(pattern) = shapes.pattern_for("member", element, subject.ty) {
                 format!(
                     "match {item} {{ {pattern} => member, _ => unreachable!(\"the type of this argument\") }}"

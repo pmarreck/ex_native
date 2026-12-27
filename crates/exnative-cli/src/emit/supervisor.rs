@@ -7,10 +7,10 @@ use crate::analysis::{
     ApplicationStateCase, ChildId, ChildRestart, ChildShutdown, FunctionId, SupervisorChild,
     SupervisorPlan, SupervisorStrategy, Type,
 };
-use crate::emit::owned;
+use crate::emit::{needs_clone, owned};
 use crate::shapes::Repr;
 use crate::shapes::Shape;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 pub(super) fn start<'a>(
@@ -242,6 +242,8 @@ pub(super) fn emit_child<'a>(
         ChildShutdown::Graceful(time) => format!("supervisor::Shutdown::Graceful({time:?})"),
     };
     rust.push_str("{ ");
+    // The arguments that need no clone, such as the names of the target.
+    let mut copied = BTreeSet::new();
     let arity = if let Some((list, positions, select_target)) = child.arguments.callback() {
         let FactoryKind::Supervisor(index) = factory else {
             unreachable!("application start/2 takes direct arguments")
@@ -277,6 +279,9 @@ pub(super) fn emit_child<'a>(
                 for field in 0..2 {
                     let slot = positions.len() + field;
                     let selector = mfa + field;
+                    if !needs_clone(fields[selector], representation) {
+                        copied.insert(slot);
+                    }
                     write!(rust, "let _child_arg{slot} = _arguments.{selector}; ").unwrap();
                 }
             }
@@ -303,6 +308,9 @@ pub(super) fn emit_child<'a>(
                     format!("{{ let _result = {value}; {narrow} }}")
                 };
                 write!(rust, "let _child_arg{position} = {value}; ").unwrap();
+                if !needs_clone(ty, representation) {
+                    copied.insert(position);
+                }
             }
         }
         positions.len() + if select_target { 2 } else { 0 }
@@ -316,6 +324,9 @@ pub(super) fn emit_child<'a>(
                 }
             }
             rust.push_str("; ");
+            if !needs_clone(arg.ty, representation) {
+                copied.insert(position);
+            }
         }
         let arity = child.arguments.inputs().len();
         if child.arguments.returned_targets() {
@@ -336,7 +347,12 @@ pub(super) fn emit_child<'a>(
     };
     write!(rust, "supervisor::ChildSpec {{ id: {id}, restart: {restart}, shutdown: {shutdown}, start: Box::new(move |_actor| {{ ").unwrap();
     for index in 0..arity {
-        write!(rust, "let _start_arg{index} = _child_arg{index}.clone(); ").unwrap();
+        let clone = if copied.contains(&index) {
+            ""
+        } else {
+            ".clone()"
+        };
+        write!(rust, "let _start_arg{index} = _child_arg{index}{clone}; ").unwrap();
     }
     rust.push_str("Box::pin(async move { ");
     if let FactoryKind::Application(states) = factory {
