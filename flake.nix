@@ -7032,7 +7032,7 @@
         ${stdlibNativeApplications.stream_reduce_actor} > stream-reduce-actor.out
         diff -u stream-reduce-beam.out stream-reduce-actor.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_reduce.src}/reachability.json > /dev/null
-        bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 21 \
+        bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 22 \
           ${independentCompiler}/bin/exn ${mixCompiler}/bin/exn
         for entry in alone beside_stream; do
           for target in native actor; do

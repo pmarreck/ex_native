@@ -1,9 +1,10 @@
 defmodule StreamMapContract do
-  # Enum.map/2, each/2 and sum/1 take the items of a stream one at a time.
+  # Enum.map/2, each/2 and sum/1, and Map.new/2, take the items of a stream one at a time.
   def main do
     maps()
     eachs()
     sums()
+    new_maps()
     order()
     mixed()
     cleanup()
@@ -40,6 +41,15 @@ defmodule StreamMapContract do
     IO.inspect(Enum.sum(countdown(0)))
   end
 
+  # Map.new/2: a later key replaces an earlier one.
+  defp new_maps do
+    squares = numbers() |> Stream.map(&double/1) |> Map.new(fn n -> {n, n * n} end)
+    IO.inspect({squares[2], squares[4], squares[6], map_size(squares)})
+    IO.inspect(Map.new(countdown(4), fn n -> {rem(n, 2), n} end)[0])
+    IO.inspect(Map.new(resource(:new, 2), fn n -> IO.inspect({n, :kept}) end)[1])
+    IO.inspect(Map.new(countdown(0), fn n -> {IO.inspect(n), n} end))
+  end
+
   # Each item passes all stages and the function before the next one starts.
   defp order do
     staged = fn ->
@@ -67,6 +77,7 @@ defmodule StreamMapContract do
   defp cleanup do
     IO.inspect(failure(fn -> Enum.map(resource(:map_fails, 3), &fail_at_two/1) end))
     IO.inspect(failure(fn -> Enum.each(resource(:each_fails, 3), &fail_at_two/1) end))
+    IO.inspect(failure(fn -> Map.new(resource(:new_fails, 3), &{fail_at_two(&1), 1}) end))
 
     IO.inspect(
       failure(fn -> resource(:sum_fails, 3) |> Stream.map(&fail_at_two/1) |> Enum.sum() end)

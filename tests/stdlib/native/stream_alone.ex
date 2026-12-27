@@ -152,3 +152,10 @@ defmodule StreamAlone.Case21 do
     IO.inspect(Enum.map_join(stream, ", ", fn n -> n + 1 end))
   end
 end
+
+defmodule StreamAlone.Case22 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(map_size(Map.new(stream, fn n -> {n, n} end)))
+  end
+end

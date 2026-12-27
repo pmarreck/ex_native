@@ -90,6 +90,7 @@ pub(super) fn consumer(adapter: Adapter) -> Option<&'static str> {
         Adapter::ListSequence(ListOperation::Reverse) => "reverse",
         Adapter::Join { .. } => "join",
         Adapter::Iterate(Iteration::EnumMapJoin) => "map_join",
+        Adapter::Iterate(Iteration::MapNew) => "map_new",
         _ => return None,
     })
 }

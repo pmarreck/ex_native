@@ -69,6 +69,9 @@ defmodule ExNative.Native.EnumFinite do
   def uniq(enumerable), do: Enum.uniq_by(enumerable, fn item -> item end)
   def reverse(enumerable), do: prepend(enumerable, [])
 
+  # Map.new/2
+  def map_new(enumerable, mapper), do: :maps.from_list(map(enumerable, mapper))
+
   def join(enumerable), do: join(enumerable, "")
   def join(enumerable, separator), do: map_join(enumerable, separator, fn item -> item end)
 
