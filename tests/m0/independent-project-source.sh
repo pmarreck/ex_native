@@ -48,7 +48,7 @@ while (( $# )); do
       elixirc -o "$name" "$file"
       command="$entry()"
       case $name in
-        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception|exit-reasons|exit-reasons-library|last-conversion-watched)
+        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception|exit-reasons|exit-reasons-library|exit-reasons-observed|last-conversion-watched)
           # Compare monitor and link signals. OTP also logs the crash with
           # a timestamp and process ID specific to this VM.
           command="Logger.configure(level: :none); $command" ;;
@@ -670,10 +670,10 @@ EX
             test "$(grep -c '^\*\* (ArgumentError) ' "$run/stderr")" = 6
             : >"$out/$name.err"
           fi
-          if [[ $name == exit-reasons-library ]]; then
-            # Three of its ten processes fail in Enum.
-            test "$(grep -c '^\*\* (ArgumentError) ' "$run/stderr")" = 7
-            test "$(grep -c '^\*\* (Enum.EmptyError) ' "$run/stderr")" = 3
+          if [[ $name == exit-reasons-library || $name == exit-reasons-observed ]]; then
+            # Six of its twenty processes fail in Enum.
+            test "$(grep -c '^\*\* (ArgumentError) ' "$run/stderr")" = 14
+            test "$(grep -c '^\*\* (Enum.EmptyError) ' "$run/stderr")" = 6
             : >"$out/$name.err"
           fi
         else

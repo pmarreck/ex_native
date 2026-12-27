@@ -146,6 +146,10 @@ struct BadArityFailure {
 struct SourceFailure {
     cause: RuntimeError,
     origin: SourceFrame,
+    /// Whether the frame of a built-in or library function is missing. The
+    /// places are for reports and exit reasons, not for a handler.
+    #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
+    partial: bool,
     #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
     origin_arguments: Option<Box<MatchExceptionTerm>>,
     #[allow(dead_code, reason = "only programs that read a stacktrace use it")]
@@ -238,7 +242,7 @@ impl From<std::io::Error> for RuntimeError {
 }
 
 impl RuntimeError {
-    /// Gives an error without a place this one.
+    /// Gives an error without a place this one, which a handler cannot read.
     #[allow(dead_code, reason = "only a program that reports every place uses it")]
     fn placed(self, origin: SourceFrame) -> Self {
         if matches!(self, Self::Source(_)) || self.class().is_none() {
@@ -247,6 +251,7 @@ impl RuntimeError {
         Self::Source(Box::new(SourceFailure {
             cause: self,
             origin,
+            partial: true,
             origin_arguments: None,
             builtin: None,
             callers: Vec::new(),

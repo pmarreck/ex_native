@@ -40,24 +40,58 @@ defmodule ExitReasons do
     own(fn -> String.trim(text(), "") end)
   end
 
+  # A handler elsewhere that reads its own stack changes none of this.
+  def observed do
+    IO.inspect(captured(text()))
+    library()
+    IO.inspect(passed_on(empty()))
+  end
+
+  defp captured(text) do
+    String.to_integer(text)
+  rescue
+    ArgumentError -> for {ExitReasons, name, _, _} <- __STACKTRACE__, name == :captured, do: name
+  end
+
+  defp passed_on(list) do
+    again(list)
+  rescue
+    error in Enum.EmptyError -> Exception.message(error)
+  end
+
+  defp again(list) do
+    largest(list)
+  rescue
+    error in Enum.EmptyError -> reraise(error, __STACKTRACE__)
+  end
+
   def largest(list), do: Enum.max(list) + 1
   def last(list), do: Enum.max(list)
 
   defp own(fun) do
+    Process.flag(:trap_exit, true)
     {pid, reference} = spawn_monitor(fun)
 
     receive do
-      {:DOWN, ^reference, :process, ^pid, {reason, stack}} ->
-        IO.inspect(reason)
+      {:DOWN, ^reference, :process, ^pid, reason} -> show(reason)
+    end
 
-        for {ExitReasons, function, arity, location} <- stack do
-          IO.inspect({function, arity, Keyword.get(location, :line)})
-        end
+    linked = spawn_link(fun)
 
-      {:DOWN, ^reference, :process, ^pid, reason} ->
-        IO.inspect({:no_stack, reason})
+    receive do
+      {:EXIT, ^linked, reason} -> show(reason)
     end
   end
+
+  defp show({reason, stack}) do
+    IO.inspect(reason)
+
+    for {ExitReasons, function, arity, location} <- stack do
+      IO.inspect({function, arity, Keyword.get(location, :line)})
+    end
+  end
+
+  defp show(reason), do: IO.inspect({:no_stack, reason})
 
   def outer(text), do: {:ok, inner(text)}
 

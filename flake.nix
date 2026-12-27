@@ -1355,6 +1355,7 @@
         "event-stack ${./tests/project/event-stack.ex} actor EventStack.run"
         "exit-reasons ${./tests/project/exit-reasons.ex} actor ExitReasons.run"
         "exit-reasons-library ${./tests/project/exit-reasons.ex} actor ExitReasons.library"
+        "exit-reasons-observed ${./tests/project/exit-reasons.ex} actor ExitReasons.observed"
         "last-conversion ${./tests/project/last-conversion.ex} native LastConversion.caught"
         "last-conversion-actor ${./tests/project/last-conversion.ex} actor LastConversion.caught"
         "last-conversion-watched ${./tests/project/last-conversion.ex} actor LastConversion.watched"

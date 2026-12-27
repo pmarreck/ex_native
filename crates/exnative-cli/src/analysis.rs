@@ -3254,9 +3254,6 @@ pub struct Program {
 }
 
 pub struct ActorFailures {
-    /// Whether a handler reads the stack of an error, and not only a monitor
-    /// or the report of a process.
-    pub reads_stack: bool,
     pub raised_stack: Type,
     pub stack: Type,
     stack_body: Type,

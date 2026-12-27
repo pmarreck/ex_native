@@ -25,6 +25,7 @@ fn integer_zero_divisor(
     RuntimeError::Source(Box::new(SourceFailure {
         cause: RuntimeError::ArithmeticCall(site.name, Box::new(ArithmeticOperands([left, right]))),
         origin: site.origin,
+        partial: false,
         origin_arguments: None,
         builtin: None,
         callers: Vec::new(),

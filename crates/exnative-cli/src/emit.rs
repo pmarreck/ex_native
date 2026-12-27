@@ -219,6 +219,9 @@ struct Representation<'a> {
     /// Whether each error keeps its place: an actor program reports those of
     /// every process, and a handler may read the stack.
     locates_failures: bool,
+    /// Whether reports name the place of every error, also of one without the
+    /// frame of its built-in or library function.
+    reports_places: bool,
     actor_frames: &'a actor_frames::Frames<'a>,
     handlers: &'a certain_rescue::Handlers,
     keeps_process: bool,
@@ -723,6 +726,7 @@ pub fn package(
         ets_row: program.ets_row,
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
+        reports_places: program.target == crate::analysis::Target::Actor,
         locates_failures: program.target == crate::analysis::Target::Actor
             || program.actor_failures.is_some(),
         actor_frames: &actor_frames,
@@ -2271,8 +2275,8 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
             (
                 "callers alone",
                 // The report shows at least the callers of an error without a
-                // place. A handler that reads the stack must not get a part.
-                if places_only(representation) {
+                // place. A handler that reads its stack does not get them.
+                if representation.reports_places {
                     "if !matches!(self, Self::Source(_)) { return self.placed(frame); }"
                 } else {
                     ""
@@ -4428,7 +4432,7 @@ fn expression<'a>(
                     .expect("source error arguments retained");
                 let frame = source_frame(origin, &expr.span, representation);
                 format!(
-                    "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: Some(Box::new(MatchExceptionTerm::V{member}(_source_arguments))), builtin: None, callers: Vec::new() }}))"
+                    "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, partial: false, origin_arguments: Some(Box::new(MatchExceptionTerm::V{member}(_source_arguments))), builtin: None, callers: Vec::new() }}))"
                 )
             } else {
                 error
@@ -5490,7 +5494,7 @@ fn expression<'a>(
             let boundary = module.as_deref().unwrap_or("None");
             write!(
                 rust,
-                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; source_stack(failure, failure.cause.has_exception_info(), {boundary}) }}"
+                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; if failure.partial {{ return Err(RuntimeError::UnsupportedStacktrace); }} source_stack(failure, failure.cause.has_exception_info(), {boundary}) }}"
             )
             .unwrap();
         }
@@ -8506,7 +8510,7 @@ fn expression<'a>(
                         ("erlang", "is_map_key", "erl_erts_errors")
                     };
                     format!(
-                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, replaces_caller: false, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
+                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, partial: false, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: None, replaces_caller: false, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
                     )
                 } else {
                     error
@@ -11549,8 +11553,20 @@ fn located_error(
 ) -> String {
     let origin = source_frame(origin, span, representation);
     format!(
-        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
+        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, partial: false, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
     )
+}
+
+/// The place of an error whose built-in frame is missing, because its
+/// arguments cannot be kept. A handler that reads its stack stops the program.
+fn partial_error(
+    error: &str,
+    origin: &FunctionId,
+    span: &Span,
+    representation: Representation<'_>,
+) -> String {
+    let origin = source_frame(origin, span, representation);
+    format!("({error}).placed({origin})")
 }
 
 fn source_frame(origin: &FunctionId, span: &Span, representation: Representation<'_>) -> String {
@@ -11622,8 +11638,8 @@ fn located_builtin(
     let Some(arguments) =
         failures.and_then(|failures| call.argument_list(&failures.argument_lists, shapes))
     else {
-        return (places_only(representation) && !replaces_caller(expression, representation))
-            .then(|| located_error(error.into(), origin, &expression.span, representation));
+        return (representation.reports_places && !replaces_caller(expression, representation))
+            .then(|| partial_error(error, origin, &expression.span, representation));
     };
     let values = |arguments| {
         let element = list_element(arguments, shapes).expect("BIF arguments have an element");
@@ -11695,15 +11711,15 @@ fn located_bif_error_in(
             "None"
         };
         format!(
-            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, replaces_caller: {replaces_caller}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
+            "RuntimeError::Source(Box::new(SourceFailure {{ origin: {frame}, partial: false, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, error_info_cause: {cause}, replaces_caller: {replaces_caller}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new(), cause: {error} }}))"
         )
-    } else if places_only(representation)
+    } else if representation.reports_places
         && !replaces_caller(expression, representation)
         && let Some(origin) = representation
             .actor_frames
             .get(&actor_frames::site(expression))
     {
-        located_error(error, origin, &expression.span, representation)
+        partial_error(&error, origin, &expression.span, representation)
     } else {
         error
     }
@@ -11721,7 +11737,7 @@ fn place_frame(expression: &TypedExpr, representation: Representation<'_>) -> Op
     let origin = representation
         .actor_frames
         .get(&actor_frames::site(expression))
-        .filter(|_| places_only(representation))?;
+        .filter(|_| representation.reports_places)?;
     Some(source_frame(origin, &expression.span, representation))
 }
 
@@ -11754,14 +11770,6 @@ fn place_rest(
         "; (|| -> Result<{result}, RuntimeError> {{ Ok({{ {statements} }}) }})(){place}? }}"
     )
     .unwrap();
-}
-
-/// Whether the error of a built-in whose arguments no process or handler
-/// needs still gets its place, for the report. A handler that reads the
-/// stack would miss the frame of the built-in, and gets none.
-fn places_only(representation: Representation<'_>) -> bool {
-    let failures = representation.actor_failures;
-    representation.locates_failures && !failures.is_some_and(|failures| failures.reads_stack)
 }
 
 fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>) -> String {
@@ -12262,8 +12270,8 @@ fn emit_actor_failures(
             writeln!(rust, "{},", thrown(source, "*value")).unwrap();
         }
     }
-    // Without places a missing frame would look like this too.
-    let unplaced = if unplaced.is_empty() || !places_only(representation) {
+    // Without places, any missing frame would look like this.
+    let unplaced = if unplaced.is_empty() || !representation.reports_places {
         String::new()
     } else {
         format!("    match error {{\n{unplaced}        _ => {{}}\n    }}\n")
