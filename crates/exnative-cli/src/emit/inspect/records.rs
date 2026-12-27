@@ -74,32 +74,13 @@ pub(super) fn version(
     order: [usize; 5],
     representation: Representation<'_>,
 ) -> String {
-    let [_, _, _, pre, build] = order;
-    let pre_present = if representation.shapes.is_empty_list(fields[pre].1) {
-        "false".to_owned()
-    } else {
-        let length = length_method(fields[pre].1, representation.shapes);
-        format!("value.{pre}.{length}() != 0")
-    };
-    let build_type = fields[build].1;
-    let build_present = if representation
-        .shapes
-        .alternatives(&build_type)
-        .iter()
-        .any(|member| member.is_atom())
-    {
-        let atom =
-            representation.project_operand(&format!("&value.{build}"), build_type, Type::ATOM);
-        format!("!({atom}).is_some_and(|atom| *atom == \"nil\")")
-    } else {
-        "true".to_owned()
-    };
+    let [pre_present, build_present] = version_conditions(fields, order, "value", representation);
     let filter = format!(
         ".filter(|index| match *index {{ 3 => {pre_present}, 4 => {build_present}, _ => true }})"
     );
     let fields = order
         .into_iter()
-        .zip(["major:", "minor:", "patch:", "pre:", "build:"])
+        .zip(VERSION_LABELS)
         .map(|(index, label)| (index, label, fields[index].1));
     enclosed_fields(
         ["%Version{", "}"],
@@ -110,27 +91,93 @@ pub(super) fn version(
     )
 }
 
-pub(super) fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {
-    if bigint {
-        format!("matches!(&value.{year}, Integer::Small(-9999..=9999))")
+pub(in crate::emit) const VERSION_LABELS: [&str; 5] =
+    ["major:", "minor:", "patch:", "pre:", "build:"];
+
+/// Whether a version shows its `pre` and its `build`.
+pub(in crate::emit) fn version_conditions(
+    fields: &[(String, Type)],
+    order: [usize; 5],
+    value: &str,
+    representation: Representation<'_>,
+) -> [String; 2] {
+    let [_, _, _, pre, build] = order;
+    let pre_present = if representation.shapes.is_empty_list(fields[pre].1) {
+        "false".to_owned()
     } else {
-        format!("(-9999..=9999).contains(&value.{year})")
+        let length = length_method(fields[pre].1, representation.shapes);
+        format!("{value}.{pre}.{length}() != 0")
+    };
+    let build_type = fields[build].1;
+    let build_present = if representation
+        .shapes
+        .alternatives(&build_type)
+        .iter()
+        .any(|member| member.is_atom())
+    {
+        let atom =
+            representation.project_operand(&format!("&{value}.{build}"), build_type, Type::ATOM);
+        format!("!({atom}).is_some_and(|atom| *atom == \"nil\")")
+    } else {
+        "true".to_owned()
+    };
+    [pre_present, build_present]
+}
+
+/// The call that writes a date, a time or both to `text`.
+pub(in crate::emit) fn iso_call(
+    ty: Type,
+    value: &str,
+    text: &str,
+    representation: Representation<'_>,
+) -> Option<String> {
+    let shapes = representation.shapes;
+    let bigint = representation.bigint;
+    let year_fits_sigil = |year: usize| {
+        if bigint {
+            format!("matches!(&{value}.{year}, Integer::Small(-9999..=9999))")
+        } else {
+            format!("(-9999..=9999).contains(&{value}.{year})")
+        }
+    };
+    let date = |[year, month, day]: [usize; 3]| {
+        format!("[&{value}.{year}, &{value}.{month}, &{value}.{day}]")
+    };
+    let time = |[hour, minute, second, microsecond]: [usize; 4]| {
+        iso_integer_values(
+            &format!(
+                "&{value}.{hour}, &{value}.{minute}, &{value}.{second}, &{value}.{microsecond}.0, &{value}.{microsecond}.1"
+            ),
+            bigint,
+        )
+    };
+    if let Some(fields) = shapes.iso_date_inspection_fields(ty) {
+        let sigil = year_fits_sigil(fields[0]);
+        return Some(format!("iso_date({text}, {}, {sigil})", date(fields)));
     }
+    if let Some(fields) = shapes.iso_time_inspection_fields(ty) {
+        return Some(format!("iso_time({text}, {})", time(fields)));
+    }
+    if let Some((day, clock)) = shapes.iso_naive_datetime_inspection_fields(ty) {
+        let sigil = year_fits_sigil(day[0]);
+        return Some(format!(
+            "iso_naive_datetime({text}, {}, {}, {sigil})",
+            date(day),
+            time(clock)
+        ));
+    }
+    let (day, clock, [zone, abbreviation, utc, standard]) =
+        shapes.iso_datetime_inspection_fields(ty)?;
+    let sigil = year_fits_sigil(day[0]);
+    let offsets = iso_integer_values(&format!("&{value}.{utc}, &{value}.{standard}"), bigint);
+    Some(format!(
+        "iso_datetime({text}, {}, {}, {sigil}, {value}.{zone}.as_bytes(), {value}.{abbreviation}.as_bytes(), {offsets})",
+        date(day),
+        time(clock)
+    ))
 }
 
-pub(super) fn iso_time_components(
-    [hour, minute, second, microsecond]: [usize; 4],
-    bigint: bool,
-) -> String {
-    iso_integer_values(
-        &format!(
-            "&value.{hour}, &value.{minute}, &value.{second}, &value.{microsecond}.0, &value.{microsecond}.1"
-        ),
-        bigint,
-    )
-}
-
-pub(super) fn iso_integer_values(fields: &str, bigint: bool) -> String {
+fn iso_integer_values(fields: &str, bigint: bool) -> String {
     let integers = if bigint {
         r#".map(|component| match component {
             Integer::Small(value) => *value,
@@ -148,17 +195,7 @@ pub(super) fn regex(
     options_ty: Type,
     representation: Representation<'_>,
 ) -> String {
-    let opts = representation
-        .shapes
-        .list_element(options_ty)
-        .expect("regex options list");
-    let modifiers = match opts {
-        Some(ty) => {
-            let option = regex_option(ty, "_option", representation);
-            format!("regex_modifiers(value.{options}.iter().map(|_option| {option}))")
-        }
-        None => "Some(String::new())".into(),
-    };
+    let modifiers = regex_modifiers(&format!("value.{options}"), options_ty, representation);
     let inspect_options = function(representation.shapes.repr(options_ty));
     format!(
         r#"let source = value.{source}.as_bytes();
@@ -180,6 +217,23 @@ pub(super) fn regex(
             out.text.push(b')');
         }}"#
     )
+}
+
+/// `Option<String>`: the letters after a regex sigil, if they can express
+/// the options.
+pub(in crate::emit) fn regex_modifiers(
+    options: &str,
+    ty: Type,
+    representation: Representation<'_>,
+) -> String {
+    let element = representation.shapes.list_element(ty);
+    match element.expect("regex options list") {
+        Some(ty) => {
+            let option = regex_option(ty, "_option", representation);
+            format!("regex_modifiers({options}.iter().map(|_option| {option}))")
+        }
+        None => "Some(String::new())".into(),
+    }
 }
 
 fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> String {

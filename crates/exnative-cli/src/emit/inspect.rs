@@ -12,7 +12,7 @@ mod keyword;
 mod records;
 mod stream;
 pub(super) use keyword::keyword_item;
-use records::*;
+use records::{inspected_struct, iso_call, regex, version};
 pub(super) fn function(ty: Repr) -> String {
     match ty {
         Repr::Integer => "inspect_integer".into(),
@@ -90,12 +90,6 @@ pub(super) fn emit<'a>(
         .reachability
         .capabilities
         .contains_key("inspect-integer-radix");
-    if layouts
-        .values()
-        .any(|&ty| shapes.regex_inspection_fields(ty).is_some())
-    {
-        rust.push_str(include_str!("../runtime/inspect_regex.rs"));
-    }
     if layouts
         .values()
         .any(|&ty| matches!(shapes.get(ty), Some(Shape::RawFile { .. })))
@@ -259,38 +253,8 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             {
                 regex(source, options, fields[options].1, representation)
             }
-            Shape::Struct { .. }
-                if let Some([year, month, day]) = representation.shapes.iso_date_inspection_fields(ty) =>
-            {
-                let sigil = iso_year_fits_sigil(year, representation.bigint);
-                format!("out.iso_date(&value.{year}, &value.{month}, &value.{day}, {sigil});")
-            }
-            Shape::Struct { .. }
-                if let Some(fields) = representation.shapes.iso_time_inspection_fields(ty) =>
-            {
-                let time = iso_time_components(fields, representation.bigint);
-                format!("out.iso_time({time});")
-            }
-            Shape::Struct { .. }
-                if let Some(([year, month, day], fields)) = representation.shapes.iso_naive_datetime_inspection_fields(ty) =>
-            {
-                let sigil = iso_year_fits_sigil(year, representation.bigint);
-                let time = iso_time_components(fields, representation.bigint);
-                format!(
-                    "out.iso_naive_datetime([&value.{year}, &value.{month}, &value.{day}], {time}, {sigil});"
-                )
-            }
-            Shape::Struct { .. }
-                if let Some(([year, month, day], fields, [zone, abbreviation, utc, standard])) =
-                    representation.shapes.iso_datetime_inspection_fields(ty) =>
-            {
-                let sigil = iso_year_fits_sigil(year, representation.bigint);
-                let time = iso_time_components(fields, representation.bigint);
-                let offsets = iso_integer_values(&format!("&value.{utc}, &value.{standard}"), representation.bigint);
-                format!(
-                    "let [utc, standard] = {offsets}; out.iso_datetime([&value.{year}, &value.{month}, &value.{day}], \
-                    {time}, {sigil}, value.{zone}.as_bytes(), value.{abbreviation}.as_bytes(), utc + standard);"
-                )
+            Shape::Struct { .. } if let Some(call) = iso_call(ty, "value", "&mut out.text", representation) => {
+                format!("{call};")
             }
             Shape::Struct { module, .. } if module == "Elixir.Stream" => {
                 stream::stream(ty, representation)

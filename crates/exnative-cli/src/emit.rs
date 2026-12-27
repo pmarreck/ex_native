@@ -2617,6 +2617,20 @@ fn reachable_declarations(
         result.push_str(include_str!("runtime/recursive_list.rs"));
         result.push('\n');
     }
+    for (names, runtime) in [
+        (
+            ["iso_date", "iso_time", "iso_naive_datetime", "iso_datetime"].as_slice(),
+            include_str!("runtime/inspect_iso.rs"),
+        ),
+        (
+            &["regex_modifiers"],
+            include_str!("runtime/inspect_regex.rs"),
+        ),
+    ] {
+        if identifiers().any(|name| names.contains(&name)) {
+            result.push_str(runtime);
+        }
+    }
     let encoded_keys =
         identifiers().any(|name| matches!(name, "EncodedKeyMap" | "KeyEncoding" | "ets_term_cmp"));
     if encoded_keys || identifiers().any(|name| name == "NativeMap") {

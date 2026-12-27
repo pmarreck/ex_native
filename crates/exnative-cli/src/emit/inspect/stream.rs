@@ -9,8 +9,17 @@ use std::fmt::Write as _;
 /// for each stage. Here, a stage of a stream holds that stream as its source.
 /// A function prints without the numbers that depend on Elixir's compiler.
 pub(super) fn stream(ty: Type, representation: Representation<'_>) -> String {
-    let functions = functions(ty, "value", representation);
-    let source = source(ty, "value", representation);
+    let functions = stream_functions(ty, "value", representation);
+    let printer = Printer {
+        value: &|ty, value| {
+            format!(
+                "{}(out, &{value});",
+                function(representation.shapes.repr(ty))
+            )
+        },
+        empty: "out.colored_text(\"[]\", InspectColor::List);",
+    };
+    let source = stream_source(ty, "value", &printer, representation);
     format!(
         "let functions: usize = {functions};
         out.text.push_str(\"#Stream<\");
@@ -25,7 +34,11 @@ pub(super) fn stream(ty: Type, representation: Representation<'_>) -> String {
 }
 
 /// How many functions the stream shows.
-fn functions(ty: Type, value: &str, representation: Representation<'_>) -> String {
+pub(in crate::emit) fn stream_functions(
+    ty: Type,
+    value: &str,
+    representation: Representation<'_>,
+) -> String {
     let Some(StreamFields { source, stage }) = representation.shapes.stream_fields(ty) else {
         return "0".into();
     };
@@ -33,7 +46,7 @@ fn functions(ty: Type, value: &str, representation: Representation<'_>) -> Strin
         source,
         &format!("{value}.{SOURCE_FIELD}"),
         representation,
-        &functions,
+        &|ty, value| stream_functions(ty, value, representation),
     );
     let more = match earlier.as_str() {
         "0" => "1".into(),
@@ -47,19 +60,27 @@ fn functions(ty: Type, value: &str, representation: Representation<'_>) -> Strin
     }
 }
 
+/// The code that shows a value, and the one for an empty list.
+pub(in crate::emit) struct Printer<'a> {
+    pub(in crate::emit) value: &'a dyn Fn(Type, &str) -> String,
+    pub(in crate::emit) empty: &'a str,
+}
+
 /// Prints the first source of the stream.
-fn source(ty: Type, value: &str, representation: Representation<'_>) -> String {
-    let print = |ty: Type, value: &str| {
-        format!(
-            "{}(out, &{value});",
-            function(representation.shapes.repr(ty))
-        )
-    };
+pub(in crate::emit) fn stream_source(
+    ty: Type,
+    value: &str,
+    printer: &Printer<'_>,
+    representation: Representation<'_>,
+) -> String {
+    let print = printer.value;
     let Some(fields) = representation.shapes.stream_fields(ty) else {
         return print(ty, value);
     };
     let held = format!("{value}.{SOURCE_FIELD}");
-    let mut body = members(fields.source, &held, representation, &source);
+    let mut body = members(fields.source, &held, representation, &|ty, value| {
+        stream_source(ty, value, printer, representation)
+    });
     if let Some(zero) = amount_is_zero(fields.stage, value, &[WHOLE_AT_ZERO], representation) {
         body = format!(
             "if {zero} {{ {} }} else {{ {body} }}",
@@ -67,9 +88,7 @@ fn source(ty: Type, value: &str, representation: Representation<'_>) -> String {
         );
     }
     if let Some(zero) = amount_is_zero(fields.stage, value, &[EMPTY_AT_ZERO], representation) {
-        body = format!(
-            "if {zero} {{ out.colored_text(\"[]\", InspectColor::List); }} else {{ {body} }}"
-        );
+        body = format!("if {zero} {{ {} }} else {{ {body} }}", printer.empty);
     }
     body
 }
@@ -79,18 +98,22 @@ fn members(
     ty: Type,
     value: &str,
     representation: Representation<'_>,
-    each: &dyn Fn(Type, &str, Representation<'_>) -> String,
+    each: &dyn Fn(Type, &str) -> String,
 ) -> String {
     let shapes = representation.shapes;
     let (Repr::Shape(id), Some(Shape::Union(members))) = (shapes.repr(ty), shapes.get(ty)) else {
-        return each(ty, value, representation);
+        return each(ty, value);
     };
     let bodies = members
         .iter()
-        .map(|&ty| each(ty, "(*item)", representation))
+        .map(|&ty| each(ty, "(*item)"))
         .collect::<Vec<_>>();
-    if bodies.iter().all(|body| body == "0") {
-        return "0".into();
+    // The same for each layout, such as a number of functions.
+    if ["0", "false"]
+        .iter()
+        .any(|constant| bodies.iter().all(|body| body == constant))
+    {
+        return bodies[0].clone();
     }
     let mut code = format!("match &{value} {{ ");
     for (index, body) in bodies.iter().enumerate() {
