@@ -230,6 +230,8 @@ impl Analyzer<'_> {
                 )?
             };
             clauses.push(plan.clause(guards, next));
+        } else {
+            self.note_impossible(&rhs.id);
         }
         if generator && !exhaustive {
             let failed = subject.expression(&format!("{}.failed", rhs.id), &rhs.span);

@@ -3,10 +3,9 @@ use super::CASE_VISITS;
 use super::checks::independent_tuple_pattern;
 use super::coverage::{case_pattern_covers, case_root_versions, clause_atoms, subject_layout};
 use super::{
-    Analyzer, BTreeSet, BooleanOp, CaseClause, Clause, ClauseChecks, ClausePatternChecks,
-    Diagnostic, Expr, ExprKind, FunctionId, GuardFact, MatchFailure, MatchStep, PatternNode,
-    PatternPlan, PatternScope, Subject, Type, TypedExpr, case_guard_result, export_capture,
-    pattern_atom,
+    Analyzer, BTreeSet, CaseClause, Clause, ClauseChecks, ClausePatternChecks, Diagnostic, Expr,
+    ExprKind, FunctionId, GuardFact, MatchFailure, MatchStep, PatternNode, PatternPlan,
+    PatternScope, Subject, Type, TypedExpr, case_guard_result, export_capture, pattern_atom,
 };
 
 impl Analyzer<'_> {
@@ -35,64 +34,6 @@ impl Analyzer<'_> {
             MatchFailure::SourceCase,
             export,
         )
-    }
-
-    /// Whether a guard is true for every value its inputs' types allow:
-    /// `true`, a type test that every alternative passes, or a conjunction
-    /// of such guards, as Erlang writes `is_atom(M), is_list(A)`.
-    fn statically_true(&self, guard: &TypedExpr) -> bool {
-        match &guard.kind {
-            ExprKind::Atom(atom) => atom == "true",
-            ExprKind::TypePredicate(predicate, input)
-                if matches!(input.kind, ExprKind::Variable(_)) =>
-            {
-                self.shapes
-                    .alternatives(&input.ty)
-                    .iter()
-                    .all(|&ty| predicate.result_for(ty, &self.shapes) == Some(true))
-            }
-            ExprKind::ShortBoolean(BooleanOp::And, left, right) => {
-                self.statically_true(left) && self.statically_true(right)
-            }
-            ExprKind::HasFunctionArity(input, arity)
-                if matches!(input.kind, ExprKind::Variable(_)) =>
-            {
-                let ExprKind::Integer(arity) = arity.kind else {
-                    return false;
-                };
-                let alternatives = self.shapes.alternatives(&input.ty);
-                usize::try_from(arity).is_ok_and(|arity| {
-                    alternatives
-                        .iter()
-                        .all(|&ty| self.shapes.function_arity(ty) == Some(arity))
-                })
-            }
-            // One side decides. The right one does only if the left one
-            // cannot raise, which would fail the guard.
-            ExprKind::ShortBoolean(BooleanOp::Or, left, right)
-                if self.statically_true(left)
-                    || (matches!(&left.kind, ExprKind::TypePredicate(_, input)
-                        if matches!(input.kind, ExprKind::Variable(_)))
-                        && self.statically_true(right)) =>
-            {
-                true
-            }
-            // The alternatives may pass different tests. Restrict this
-            // proof to total predicates on the very same variable.
-            ExprKind::ShortBoolean(BooleanOp::Or, left, right) => {
-                let (ExprKind::TypePredicate(a, x), ExprKind::TypePredicate(b, y)) =
-                    (&left.kind, &right.kind)
-                else {
-                    return false;
-                };
-                matches!((&x.kind, &y.kind), (ExprKind::Variable(v), ExprKind::Variable(w)) if v == w)
-                    && self.shapes.alternatives(&x.ty).iter().all(|&ty| {
-                        a.result_for(ty, &self.shapes) == Some(true)
-                            || b.result_for(ty, &self.shapes) == Some(true)
-                    })
-            }
-            _ => false,
-        }
     }
 
     pub(in crate::analysis) fn match_clauses(
@@ -171,7 +112,7 @@ impl Analyzer<'_> {
             MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
             MatchFailure::Unreachable | MatchFailure::Receive | MatchFailure::Arithmetic(_) => {}
         }
-        'clauses: for clause in clauses {
+        'clauses: for (position, clause) in clauses.iter().enumerate() {
             if let (Some(known), Some(remaining)) = (&known_atoms, &mut remaining)
                 && known.is_subset(&covered_atoms)
             {
@@ -181,6 +122,7 @@ impl Analyzer<'_> {
                 && let Some(atoms) = clause_atoms(clause, subject_version)
             {
                 if known.is_disjoint(&atoms) {
+                    self.note_impossible(&clause.body.id);
                     continue;
                 }
                 covered_atoms.extend(atoms);
@@ -240,6 +182,7 @@ impl Analyzer<'_> {
                                     }))
                         })
                     else {
+                        self.note_mismatch(clause, &roots);
                         continue 'clauses;
                     };
                     if narrowed.ty.canonical_key() != subject.ty.canonical_key()
@@ -265,6 +208,7 @@ impl Analyzer<'_> {
                         })
                     })
                 {
+                    self.note_impossible(&clause.body.id);
                     continue 'clauses;
                 }
                 let matched = if let Some(expected) = pattern_atom(pattern)
@@ -280,6 +224,7 @@ impl Analyzer<'_> {
                     )?
                 };
                 if !matched {
+                    self.note_impossible(&clause.body.id);
                     failure.record_attempt(
                         clause,
                         ClauseChecks::Rejected {
@@ -293,6 +238,7 @@ impl Analyzer<'_> {
                 }
             }
             if let Some(index) = self.mismatched_pair_subject(&pair_subjects, &plan.checks) {
+                self.note_impossible(&clause.body.id);
                 failure.record_attempt(
                     clause,
                     ClauseChecks::Rejected {
@@ -303,6 +249,7 @@ impl Analyzer<'_> {
             }
             self.refine_list_atoms(&subjects, &mut plan);
             if !self.refine_guard(&clause.guards, &mut plan) {
+                self.note_impossible(&clause.body.id);
                 failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;
             }
@@ -460,6 +407,10 @@ impl Analyzer<'_> {
             }
             lowered.push(plan.clause(guards, body));
             if exhaustive {
+                // Later clauses are not looked at.
+                for clause in &clauses[position + 1..] {
+                    self.note_mismatch(clause, &roots);
+                }
                 break;
             }
         }

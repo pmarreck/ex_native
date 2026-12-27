@@ -6874,6 +6874,9 @@ struct CallFrame {
     receivers: BTreeMap<u32, String>,
     read_parameters: app_env::ReadParameters,
     exports: BTreeSet<(u32, String, usize)>,
+    /// Clauses, by the body, and values of matches whose patterns cannot match
+    /// for the types of this instance (never_returns/source.rs).
+    impossible: BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -7330,6 +7333,7 @@ impl Analyzer<'_> {
         };
         self.stack.push(CallFrame {
             exports: BTreeSet::new(),
+            impossible: BTreeSet::new(),
             read_parameters,
             source: id.clone(),
             instance: instance.clone(),
@@ -7515,14 +7519,15 @@ impl Analyzer<'_> {
         }
         #[cfg(feature = "independent")]
         self.remember_returned_projection(&instance, &body);
-        self.stack.pop();
+        let frame = self.stack.pop().expect("the active function");
         self.active.remove(&instance);
         let direct_float_frame = function.direct_float_frame.filter(|frame| {
             matches!(&body.kind, ExprKind::FloatBinary(operation, left, right)
                 if left.ty.is_float() && right.ty.is_float()
                     && (matches!(frame, DirectFloatFrame::Bare) || *operation == FloatOp::Multiply))
         });
-        let beam_proves_no_return = self.beam_proves_no_return(&body, &origin.module);
+        let beam_proves_no_return =
+            body.diverges() && self.beam_proves_function(id, &frame.impossible);
         self.lowered.insert(
             instance.clone(),
             LoweredFunction {
@@ -8206,15 +8211,27 @@ impl Analyzer<'_> {
                 let items = self.collection_items(items, caller, params)?;
                 let tail = tail
                     .as_deref()
-                    .map(|value| self.expression(value, caller, params).map(Box::new))
+                    .map(|value| self.expression(value, caller, params))
                     .transpose()?;
-                self.list_literal(items, tail)?
+                let count = items.len();
+                match self.unless_raises(items.into_iter().chain(tail).collect()) {
+                    Ok(mut items) => {
+                        let tail = items.split_off(count).pop().map(Box::new);
+                        self.list_literal(items, tail)?
+                    }
+                    Err(statements) => Self::raising(statements),
+                }
             }
             Node::Tuple { items } => {
                 let items = self.collection_items(items, caller, params)?;
-                self.record_capability("typed-tuple", "tuple literal");
-                let ty = self.tuple_literal_layout(caller, &items);
-                (ty, ExprKind::Tuple(items))
+                match self.unless_raises(items) {
+                    Ok(items) => {
+                        self.record_capability("typed-tuple", "tuple literal");
+                        let ty = self.tuple_literal_layout(caller, &items);
+                        (ty, ExprKind::Tuple(items))
+                    }
+                    Err(statements) => Self::raising(statements),
+                }
             }
             Node::Map { entries } => {
                 let mut typed = Vec::with_capacity(entries.len());
@@ -9797,16 +9814,10 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        // Arguments evaluate in order, so a call after an argument that
-        // always raises never happens.
-        if let Some(position) = args.iter().position(TypedExpr::diverges) {
-            let mut args = args;
-            args.truncate(position + 1);
-            let raises = args.pop().expect("the argument that raises");
-            let ty = raises.ty;
-            args.push(self.before_rest(raises));
-            return Ok((ty, ExprKind::Block(args)));
-        }
+        let args = match self.unless_raises(args) {
+            Ok(args) => args,
+            Err(statements) => return Ok(Self::raising(statements)),
+        };
         if let Some(operation) = self.forwarded_directory_operation(&id) {
             if let Some((provider, key)) = self.shapes.via_layout(args[0].ty) {
                 return self.lower_directory_call(operation, provider, key, args, span);

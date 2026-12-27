@@ -16,6 +16,7 @@ mod fields;
 mod lists;
 mod projection;
 mod segments;
+mod static_match;
 pub use checks::{
     BitDecoder, BitPosition, BitWidth, ClauseChecks, ClausePatternChecks, ConsPatternMember,
     FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
