@@ -415,7 +415,8 @@ pub(super) fn request(refs: &mut References, module: &str, name: &str, arity: us
         Adapter::EnumOrdering(_) => Ordering,
         Adapter::EnumIndexing("Enum.slide/3") => Slide,
         Adapter::EnumIndexing(_) => Indexing,
-        Adapter::EnumExtrema(_) => Extrema,
+        Adapter::EnumExtrema(_)
+        | Adapter::ListSequence(ListOperation::Min | ListOperation::Max) => Extrema,
         Adapter::AccessFunction(_) | Adapter::AccessGet { .. } => Access,
         Adapter::KernelPathFunction(_) => Paths,
         Adapter::MapSetFromSource(_) => MapSet,

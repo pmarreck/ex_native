@@ -1366,6 +1366,9 @@
         "empty-stack-randoms ${./tests/project/empty-stack.ex} native EmptyStack.randoms"
         "empty-stack-actor ${./tests/project/empty-stack.ex} actor EmptyStack.handled"
         "empty-stack-watched ${./tests/project/empty-stack.ex} actor EmptyStack.watched"
+        "extrema-alone-range ${./tests/stdlib/native/extrema_alone.ex} native ExtremaAlone.Case01.main"
+        "extrema-alone-stream ${./tests/stdlib/native/extrema_alone.ex} actor ExtremaAlone.Case06.main"
+        "extrema-alone-empty ${./tests/stdlib/native/extrema_alone.ex} native ExtremaAlone.Case15.main"
         "process-reports ${./tests/project/process-reports.ex} actor ProcessReports.run"
         "message-layout-native ${./tests/project/message-layout.ex} native MessageLayout.run"
         "message-layout-actor ${./tests/project/message-layout.ex} actor MessageLayout.run"
@@ -7073,6 +7076,10 @@
         jq -e '.original == {}' ${stdlibNativeApplications.stream_reduce.src}/reachability.json > /dev/null
         bash ${./tests/stdlib/native/check-alone.sh} ${./tests/stdlib/native/stream_alone.ex} 26 \
           ${independentCompiler}/bin/exn ${mixCompiler}/bin/exn
+        mkdir extrema-alone
+        (cd extrema-alone && bash ${./tests/stdlib/native/check-alone.sh} \
+          ${./tests/stdlib/native/extrema_alone.ex} 17 \
+          ${independentCompiler}/bin/exn ${mixCompiler}/bin/exn)
         for entry in alone beside_stream; do
           for target in native actor; do
             status=0
