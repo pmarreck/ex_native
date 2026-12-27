@@ -1345,6 +1345,7 @@
         "unmatched-calls-actor ${./tests/project/unmatched-calls.ex} actor UnmatchedCalls.run"
         "failing-calls-native ${./tests/project/failing-calls.ex} native FailingCalls.run"
         "failing-calls-actor ${./tests/project/failing-calls.ex} actor FailingCalls.run"
+        "raise-in-process ${./tests/project/raise-in-process.ex} actor RaiseInProcess.run"
         "message-layout-native ${./tests/project/message-layout.ex} native MessageLayout.run"
         "message-layout-actor ${./tests/project/message-layout.ex} actor MessageLayout.run"
         "mixed-rescue-native ${./tests/project/mixed-rescue.ex} native MixedRescue.run"

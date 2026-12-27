@@ -568,7 +568,12 @@ pub fn package(
         message_inspections: &program.message_inspections,
         in_message: false,
         map_order,
-        owned_binary: chardata
+        // The exit reason of a process keeps the message of a raise.
+        owned_binary: program
+            .actor_failures
+            .as_ref()
+            .is_some_and(|failures| !failures.raised.is_empty())
+            || chardata
             || nested_graphemes
             || improper_codepoints
             || capabilities.contains_key("raw-file")

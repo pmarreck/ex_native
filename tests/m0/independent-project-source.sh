@@ -277,6 +277,14 @@ EX
 
 BANNER
       fi
+      if [[ $name == raise-in-process ]]; then
+        exn emit-rust "$file" "--$target" --entry RaiseInProcess.silent/0 --out-dir "$name-silent"
+        cargo build --offline --frozen --manifest-path "$name-silent/Cargo.toml"
+        env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-silent/target/debug/exnative-application" \
+          >"$name-silent/stdout" 2>"$name-silent/stderr"
+        test ! -s "$name-silent/stdout"
+        echo '** (RuntimeError) boom' | diff -u - "$name-silent/stderr"
+      fi
       if [[ $name == unmatched-calls-* ]]; then
         # An error that is certain to be rescued holds no report. Where a
         # `catch` can let it go, it does.
