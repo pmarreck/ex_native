@@ -1318,6 +1318,8 @@
       '';
       projectSourceArgs = [
         "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"
+        "raised-again ${./tests/project/raised-again.ex} native RaisedAgain.main"
+        "raised-again-actor ${./tests/project/raised-again.ex} actor RaisedAgain.actor"
         "clause-arguments ${./tests/project/clause-arguments.ex} native ClauseArguments.regexes"
         "clause-arguments-actor ${./tests/project/clause-arguments.ex} actor ClauseArguments.main"
         "stream-shown ${./tests/project/stream-shown.ex} native StreamShown.main"

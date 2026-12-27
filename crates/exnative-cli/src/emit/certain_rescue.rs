@@ -18,6 +18,8 @@ pub(super) struct Handlers {
     certain: HashSet<*const TypedExpr>,
     /// The expressions that read a stack in some part of them.
     stack_readers: HashSet<*const TypedExpr>,
+    /// Whether some handler raises an error again with its stack.
+    pub(super) raises_again: bool,
 }
 
 impl Handlers {
@@ -29,6 +31,9 @@ impl Handlers {
         let mut handlers = Self::default();
         for function in program.functions.values() {
             read_stacks(&function.body, &mut handlers.stack_readers);
+            function.body.walk(&mut |expression| {
+                handlers.raises_again |= expression.kind.raises_caught_error();
+            });
         }
         // These also call functions, outside of any body.
         if !program.application_lifecycle.is_empty() || !program.application_env.is_empty() {
@@ -136,9 +141,10 @@ fn settle<Id: Copy + Ord>(
     covered
 }
 
-/// Records the expressions that read a stack in some part of them.
+/// Records the expressions that read a stack, or the error for it, in some
+/// part of them.
 fn read_stacks(expression: &TypedExpr, found: &mut HashSet<*const TypedExpr>) -> bool {
-    let mut reads = matches!(expression.kind, ExprKind::TryStacktrace { .. });
+    let mut reads = expression.kind.reads_caught_error();
     for child in expression.children() {
         reads |= read_stacks(child, found);
     }

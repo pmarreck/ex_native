@@ -11,6 +11,33 @@ pub enum RaiseOrigin {
     Caught,
 }
 
+impl ExprKind {
+    /// Whether this expression itself reads the caught error: for its stack,
+    /// or to raise it again with another reason.
+    pub(crate) fn reads_caught_error(&self) -> bool {
+        matches!(self, Self::TryStacktrace { .. }) || self.raises_caught_error()
+    }
+
+    pub(crate) fn raises_caught_error(&self) -> bool {
+        matches!(
+            self,
+            Self::Transfer(_, _, Some(RaiseOrigin::Caught))
+                | Self::ErlangRaise {
+                    origin: Some(RaiseOrigin::Caught),
+                    ..
+                }
+                | Self::RaiseException {
+                    origin: Some(RaiseOrigin::Caught),
+                    ..
+                }
+                | Self::RaiseKeyError {
+                    origin: Some(RaiseOrigin::Caught),
+                    ..
+                }
+        )
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct CaughtBindings {
     #[cfg(feature = "independent")]

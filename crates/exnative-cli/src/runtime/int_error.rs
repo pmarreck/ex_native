@@ -176,11 +176,13 @@ struct BuiltinFrame {
 }
 
 impl SourceFailure {
-    /// Another error with the stack of this one.
+    /// Another error with the stack of this one, and the arguments in it.
     #[allow(dead_code, reason = "only programs that raise an error again use it")]
     fn raised_again(mut self, cause: RuntimeError) -> Self {
         self.error_info |= !self.partial && self.cause.has_exception_info();
-        self.cause = cause;
+        if let RuntimeError::TypedFunctionClause { arguments, .. } = std::mem::replace(&mut self.cause, cause) {
+            self.origin_arguments = Some(arguments);
+        }
         self
     }
 

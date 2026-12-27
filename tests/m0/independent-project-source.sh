@@ -48,7 +48,7 @@ while (( $# )); do
       elixirc -o "$name" "$file"
       command="$entry()"
       case $name in
-        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception|exit-reasons|exit-reasons-library|exit-reasons-observed|last-conversion-watched|library-stack-watched|empty-stack-watched)
+        server-supervised-wide|server-supervised-rollback|server-missing-initializer|server-initializer-errors|server-startup-exits|server-supervisor-validation|server-supervisor-defaults|server-supervisor-duplicate|server-supervisor-refusal|server-supervisor-rollback|server-supervisor-exception|exit-reasons|exit-reasons-library|exit-reasons-observed|last-conversion-watched|raised-again-actor|library-stack-watched|empty-stack-watched)
           # Compare monitor and link signals. OTP also logs the crash with
           # a timestamp and process ID specific to this VM.
           command="Logger.configure(level: :none); $command" ;;
@@ -672,6 +672,10 @@ EX
           fi
           if [[ $name == library-stack-watched ]]; then
             test "$(grep -c '^\*\* (' "$run/stderr")" = 8
+            : >"$out/$name.err"
+          fi
+          if [[ $name == raised-again-actor ]]; then
+            test "$(grep -c '^\*\* (' "$run/stderr")" = 4
             : >"$out/$name.err"
           fi
           if [[ $name == last-conversion-watched ]]; then

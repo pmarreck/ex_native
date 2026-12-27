@@ -91,11 +91,19 @@ pub(super) fn emit(
             )
         },
     );
-    let argument = if failures.source_arguments.is_empty() {
+    // An unmatched call leaves its arguments in the frame when its error is
+    // raised again with another reason.
+    let mut origin_arguments = failures.source_arguments.clone();
+    if representation.handlers.raises_again
+        && let Some(layout) = &failures.function_clause
+    {
+        origin_arguments.extend(layout.arguments.iter().map(|(&repr, &ty)| (repr, ty)));
+    }
+    let argument = if origin_arguments.is_empty() {
         argument
     } else {
         let mut cases = String::new();
-        for ty in failures.source_arguments.values() {
+        for ty in origin_arguments.values() {
             let member = representation
                 .exception_member(ty)
                 .expect("source error arguments retained");
