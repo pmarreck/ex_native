@@ -88,6 +88,8 @@ pub(super) fn consumer(adapter: Adapter) -> Option<&'static str> {
         Adapter::ListDedup => "dedup",
         Adapter::ListSequence(ListOperation::Uniq) => "uniq",
         Adapter::ListSequence(ListOperation::Reverse) => "reverse",
+        Adapter::Join { .. } => "join",
+        Adapter::Iterate(Iteration::EnumMapJoin) => "map_join",
         _ => return None,
     })
 }

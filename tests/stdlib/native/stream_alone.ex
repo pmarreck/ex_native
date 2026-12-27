@@ -131,3 +131,24 @@ defmodule StreamAlone.Case18 do
     IO.inspect(Enum.reverse(stream))
   end
 end
+
+defmodule StreamAlone.Case19 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.join(stream))
+  end
+end
+
+defmodule StreamAlone.Case20 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.join(stream, ", "))
+  end
+end
+
+defmodule StreamAlone.Case21 do
+  def main do
+    stream = Stream.unfold(3, fn n -> if n == 0, do: nil, else: {n, n - 1} end)
+    IO.inspect(Enum.map_join(stream, ", ", fn n -> n + 1 end))
+  end
+end

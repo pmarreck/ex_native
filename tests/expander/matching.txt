@@ -758,10 +758,16 @@ stdlib/native/stream_alone.ex Elixir.StreamAlone.Case15
 stdlib/native/stream_alone.ex Elixir.StreamAlone.Case16
 stdlib/native/stream_alone.ex Elixir.StreamAlone.Case17
 stdlib/native/stream_alone.ex Elixir.StreamAlone.Case18
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case19
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case20
+stdlib/native/stream_alone.ex Elixir.StreamAlone.Case21
 stdlib/native/stream_chunks.ex Elixir.StreamChunkContract
 stdlib/native/stream_composition.ex Elixir.StreamCompositionContract
 stdlib/native/stream_cycle_timers.ex Elixir.CycleTimersContract
 stdlib/native/stream_distinct.ex Elixir.StreamDistinctContract
+stdlib/native/stream_joins.ex Elixir.StreamJoinsContract
+stdlib/native/stream_joins.ex Elixir.StreamJoinsContract.Loud
+stdlib/native/stream_joins.ex Elixir.String.Chars.StreamJoinsContract.Loud
 stdlib/native/stream_lists.ex Elixir.StreamListsContract
 stdlib/native/stream_map.ex Elixir.StreamMapContract
 stdlib/native/stream_reduce.ex Elixir.StreamReduceContract

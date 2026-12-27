@@ -69,6 +69,15 @@ defmodule ExNative.Native.EnumFinite do
   def uniq(enumerable), do: Enum.uniq_by(enumerable, fn item -> item end)
   def reverse(enumerable), do: prepend(enumerable, [])
 
+  def join(enumerable), do: join(enumerable, "")
+  def join(enumerable, separator), do: map_join(enumerable, separator, fn item -> item end)
+
+  # Each item becomes text before the next one is read.
+  def map_join(enumerable, separator, mapper) do
+    texts = map(enumerable, fn item -> String.Chars.to_string(mapper.(item)) end)
+    Enum.join(texts, separator)
+  end
+
   def flat_map_reduce(enumerable, initial, function) do
     {acc, reversed} = EnumConsumers.reduce_while(enumerable, {initial, []}, fn item, {acc, reversed} ->
       case function.(item, acc) do
