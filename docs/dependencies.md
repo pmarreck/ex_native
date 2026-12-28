@@ -26,7 +26,7 @@ fixtures also use components with their own terms, listed below.
 MPFR and GMP are test-only inputs for checking portable math against independently rounded binary64 results.
 
 The application lock fragments also pin `cfg-if` 1.0.5, `libc` 0.2.191,
-`static_assertions` 1.1.0, and `pin-project-lite` 0.2.18 under MIT or Apache-2.0.
+`static_assertions` 1.1.0, and `pin-project-lite` 0.2.19 under MIT or Apache-2.0.
 The small allocator fragment includes the platform-conditional `windows-link`
 0.2.1 and `windows-sys` 0.61.2 under the same alternatives. The rebuilt small
 sysroot uses Rust's own standard-library dependency graph. Its source
