@@ -2,6 +2,9 @@
 //! leaves them, read from the `{:elixir_v1, info, specs}` payload Elixir
 //! writes in a module's debug info and ExNative's expander produces.
 
+mod attributes;
+pub use attributes::ModuleInfo;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -9,13 +12,16 @@ use std::rc::Rc;
 use exnative_syntax::term::{Integer, Term};
 
 use crate::ast::{atom, keyword, list, triple};
-use crate::eval::Frame;
+use crate::eval::{Frame, Step};
 use crate::value::{Bindings, Value};
 use crate::{Evaluated, Origin, Stop, unsupported};
 
 /// How deep calls of interpreted functions may nest: the interpreter
 /// recurses as the code does, on the compiler's own stack.
 const MAX_DEPTH: usize = 2_000;
+// Long scanners can make one call per character. Bound tail chains as
+// well as nested calls so a nonterminating macro still gets a diagnostic.
+const MAX_TAIL_CALLS: usize = 65_536;
 
 /// A clause of a definition: its argument patterns, its guards (any one
 /// true lets it run) and its body.
@@ -47,7 +53,11 @@ impl Definition {
     }
 }
 
-type Module = BTreeMap<(String, usize), Definition>;
+#[derive(Debug)]
+struct Module {
+    functions: BTreeMap<(String, usize), Definition>,
+    info: ModuleInfo,
+}
 
 /// The modules loaded, by name, each with its definitions by name and
 /// arity.
@@ -140,8 +150,8 @@ impl Program {
 
     /// Loads `module` from its payload, `{:elixir_v1, info, specs}`.
     pub fn load(&mut self, module: &str, payload: &Term) -> Evaluated<()> {
-        let definitions = decode_payload(payload)?;
-        self.modules.insert(module.to_owned(), definitions);
+        self.modules
+            .insert(module.to_owned(), Rc::new(decode_payload(payload)?));
         Ok(())
     }
 
@@ -155,7 +165,7 @@ impl Program {
         let Some(payload) = self.lazy.as_ref().and_then(|map| map.get(module)) else {
             return Ok(None);
         };
-        let decoded = decode_payload(payload)?;
+        let decoded = Rc::new(decode_payload(payload)?);
         self.lazy_decoded
             .borrow_mut()
             .insert(module.to_owned(), Rc::clone(&decoded));
@@ -189,38 +199,62 @@ impl Program {
                 args.len()
             ));
         };
-        // Elixir generates this export outside the payload's definitions.
-        // A dependency probe must still resolve the module before it succeeds.
-        if !local
-            && function == "__info__"
-            && matches!(args.as_slice(), [Value::Atom(key)] if key == "module")
-        {
-            return Ok(Value::atom(module));
+        if !local && let Some(result) = definitions.info.query(module, function, &args) {
+            return result;
         }
-        let origin = || Origin::Function {
-            module: module.to_owned(),
-            function: function.to_owned(),
-            arity: args.len(),
-        };
-        let definition = match definitions.get(&(function.to_owned(), args.len())) {
-            Some(definition) if definition.callable && (local || definition.public) => definition,
-            _ => return raise(Value::atom("undef"), origin()),
-        };
         let depth = self.depth.get();
         if depth >= MAX_DEPTH {
             return unsupported(format!("calls nested more than {MAX_DEPTH} deep"));
         }
         self.depth.set(depth + 1);
-        let result = self.run_clauses(module, function, definition, &args);
+        let result = self.run_function(&definitions, module, function.to_owned(), args, local);
         self.depth.set(depth);
-        match result {
-            Err(Stop::Raised {
-                reason,
-                origin: None,
-                ..
-            }) if is_atom(&reason, "function_clause") => raise(reason, origin()),
-            other => other,
+        result
+    }
+
+    fn run_function(
+        &self,
+        definitions: &Module,
+        module: &str,
+        mut function: String,
+        mut args: Vec<Value>,
+        mut local: bool,
+    ) -> Evaluated<Value> {
+        for _ in 0..=MAX_TAIL_CALLS {
+            let origin = || Origin::Function {
+                module: module.to_owned(),
+                function: function.to_owned(),
+                arity: args.len(),
+            };
+            let definition = match definitions
+                .functions
+                .get(&(function.to_owned(), args.len()))
+            {
+                Some(definition) if definition.callable && (local || definition.public) => {
+                    definition
+                }
+                _ => return raise(Value::atom("undef"), origin()),
+            };
+            match self.run_clauses(module, &function, definition, &args, |frame, term| {
+                frame.tail(term)
+            }) {
+                Ok(Step::Done(value)) => return Ok(value),
+                Ok(Step::Local(next, values)) => {
+                    function = next;
+                    args = values;
+                    local = true;
+                }
+                Err(Stop::Raised {
+                    reason,
+                    origin: None,
+                    ..
+                }) if is_atom(&reason, "function_clause") => return raise(reason, origin()),
+                Err(other) => return Err(other),
+            }
         }
+        unsupported(format!(
+            "more than {MAX_TAIL_CALLS} consecutive local tail calls"
+        ))
     }
 
     /// Runs `module`'s macro `name` on `args`, the quoted code of a call's
@@ -239,7 +273,7 @@ impl Program {
         let macro_clauses = self
             .modules
             .get(module)
-            .and_then(|definitions| definitions.get(&(name.to_owned(), args.len())))
+            .and_then(|definitions| definitions.functions.get(&(name.to_owned(), args.len())))
             .filter(|definition| !definition.callable);
         let Some(definition) = macro_clauses else {
             return unsupported(format!(
@@ -253,7 +287,9 @@ impl Program {
         }
         self.depth.set(depth + 1);
         let outer = self.caller.replace(Some(Caller { env: caller, host }));
-        let result = self.run_clauses(module, name, definition, &args);
+        let result = self.run_clauses(module, name, definition, &args, |frame, term| {
+            frame.expr(term)
+        });
         self.caller.replace(outer);
         self.depth.set(depth);
         result
@@ -272,7 +308,7 @@ impl Program {
         if !self
             .modules
             .get(module)
-            .and_then(|m| m.get(&(name.to_owned(), args.len())))
+            .and_then(|m| m.functions.get(&(name.to_owned(), args.len())))
             .is_some_and(|d| !d.public && d.kind() == kind)
         {
             return unsupported("a super call without its private implementation");
@@ -307,7 +343,11 @@ impl Program {
         self.resolve_module(module)
             .ok()
             .flatten()
-            .is_some_and(|definitions| definitions.contains_key(&(name.to_owned(), arity)))
+            .is_some_and(|definitions| {
+                definitions
+                    .functions
+                    .contains_key(&(name.to_owned(), arity))
+            })
     }
 
     /// A compiler-generated export on an OTP module without source definitions.
@@ -318,16 +358,19 @@ impl Program {
         args: &[Value],
     ) -> Evaluated<Value> {
         let (name, _, definition) = definition_parts(&term)?;
-        self.run_clauses(module, &name, &definition, args)
+        self.run_clauses(module, &name, &definition, args, |frame, term| {
+            frame.expr(term)
+        })
     }
 
-    fn run_clauses(
+    fn run_clauses<T: From<Value>>(
         &self,
         module: &str,
         name: &str,
         definition: &Definition,
         args: &[Value],
-    ) -> Evaluated<Value> {
+        evaluate: impl FnOnce(&mut Frame<'_>, &Term) -> Evaluated<T>,
+    ) -> Evaluated<T> {
         for clause in &definition.clauses {
             let mut frame = Frame::new(self, module, Bindings::new());
             if !frame.match_all(&clause.args, args)? {
@@ -354,11 +397,11 @@ impl Program {
                     .map(|term| frame.expr(term))
                     .collect::<Evaluated<Vec<_>>>()?;
                 if definition.callable {
-                    return self.call(module, name, supplied, true);
+                    return self.call(module, name, supplied, true).map(T::from);
                 }
-                return self.forward_macro(module, name, supplied);
+                return self.forward_macro(module, name, supplied).map(T::from);
             }
-            return frame.expr(&clause.body);
+            return evaluate(&mut frame, &clause.body);
         }
         // Keep the actual failing definition, even when reached through
         // a generated default clause or a helper called from a macro.
@@ -388,7 +431,7 @@ fn raise<T>(reason: Value, origin: Origin) -> Evaluated<T> {
 
 /// `{{name, arity}, kind, meta, clauses}`, each clause `{meta, args,
 /// guards, body}`.
-fn decode_payload(payload: &Term) -> Evaluated<Rc<Module>> {
+fn decode_payload(payload: &Term) -> Evaluated<Module> {
     let Term::Tuple(parts) = payload else {
         return unsupported("a payload that is not {:elixir_v1, info, specs}");
     };
@@ -410,7 +453,14 @@ fn decode_payload(payload: &Term) -> Evaluated<Rc<Module>> {
         let (name, arity, definition) = definition_parts(definition)?;
         definitions.insert((name, arity), definition);
     }
-    Ok(Rc::new(definitions))
+    let behaviours = info
+        .iter()
+        .find(|(key, _)| atom(key) == Some("attributes"))
+        .and_then(|(_, attributes)| attributes::behaviour_names(attributes));
+    Ok(Module {
+        functions: definitions,
+        info: behaviours.map_or(ModuleInfo::Unknown, ModuleInfo::Elixir),
+    })
 }
 
 fn definition_parts(definition: &Term) -> Evaluated<(String, usize, Definition)> {
@@ -522,12 +572,39 @@ mod tests {
         let definitions = Term::list(vec![
             definition("double", 1, "defmacro", clause(vec![x()], call)),
             definition("double", 2, "def", clause(vec![x(), y], x())),
+            definition(
+                "spin",
+                0,
+                "defp",
+                clause(
+                    vec![],
+                    Term::call(Term::atom("spin"), Term::list(vec![]), Term::list(vec![])),
+                ),
+            ),
         ]);
         Term::tuple(vec![
             Term::atom("elixir_v1"),
             Term::Map(vec![(Term::atom("definitions"), definitions)]),
             Term::list(vec![]),
         ])
+    }
+
+    #[test]
+    fn a_tail_cycle_is_bounded_and_restores_the_enclosing_depth() {
+        let mut program = Program::new();
+        program.load("Elixir.M", &payload()).expect("loads");
+        program.depth.set(MAX_DEPTH - 1);
+        let Err(Stop::Unsupported(message)) = program.call("Elixir.M", "spin", vec![], true) else {
+            panic!("the cycle should report the step limit");
+        };
+        assert!(
+            message.contains("consecutive local tail calls"),
+            "{message}"
+        );
+        assert_eq!(program.depth.get(), MAX_DEPTH - 1);
+        assert!(
+            matches!(program.call("Elixir.M", "spin", vec![], false), Err(Stop::Raised { reason, .. }) if is_atom(&reason,"undef"))
+        );
     }
 
     #[test]

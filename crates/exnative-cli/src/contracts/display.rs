@@ -6,6 +6,11 @@ impl fmt::Display for SpecType {
         match self {
             Self::Any => f.write_str("term()"),
             Self::Atom => f.write_str("atom()"),
+            #[cfg(feature = "independent")]
+            Self::LiteralAtom { name } => match exnative_syntax::quoted_atoms::inspect_atom(name) {
+                Some(atom) => f.write_str(&atom),
+                None => write!(f, ":{name:?}"),
+            },
             Self::Pid => f.write_str("pid()"),
             Self::Reference => f.write_str("reference()"),
             Self::Binary => f.write_str("binary()"),

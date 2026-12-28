@@ -108,6 +108,21 @@ impl Host for Module {
             ("Elixir.Code", "can_await_module_compilation?", []) => {
                 return Some(Ok(Value::boolean(false)));
             }
+            // Like frontend/project.exs with --no-listeners, independent
+            // expansion starts no Mix listeners or project services.
+            // Defining a module does not register a process. Restrict this to
+            // names owned by the project or its dependencies. OTP and
+            // host services cannot be inferred from the source set.
+            ("erlang", "whereis", [Value::Atom(name)])
+                if self.settings.is_some()
+                    && name.starts_with("Elixir.")
+                    && crate::kernel::exports(name).is_none()
+                    && (name == &self.name
+                        || self.loaded.contains_key(name)
+                        || self.queries.as_ref().is_some_and(|q| q.declared(name))) =>
+            {
+                return Some(Ok(Value::atom("undefined")));
+            }
             ("Elixir.Code", "ensure_compiled" | "ensure_loaded", [Value::Atom(name)]) => {
                 return Some(self.ensure_compiled(name));
             }
@@ -270,15 +285,19 @@ impl Module {
         let Ok(arity) = usize::try_from(arity) else {
             return Ok(Value::boolean(false));
         };
+        let generated = matches!((func, arity), ("__info__", 1) | ("module_info", 0 | 1));
         if let Some(Some(exports)) = self.loaded.get(target) {
             return Ok(Value::boolean(
-                exports.iter().any(|(n, a)| n == func && *a == arity),
+                generated || exports.iter().any(|(n, a)| n == func && *a == arity),
             ));
         }
         if let Some((funcs, _)) = crate::kernel::exports(target) {
             return Ok(Value::boolean(
-                funcs.iter().any(|(n, a)| *n == func && *a == arity),
+                generated || funcs.iter().any(|(n, a)| *n == func && *a == arity),
             ));
+        }
+        if generated && is_otp_erlang_module(target) {
+            return Ok(Value::boolean(func == "module_info"));
         }
         if target != self.name && self.queries.as_ref().is_some_and(|q| q.missing(target)) {
             return Ok(Value::boolean(false));

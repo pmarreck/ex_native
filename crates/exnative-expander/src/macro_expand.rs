@@ -69,7 +69,7 @@ impl Host for Expansion {
                     | "ensure_compiled!"
             ))
             || (module == "Elixir.Kernel" && function == "function_exported?")
-            || (module == "erlang" && function == "function_exported"))
+            || (module == "erlang" && matches!(function, "function_exported" | "whereis")))
             && let Some(name) = self.env.module.as_deref()
             && let Some(result) =
                 crate::attributes::host(name, &self.env).call(module, function, args)

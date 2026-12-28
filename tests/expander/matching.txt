@@ -14,6 +14,12 @@ expander/cases/before-compile.ex Elixir.SecondHook
 expander/cases/before-compile.ex Elixir.WrapCall
 expander/cases/before-compile.ex Elixir.WrappedDefault
 expander/cases/before-compile.ex Elixir.WrappedPlug
+expander/cases/behaviour-attributes.ex Elixir.EmptyAdapter
+expander/cases/behaviour-attributes.ex Elixir.ExampleAdapter
+expander/cases/behaviour-attributes.ex Elixir.FirstContract
+expander/cases/behaviour-attributes.ex Elixir.LastContract
+expander/cases/behaviour-attributes.ex Elixir.Reading
+expander/cases/behaviour-attributes.ex Elixir.SelectContracts
 expander/cases/behaviours.ex Elixir.ExpanderCase.App
 expander/cases/behaviours.ex Elixir.ExpanderCase.Text
 expander/cases/bitstrings.ex Elixir.ExpanderCase.Bitstrings
@@ -48,6 +54,10 @@ expander/cases/environment.ex Elixir.ExpanderCase.OtherEnvironment
 expander/cases/exception.ex Elixir.ExpanderCase.FixedError
 expander/cases/exception.ex Elixir.ExpanderCase.LabelError
 expander/cases/generated-defs.ex Elixir.ExpanderCase.Generated
+expander/cases/generated-module.ex Elixir.GeneratedClient
+expander/cases/generated-module.ex Elixir.GeneratedClient.Nested
+expander/cases/generated-module.ex Elixir.GeneratedClient.Problem
+expander/cases/generated-module.ex Elixir.GeneratedSpec
 expander/cases/guard-macros.ex Elixir.ExpanderCase.GuardMacros
 expander/cases/guards.ex Elixir.ExpanderCase.Guards
 expander/cases/hidden-branches.ex Elixir.ExpanderCase.HiddenBranches
@@ -80,6 +90,7 @@ expander/cases/macros.ex Elixir.ExpanderCase.MacroCalls
 expander/cases/macros.ex Elixir.ExpanderCase.MacroUser
 expander/cases/macros.ex Elixir.ExpanderCase.Macros
 expander/cases/maps.ex Elixir.ExpanderCase.Maps
+expander/cases/mixed-types.ex Elixir.MixedTypes
 expander/cases/module-body.ex Elixir.ExpanderCase.BodyError
 expander/cases/module-body.ex Elixir.ExpanderCase.BodyStruct
 expander/cases/module-body.ex Elixir.ExpanderCase.ModuleBody

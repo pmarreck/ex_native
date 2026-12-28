@@ -2,7 +2,9 @@
 
 mod builtins;
 mod structs;
+mod tail;
 pub use builtins::join_under;
+pub(crate) use tail::Step;
 
 use std::rc::Rc;
 
@@ -138,9 +140,13 @@ impl<'p> Frame<'p> {
                 }
                 ("case", [subject, options]) => {
                     let value = self.expr(subject)?;
-                    self.case(&value, options)
+                    let body = self.case_body(&value, options)?;
+                    self.expr(body)
                 }
-                ("cond", [options]) => self.cond(options),
+                ("cond", [options]) => {
+                    let body = self.cond_body(options)?;
+                    self.expr(body)
+                }
                 ("try", [options]) => self.try_form(options),
                 ("with", args) => self.with_form(args),
                 ("for", args) => self.comprehension(args),
@@ -292,7 +298,7 @@ impl<'p> Frame<'p> {
 
     /// `case`: the first clause whose pattern matches and whose guard
     /// holds; none raises `{case_clause, value}`.
-    fn case(&mut self, value: &Value, options: &Term) -> Evaluated<Value> {
+    fn case_body<'t>(&mut self, value: &Value, options: &'t Term) -> Evaluated<&'t Term> {
         for clause in clauses(options)? {
             let Some((left, body)) = arrow(clause) else {
                 return unsupported("a case clause of another shape");
@@ -305,7 +311,7 @@ impl<'p> Frame<'p> {
             // expansion gives each clause's variables versions of their
             // own, which no other code reads.
             if self.match_pattern(pattern, value)? && self.guard(guard)? {
-                return self.expr(body);
+                return Ok(body);
             }
         }
         error_with("case_clause", value.clone())
@@ -313,13 +319,13 @@ impl<'p> Frame<'p> {
 
     /// `cond`: the body of the first condition neither `nil` nor `false`;
     /// none raises `cond_clause`.
-    fn cond(&mut self, options: &Term) -> Evaluated<Value> {
+    fn cond_body<'t>(&mut self, options: &'t Term) -> Evaluated<&'t Term> {
         for clause in clauses(options)? {
             let Some(([condition], body)) = arrow(clause) else {
                 return unsupported("a cond clause of another shape");
             };
             if self.expr(condition)?.is_truthy() {
-                return self.expr(body);
+                return Ok(body);
             }
         }
         error(Value::atom("cond_clause"))

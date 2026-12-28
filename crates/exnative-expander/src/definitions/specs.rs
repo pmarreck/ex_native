@@ -20,12 +20,13 @@ pub(super) struct Specs {
     optional: BTreeSet<(String, usize)>,
     entries: BTreeMap<(String, usize), Signature>,
     types: Vec<TypeDeclaration>,
+    opaque: Vec<TypeDeclaration>,
+    private: Vec<TypeDeclaration>,
     declared_types: BTreeSet<(String, usize)>,
     pending_bare: Vec<String>,
 }
 
 struct TypeDeclaration {
-    kind: String,
     line: i64,
     name: String,
     params: Vec<Term>,
@@ -163,7 +164,7 @@ impl Specs {
             allow_pending_bare: true,
             pending_bare: &mut self.pending_bare,
         };
-        let position = annotation(meta)?;
+        let position = annotation(meta);
         let args = types(raw_args, &mut ctx)?;
         let result = type_form(result, &mut ctx)?;
         let mut constraints = Vec::new();
@@ -235,7 +236,7 @@ impl Specs {
             vars.insert(var.clone());
             params.push(Term::tuple(vec![
                 Term::atom("var"),
-                annotation(var_meta)?,
+                annotation(var_meta),
                 Term::atom(var),
             ]));
         }
@@ -247,8 +248,13 @@ impl Specs {
             pending_bare: &mut self.pending_bare,
         };
         let body = type_form(body, &mut ctx)?;
-        self.types.push(TypeDeclaration {
-            kind: kind.to_owned(),
+        let group = match kind {
+            "type" => &mut self.types,
+            "typep" => &mut self.private,
+            "opaque" => &mut self.opaque,
+            _ => return unsupported(format!("a type declaration of kind {kind}")),
+        };
+        group.push(TypeDeclaration {
             line: line(meta),
             name: name.clone(),
             params,
@@ -270,18 +276,6 @@ impl Specs {
             }
         }
         let mut specs = Vec::new();
-        for decl in self.types.into_iter().rev() {
-            specs.push(Term::tuple(vec![
-                Term::atom("attribute"),
-                Term::int(decl.line),
-                Term::atom(&decl.kind),
-                Term::tuple(vec![
-                    Term::atom(&decl.name),
-                    decl.body,
-                    Term::list(decl.params),
-                ]),
-            ]));
-        }
         // Erlang groups alternatives by key. An optional flag is a
         // separate attribute at the first signature's source line.
         for (key, signature) in self.callbacks.into_iter().rev() {
@@ -321,6 +315,34 @@ impl Specs {
                 key
             };
             specs.push(signature.attribute("spec", &key));
+        }
+        // Elixir emits each group in reverse declaration order after
+        // signatures. A private type has the same abstract form as a
+        // public type, with no preceding export.
+        for (group, kind, public) in [
+            (self.private, "type", false),
+            (self.opaque, "opaque", true),
+            (self.types, "type", true),
+        ] {
+            for decl in group.into_iter().rev() {
+                let attribute = |tag, value| {
+                    Term::tuple(vec![
+                        Term::atom("attribute"),
+                        Term::int(decl.line),
+                        Term::atom(tag),
+                        value,
+                    ])
+                };
+                let name = Term::atom(&decl.name);
+                if public {
+                    let key = Term::tuple(vec![name.clone(), Term::int(decl.params.len() as i64)]);
+                    specs.push(attribute("export_type", Term::list(vec![key])));
+                }
+                specs.push(attribute(
+                    kind,
+                    Term::tuple(vec![name, decl.body, Term::list(decl.params)]),
+                ));
+            }
         }
         Ok(Term::list(specs))
     }

@@ -144,7 +144,19 @@ end
 
 defmodule EvalCase.RelativeUri do
   def run do
+    bytes = for byte <- 0..255, into: <<>>, do: <<byte>>
     [
+      URI.encode("/users/你好?next=%2F&name=José #top"),
+      URI.encode(bytes),
+      URI.encode(bytes, &URI.char_unreserved?/1),
+      URI.encode(bytes, &URI.char_reserved?/1),
+      URI.encode(bytes, &URI.char_unescaped?/1),
+      URI.encode(bytes, fn n -> if n == 0, do: :keep, else: nil end),
+      URI.encode_www_form(bytes),
+      URI.decode(URI.encode(bytes)),
+      URI.decode_www_form(URI.encode_www_form(bytes)),
+      URI.decode("%%41%2+%ff%a"),
+      URI.decode_www_form("%2b+%2+%g2%F"),
       URI.parse(""),
       URI.parse("?#"),
       URI.parse("a/b:c?x?y#z#k"),

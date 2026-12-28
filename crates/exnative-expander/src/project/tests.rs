@@ -3,6 +3,119 @@ use exnative_eval::Value;
 use exnative_syntax::parse::{Options, string_to_quoted};
 
 #[test]
+fn only_project_services_are_known_to_be_absent_during_expansion() {
+    for (target, allowed) in [
+        ("OptionalService", true),
+        (":init", false),
+        ("Logger", false),
+        ("Other", false),
+    ] {
+        let text = format!(
+            r#"
+        defmodule OptionalService do
+          defmacro running do
+            :erlang.whereis({target})
+          end
+        end
+        defmodule Consumer do
+          require OptionalService
+          :undefined = OptionalService.running()
+          :undefined = :erlang.whereis({target})
+        end
+        "#
+        );
+        let file = "service.ex";
+        let forms = string_to_quoted(&text, file, Options::default()).unwrap();
+        let source = Source {
+            forms: &forms,
+            file,
+            relative: file,
+        };
+        let lib = Library::default();
+        let loader = Loader(Rc::new(|_| None));
+        let project = Project::prepare(
+            &lib,
+            std::slice::from_ref(&source),
+            loader.clone(),
+            Default::default(),
+        )
+        .unwrap();
+        let result = project.expand(&lib, &source, loader);
+        let Expansion::Modules { mut modules, .. } = result.unwrap() else {
+            panic!("expected modules")
+        };
+        assert_eq!(modules.len(), 2);
+        let consumer = modules.pop().unwrap();
+        assert_eq!(consumer.name, "Elixir.Consumer");
+        modules.pop().unwrap().payload.unwrap();
+        if allowed {
+            consumer.payload.unwrap();
+        } else {
+            let reason = consumer.payload.unwrap_err();
+            assert!(
+                format!("{reason:?}").contains("whereis"),
+                "{target}: {reason:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dependency_macros_see_no_listener_before_application_startup() {
+    let dep = "/app/deps/view/lib/listener.ex";
+    let app = "/app/lib/page.ex";
+    let listener = string_to_quoted(
+        r#"
+        defmodule View.Listener do
+          defmacro inactive do
+            :erlang.whereis(View.Listener) == :undefined
+          end
+        end
+        "#,
+        dep,
+        Options::default(),
+    )
+    .unwrap();
+    let page = string_to_quoted(
+        r#"
+        defmodule Page do
+          require View.Listener
+          true = View.Listener.inactive()
+        end
+        "#,
+        app,
+        Options::default(),
+    )
+    .unwrap();
+    let sources = [
+        Source {
+            file: app,
+            relative: "lib/page.ex",
+            forms: &page,
+        },
+        Source {
+            file: dep,
+            relative: "lib/listener.ex",
+            forms: &listener,
+        },
+    ];
+    let lib = Library::default();
+    let loader = Loader(Rc::new(|_| None));
+    let settings = crate::settings::Settings::default().with_packages(vec![
+        ("/app".into(), "app".into(), "1".into()),
+        ("/app/deps/view".into(), "view".into(), "1".into()),
+    ]);
+    let project = Project::prepare(&lib, &sources, loader.clone(), settings).unwrap();
+    assert!(project.modules.contains_key("Elixir.Page"));
+    let Expansion::Modules { modules, .. } = project.expand(&lib, &sources[0], loader).unwrap()
+    else {
+        panic!("expected a project module")
+    };
+    assert_eq!(modules.len(), 1);
+    assert!(modules[0].payload.is_ok(), "{:?}", modules[0].payload);
+}
+
+#[test]
 fn dependency_reads_its_own_readme_during_expansion() {
     let file = "/app/deps/view/lib/docs.ex";
     let forms = string_to_quoted(

@@ -255,7 +255,14 @@ impl Analyzer<'_> {
             clauses.push(PatternPlan::default().clause(Vec::new(), result));
             exhaustive = true;
         }
-        let failure = if generator {
+        let failure = if generator
+            && context.otherwise.is_none()
+            && guards.is_empty()
+            && clauses.len() == 2
+            && let Some(types) = self.unmatched_pairs(pattern, &value)
+        {
+            MatchFailure::WithPassthrough(types)
+        } else if generator {
             MatchFailure::WithElse(None)
         } else {
             MatchFailure::Assignment(origin.cloned())
@@ -267,5 +274,58 @@ impl Analyzer<'_> {
             ty,
             kind,
         })
+    }
+
+    // In `with {:ok, _} <- helper()`, only the helper's other results
+    // pass through unchanged. Inspect direct return leaves before their
+    // fields have been joined. Keep the ordinary check when a leaf is
+    // unknown, or a pattern can reject a matching tag for another reason.
+    fn unmatched_pairs(&self, pattern: &Pattern, value: &TypedExpr) -> Option<Box<[Type]>> {
+        use crate::wire::PatternNode;
+        let PatternNode::Tuple { items } = &pattern.node else {
+            return None;
+        };
+        let [first, second] = items.as_slice() else {
+            return None;
+        };
+        let PatternNode::Literal { value: tag } = &first.node else {
+            return None;
+        };
+        let Node::Atom {
+            value: expected, ..
+        } = &tag.node
+        else {
+            return None;
+        };
+        if !matches!(
+            second.node,
+            PatternNode::Wildcard | PatternNode::Variable { .. }
+        ) {
+            return None;
+        }
+        let ExprKind::Call(id, _) = &value.kind else {
+            return None;
+        };
+        let body = &self.lowered.get(id)?.body;
+        let other = std::cell::RefCell::new(Vec::new());
+        let known = body.ends_without_value(&|leaf| {
+            let ExprKind::Tuple(fields) = &leaf.kind else {
+                return false;
+            };
+            let [tag, payload] = fields.as_slice() else {
+                return false;
+            };
+            let ExprKind::Atom(name) = &tag.kind else {
+                return false;
+            };
+            if name != expected {
+                if !payload.ty.is_atom() {
+                    return false;
+                }
+                other.borrow_mut().push(leaf.ty);
+            }
+            true
+        });
+        known.then(|| other.into_inner().into_boxed_slice())
     }
 }

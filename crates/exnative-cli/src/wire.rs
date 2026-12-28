@@ -308,13 +308,33 @@ impl EnumerableCompletion {
 pub enum Spec {
     Signature {
         span: Span,
-        arguments: Vec<SpecType>,
-        result: SpecType,
+        arguments: Vec<SpecRoot>,
+        result: SpecRoot,
     },
     Unsupported {
         span: Span,
         description: String,
     },
+}
+
+/// Several signatures can share an argument or result type. Captures
+/// still contain an ordinary type in each position.
+#[derive(Clone, Deserialize)]
+#[serde(from = "SpecType")]
+pub struct SpecRoot(std::rc::Rc<SpecType>);
+
+impl From<SpecType> for SpecRoot {
+    fn from(ty: SpecType) -> Self {
+        Self(std::rc::Rc::new(ty))
+    }
+}
+
+impl std::ops::Deref for SpecRoot {
+    type Target = SpecType;
+
+    fn deref(&self) -> &SpecType {
+        &self.0
+    }
 }
 
 impl Spec {
@@ -332,6 +352,12 @@ pub enum SpecType {
     Reference,
     Any,
     Atom,
+    /// Constructed directly from an expanded literal. No change to EXNF.
+    #[cfg(feature = "independent")]
+    #[serde(skip)]
+    LiteralAtom {
+        name: String,
+    },
     Binary,
     AnyMap,
     EmptyMap,

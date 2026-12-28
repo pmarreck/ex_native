@@ -1,6 +1,7 @@
 //! The exception struct and overridable callbacks, following the
 //! Exception contract and the debug information for defexception.
 
+use crate::defstruct::Site;
 use crate::functions::{Definition, Definitions};
 use crate::meta::{list, prepend};
 use crate::rewrite::remote;
@@ -9,7 +10,7 @@ use crate::{Expanded, unsupported};
 use exnative_syntax::term::Term;
 
 pub(super) struct Exception {
-    line: i64,
+    site: Site,
     counter: Term,
     message: bool,
 }
@@ -38,13 +39,13 @@ fn kernel() -> Term {
 }
 
 impl Exception {
-    pub(super) fn new(line: i64, counter: Term, e: &Env) -> Self {
+    pub(super) fn new(site: Site, counter: Term, e: &Env) -> Self {
         let fields = e.struct_fields.borrow();
         let message = fields
             .as_ref()
             .is_some_and(|fields| fields.iter().any(|(name, ..)| name == "message"));
         Self {
-            line,
+            site,
             counter,
             message,
         }
@@ -58,7 +59,7 @@ impl Exception {
                 kernel(),
                 Term::int(0),
                 Term::atom("def"),
-                Term::int(self.line),
+                Term::int(self.site.line),
                 Term::binary(file),
                 Term::atom("true"),
             ])
@@ -72,20 +73,28 @@ impl Exception {
         entries
     }
 
-    fn var(&self, name: &str) -> Term {
-        let meta = Term::keywords(vec![
-            ("version", Term::int(0)),
-            ("line", Term::int(self.line)),
-            ("counter", self.counter.clone()),
-        ]);
-        Term::call(Term::atom(name), meta, kernel())
+    // The message-specific clauses pass through a second quote. Pinned
+    // Elixir records both generated markers on expressions inside it.
+    fn message_meta(&self, tail: Vec<(&str, Term)>) -> Term {
+        let meta = self.site.metadata(tail);
+        if self.site.generated {
+            prepend(&meta, "generated", Term::atom("true"))
+        } else {
+            meta
+        }
+    }
+
+    fn var(&self, name: &str, meta: Term) -> Term {
+        Term::call(
+            Term::atom(name),
+            prepend(&meta, "version", Term::int(0)),
+            kernel(),
+        )
     }
 
     /// Install defaults only where the module has no replacement.
     pub(super) fn define(&self, module: &str, definitions: &mut Definitions) -> Expanded<()> {
-        let line = Term::int(self.line);
-        let plain = Term::keywords(vec![("line", line.clone())]);
-        let context = Term::keywords(vec![("line", line.clone()), ("context", kernel())]);
+        let context = self.site.metadata(vec![("context", kernel())]);
         let clause = |arg, guards, body| {
             Term::tuple(vec![
                 context.clone(),
@@ -94,14 +103,8 @@ impl Exception {
                 body,
             ])
         };
-        let guard = |arg: &Term, name| {
-            remote(
-                &plain,
-                Term::atom("erlang"),
-                name,
-                &plain,
-                vec![arg.clone()],
-            )
+        let guard = |arg: &Term, name, plain: &Term| {
+            remote(plain, Term::atom("erlang"), name, plain, vec![arg.clone()])
         };
         let install = |name: &str, clauses| -> Expanded<()> {
             let key = (name.to_owned(), 1);
@@ -121,31 +124,36 @@ impl Exception {
 
         let mut constructors = Vec::new();
         if self.message {
-            let ex = self.var("exception");
-            let access = Term::keywords(vec![
-                ("line", line.clone()),
-                ("no_parens", Term::atom("true")),
-            ]);
+            let plain = self.message_meta(vec![]);
+            let vars = self.message_meta(vec![("counter", self.counter.clone())]);
+            let ex = self.var("exception", vars.clone());
+            let access = self.message_meta(vec![("no_parens", Term::atom("true"))]);
             let read = remote(&plain, ex.clone(), "message", &access, vec![]);
             install("message", vec![clause(ex, vec![], read)])?;
 
-            let msg = self.var("msg");
+            let msg = self.var("msg", vars);
             let options = Term::keywords(vec![("message", msg.clone())]);
             let body = Term::call(
                 Term::atom("exception"),
                 plain.clone(),
                 Term::list(vec![options]),
             );
-            constructors.push(clause(msg.clone(), vec![guard(&msg, "is_binary")], body));
+            constructors.push(clause(
+                msg.clone(),
+                vec![guard(&msg, "is_binary", &plain)],
+                body,
+            ));
         }
 
-        let args = self.var("args");
+        let args = self.var(
+            "args",
+            self.site.metadata(vec![("counter", self.counter.clone())]),
+        );
         let imports = [1, 2]
             .into_iter()
             .map(|arity| Term::tuple(vec![Term::int(arity), kernel()]))
             .collect();
-        let meta = Term::keywords(vec![
-            ("line", line),
+        let meta = self.site.metadata(vec![
             ("context", kernel()),
             ("imports", Term::list(imports)),
         ]);
@@ -156,7 +164,11 @@ impl Exception {
             &meta,
             vec![Term::atom(module), args.clone()],
         );
-        constructors.push(clause(args.clone(), vec![guard(&args, "is_list")], body));
+        constructors.push(clause(
+            args.clone(),
+            vec![guard(&args, "is_list", &self.site.metadata(vec![]))],
+            body,
+        ));
         install("exception", constructors)
     }
 }

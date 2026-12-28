@@ -30,11 +30,28 @@ use crate::{Expanded, unsupported};
 /// required, and its default, the value itself.
 pub(crate) type Field = (String, bool, Term);
 
+#[derive(Clone, Copy)]
+pub(crate) struct Site {
+    pub line: i64,
+    pub generated: bool,
+}
+
+impl Site {
+    pub fn metadata(self, tail: Vec<(&str, Term)>) -> Term {
+        let mut fields = vec![("line", Term::int(self.line))];
+        if self.generated {
+            fields.push(("generated", Term::atom("true")));
+        }
+        fields.extend(tail);
+        Term::keywords(fields)
+    }
+}
+
 /// `defstruct fields` as the module's body runs it, `fields` expanded.
 pub(crate) fn define(
     module: &str,
     fields: &Term,
-    line: i64,
+    site: Site,
     e: &Env,
     definitions: &mut Definitions,
 ) -> Expanded<()> {
@@ -70,10 +87,7 @@ pub(crate) fn define(
             return unsupported("a struct whose module defines __struct__ itself");
         }
     }
-    let def_meta = Term::keywords(vec![
-        ("line", Term::int(line)),
-        ("context", Term::atom("Elixir.Kernel")),
-    ]);
+    let def_meta = site.metadata(vec![("context", Term::atom("Elixir.Kernel"))]);
     let defaults = escaped(module, &fields, e)?;
     let clause = |args: Vec<Term>, body: Term| {
         Term::tuple(vec![

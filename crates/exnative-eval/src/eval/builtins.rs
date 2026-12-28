@@ -239,6 +239,7 @@ impl Frame<'_> {
             ("Elixir.URI", "new", [Value::Binary(bytes)]) => {
                 uri::checked(bytes).map(|value| Ok(Value::tuple(vec![Value::atom("ok"), value])))
             }
+            ("Elixir.URI", name, args) => uri::codec(self, name, args),
             ("Elixir.System", "version", []) => Some(Ok(Value::Binary(b"1.20.5".to_vec()))),
             ("Elixir.System", "otp_release", []) => Some(Ok(Value::Binary(b"28".to_vec()))),
             // A malformed byte is a single codepoint for String.codepoints/1.

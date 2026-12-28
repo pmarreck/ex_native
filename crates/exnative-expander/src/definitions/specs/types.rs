@@ -53,7 +53,7 @@ pub(super) fn type_form(form: &Term, ctx: &mut TypeContext<'_>) -> Expanded<Term
     let Some((callee, meta, terms)) = triple(form) else {
         return unsupported("a type outside the supported built-in types");
     };
-    let pos = annotation(meta)?;
+    let pos = annotation(meta);
     if let Some((Term::Atom(dot), dot_meta, parts)) = triple(callee)
         && dot == "."
         && let Some([target, name @ Term::Atom(_)]) = list(parts)
@@ -68,7 +68,7 @@ pub(super) fn type_form(form: &Term, ctx: &mut TypeContext<'_>) -> Expanded<Term
         let module = resolve_module(target, ctx.env)?;
         return Ok(Term::tuple(vec![
             Term::atom("remote_type"),
-            annotation(dot_meta)?,
+            annotation(dot_meta),
             Term::list(vec![
                 atom_node(Term::int(0), &module),
                 Term::tuple(vec![Term::atom("atom"), Term::int(0), name.clone()]),
@@ -97,7 +97,7 @@ fn list_type(items: &[Term], ctx: &mut TypeContext<'_>) -> Expanded<Term> {
         && op == "->"
         && let Some([params, ret]) = list(arrow_args)
     {
-        return fun_type(annotation(arrow_meta)?, params, ret, ctx);
+        return fun_type(annotation(arrow_meta), params, ret, ctx);
     }
     if let [item] = items {
         if let Some(pair) = keyword_pair(item, ctx)? {
@@ -225,7 +225,7 @@ fn call_type(
             let Some((name @ Term::Atom(_), meta, Term::Atom(_))) = triple(var) else {
                 return unsupported("a type annotation without a variable");
             };
-            let var = Term::tuple(vec![Term::atom("var"), annotation(meta)?, name.clone()]);
+            let var = Term::tuple(vec![Term::atom("var"), annotation(meta), name.clone()]);
             Ok(Term::tuple(vec![
                 Term::atom("ann_type"),
                 pos,
@@ -414,7 +414,7 @@ fn map_field(form: &Term, ctx: &mut TypeContext<'_>) -> Expanded<Term> {
             "map_field_exact"
         };
         return Ok(ty(
-            annotation(meta)?,
+            annotation(meta),
             field,
             vec![type_form(inner, ctx)?, type_form(value, ctx)?],
         ));

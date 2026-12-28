@@ -4,7 +4,7 @@
 use crate::definitions::{Expansion, expand_in};
 use crate::state::{Env, Loader};
 use crate::{Expanded, Stop, require_file, unsupported};
-use exnative_eval::Program;
+use exnative_eval::{Program, program::ModuleInfo};
 use exnative_syntax::term::Term;
 use std::rc::Rc;
 
@@ -67,9 +67,11 @@ impl Library {
                     return unsupported(format!("duplicate library module {name}"));
                 }
                 let payload = module.payload.as_ref().map_err(Clone::clone)?;
-                program.load(name, payload).map_err(|stop| {
-                    Stop::Unsupported(format!("loading library module {name}: {stop:?}"))
-                })?;
+                program
+                    .load_library(name, payload, public_info(name))
+                    .map_err(|stop| {
+                        Stop::Unsupported(format!("loading library module {name}: {stop:?}"))
+                    })?;
                 collect(file, module);
             }
         }
@@ -126,6 +128,22 @@ impl Library {
         top.library = self.clone();
         expand_in(forms, top)
     }
+}
+
+fn public_info(module: &str) -> ModuleInfo {
+    use crate::modules_table::{BEHAVIOURS, MODULES};
+    if !module.starts_with("Elixir.") {
+        // module_for_file maps only frontend/stdlib/erlang to these names.
+        return ModuleInfo::Erlang;
+    }
+    if MODULES.binary_search_by_key(&module, |row| row.0).is_err() {
+        return ModuleInfo::Unknown;
+    }
+    let names = BEHAVIOURS
+        .binary_search_by_key(&module, |row| row.0)
+        .map(|at| BEHAVIOURS[at].1)
+        .unwrap_or_default();
+    ModuleInfo::Elixir(names.iter().map(|name| (*name).to_owned()).collect())
 }
 
 // Check the declaration against its source file without touching atoms

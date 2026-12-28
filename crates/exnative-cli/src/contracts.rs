@@ -2,15 +2,17 @@ use crate::analysis::{ExprKind, ForCollection, FunctionId, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::Unary;
 use crate::shapes::{Shape, Shapes};
-use crate::wire::{Spec, SpecType};
+use crate::wire::{Spec, SpecRoot, SpecType};
 use std::cmp::Ordering;
+#[cfg(feature = "independent")]
+mod atoms;
 mod display;
 mod never;
 use display::native_name;
 
 pub struct Contract<'a> {
     span: &'a Span,
-    arguments: &'a [SpecType],
+    arguments: &'a [SpecRoot],
     result: &'a SpecType,
 }
 
@@ -120,7 +122,7 @@ impl<'a> Contract<'a> {
         if let Some(description) = arguments
             .iter()
             .chain([result])
-            .find_map(SpecType::unsupported)
+            .find_map(|ty| ty.unsupported())
         {
             return Err(unsupported(id, span, description));
         }
@@ -214,6 +216,9 @@ impl SpecType {
     fn native_result(&self, shapes: &mut Shapes) -> Option<Type> {
         Some(match self {
             Self::Atom => Type::ATOM,
+            #[cfg(feature = "independent")]
+            // A signature cannot establish a dispatch fact about the value.
+            Self::LiteralAtom { .. } => Type::ATOM,
             Self::Pid => shapes.actor_pid(),
             Self::Reference => shapes.actor_reference(),
             Self::Binary => Type::Binary,
@@ -265,6 +270,8 @@ impl SpecType {
             Self::Tuple { fields } | Self::Union { members: fields } => {
                 fields.iter().find_map(Self::unsupported)
             }
+            #[cfg(feature = "independent")]
+            Self::LiteralAtom { .. } => None,
             Self::Any
             | Self::Atom
             | Self::Pid
@@ -290,6 +297,14 @@ impl SpecType {
             Self::Any => true,
             Self::NoReturn => false,
             Self::Atom => actual.is_atom(),
+            #[cfg(feature = "independent")]
+            Self::LiteralAtom { name } => {
+                actual.is_atom()
+                    && shapes.can_be_atom(actual, name)
+                    && shapes
+                        .exact_atoms(actual)
+                        .is_none_or(|names| names.len() == 1)
+            }
             Self::Pid => matches!(shapes.get(actual), Some(Shape::ActorPid)),
             Self::Reference => matches!(shapes.get(actual), Some(Shape::ActorReference)),
             Self::Binary => actual.is_binary(),
@@ -328,29 +343,38 @@ impl SpecType {
                 }
                 _ => false,
             },
-            Self::Union { members } => members.iter().any(|member| member.accepts(actual, shapes)),
+            Self::Union { members } => {
+                #[cfg(feature = "independent")]
+                if self.covers_atom_alternatives(actual, shapes) {
+                    return true;
+                }
+                members.iter().any(|member| member.accepts(actual, shapes))
+            }
             Self::Unsupported { .. } => {
                 unreachable!("unsupported contracts rejected before validation")
             }
         }
     }
 
-    // Check the sign of values that are visible here. A declaration never changes
-    // the integer layout or supplies a value fact to code generation.
+    // Check visible branches before their types are joined. Joining can lose
+    // the association between a tuple's tag and its payload. A declaration
+    // never supplies a value fact to code generation.
     fn accepts_expression(&self, value: &TypedExpr, shapes: &Shapes) -> bool {
-        if self.refines_sign() {
+        if self.refines_values() {
             self.accepts_value(value, shapes, None)
         } else {
             self.accepts(value.ty, shapes)
         }
     }
 
-    fn refines_sign(&self) -> bool {
+    fn refines_values(&self) -> bool {
         match self {
+            #[cfg(feature = "independent")]
+            Self::LiteralAtom { .. } => true,
             Self::NonNegInteger | Self::PosInteger | Self::NegInteger => true,
-            Self::List { element } => element.refines_sign(),
+            Self::List { element } => element.refines_values(),
             Self::Tuple { fields } | Self::Union { members: fields } => {
-                fields.iter().any(Self::refines_sign)
+                fields.iter().any(Self::refines_values)
             }
             _ => false,
         }
@@ -362,9 +386,6 @@ impl SpecType {
         shapes: &Shapes,
         scope: Option<&ValueScope<'_>>,
     ) -> bool {
-        if !self.accepts(value.ty, shapes) {
-            return false;
-        }
         if let Some((value, outer)) = resolved_value(value, scope) {
             return self.accepts_value(value, shapes, outer);
         }
@@ -377,10 +398,18 @@ impl SpecType {
                 .is_none_or(|last| self.accepts_value(last, shapes, scope)),
             (
                 ExprKind::Case {
-                    subjects, clauses, ..
+                    subjects,
+                    clauses,
+                    failure,
+                    ..
                 },
                 _,
-            ) => clauses.iter().all(|clause| {
+            ) => clauses.iter().enumerate().all(|(index, clause)| {
+                if index + 1 == clauses.len()
+                    && let crate::analysis::MatchFailure::WithPassthrough(types) = failure
+                {
+                    return types.iter().all(|ty| self.accepts(*ty, shapes));
+                }
                 let frame = ValueScope {
                     input: ValueInput::Case {
                         subjects,
@@ -432,6 +461,7 @@ impl SpecType {
                     .chain(caught.iter().map(|(_, handler)| handler.as_ref()))
                     .all(|handler| handler.diverges() || self.accepts_value(handler, shapes, scope))
             }
+            _ if !self.accepts(value.ty, shapes) => false,
             (ExprKind::Tuple(items), Self::Tuple { fields }) => fields
                 .iter()
                 .zip(items)
@@ -452,9 +482,16 @@ impl SpecType {
                 },
                 Self::List { element },
             ) => element.accepts_yields(body, shapes, scope),
+            #[cfg(feature = "independent")]
+            (ExprKind::Tuple(items), Self::Union { .. }) => {
+                self.accepts_tuple(items, shapes, scope)
+            }
+            #[cfg(not(feature = "independent"))]
+            (ExprKind::Tuple(_), Self::Union { members }) => members
+                .iter()
+                .any(|member| member.accepts_value(value, shapes, scope)),
             (
-                ExprKind::Tuple(_)
-                | ExprKind::List { .. }
+                ExprKind::List { .. }
                 | ExprKind::ForCollect {
                     collection: ForCollection::List,
                     ..

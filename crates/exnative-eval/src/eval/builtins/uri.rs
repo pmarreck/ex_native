@@ -1,5 +1,83 @@
 //! Relative URI references in compile-time expressions and struct defaults.
-use crate::Value;
+use super::{Evaluated, Frame, Value};
+
+fn unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"-._~".contains(&b)
+}
+
+fn reserved(b: u8) -> bool {
+    b"!#$&'()*+,/:;=?@[]".contains(&b)
+}
+
+// URI predicates see individual bytes, including each byte of UTF-8.
+// Keep callback order and propagate failures before advancing.
+pub(super) fn codec(frame: &Frame<'_>, name: &str, args: &[Value]) -> Option<Evaluated<Value>> {
+    Some(match (name, args) {
+        ("encode", [Value::Binary(bytes)]) => {
+            encode(bytes, false, |b| Ok(unreserved(b) || reserved(b)))
+        }
+        ("encode", [Value::Binary(bytes), fun @ Value::Fun(f)]) if f.arity() == 1 => {
+            encode(bytes, false, |b| {
+                Ok(frame
+                    .apply(fun.clone(), vec![Value::Int(i64::from(b))])?
+                    .is_truthy())
+            })
+        }
+        ("encode_www_form", [Value::Binary(bytes)]) => encode(bytes, true, |b| Ok(unreserved(b))),
+        ("decode" | "decode_www_form", [Value::Binary(bytes)]) => {
+            Ok(decode(bytes, name == "decode_www_form"))
+        }
+        ("char_reserved?" | "char_unreserved?" | "char_unescaped?", [value]) => {
+            let byte = match value {
+                Value::Int(n) => u8::try_from(*n).ok(),
+                _ => None,
+            };
+            Ok(Value::boolean(byte.is_some_and(|b| match name {
+                "char_reserved?" => reserved(b),
+                "char_unreserved?" => unreserved(b),
+                _ => reserved(b) || unreserved(b),
+            })))
+        }
+        _ => return None,
+    })
+}
+
+fn encode(
+    bytes: &[u8],
+    form: bool,
+    mut keep: impl FnMut(u8) -> Evaluated<bool>,
+) -> Evaluated<Value> {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    let mut encoded = Vec::with_capacity(bytes.len());
+    for &b in bytes {
+        if form && b == b' ' {
+            encoded.push(b'+');
+        } else if keep(b)? {
+            encoded.push(b);
+        } else {
+            encoded.extend_from_slice(&[b'%', HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
+        }
+    }
+    Ok(Value::Binary(encoded))
+}
+
+fn decode(mut bytes: &[u8], form: bool) -> Value {
+    let mut decoded = Vec::with_capacity(bytes.len());
+    while let Some((&b, rest)) = bytes.split_first() {
+        if let [b'%', hi, lo, tail @ ..] = bytes
+            && let Some(high) = char::from(*hi).to_digit(16)
+            && let Some(low) = char::from(*lo).to_digit(16)
+        {
+            decoded.push(((high << 4) | low) as u8);
+            bytes = tail;
+        } else {
+            // A malformed escape consumes only the percent sign.
+            decoded.push(if form && b == b'+' { b' ' } else { b });
+            bytes = rest;
+        }
+    }
+    Value::Binary(decoded)
+}
 
 // URI.new/1 and new!/1 validate input before returning a struct. Leave
 // invalid references unsupported until the evaluator can report URI.Error.

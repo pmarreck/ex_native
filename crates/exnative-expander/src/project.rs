@@ -38,8 +38,12 @@ pub(crate) struct Queries {
 }
 
 impl Queries {
+    pub(crate) fn declared(&self, name: &str) -> bool {
+        self.pending.contains(name)
+    }
+
     pub(crate) fn missing(&self, name: &str) -> bool {
-        !self.incomplete && !self.pending.contains(name)
+        !self.incomplete && !self.declared(name)
     }
 }
 

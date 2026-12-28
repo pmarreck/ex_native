@@ -204,12 +204,12 @@ pub(super) fn compile(
                 }
                 Step::Struct {
                     fields,
-                    line,
+                    site,
                     counter,
                 } => {
-                    defstruct::define(module, &fields, line, &e, &mut definitions)?;
+                    defstruct::define(module, &fields, site, &e, &mut definitions)?;
                     if let Some(counter) = counter {
-                        exception = Some(exception::Exception::new(line, counter, &e));
+                        exception = Some(exception::Exception::new(site, counter, &e));
                     }
                 }
                 Step::Guard(form, env) => {
@@ -324,7 +324,7 @@ enum Step {
     Struct {
         counter: Option<Term>,
         fields: Term,
-        line: i64,
+        site: defstruct::Site,
     },
     Conditional(fragments::Conditional, Box<ExState>),
 }
@@ -527,7 +527,10 @@ fn collect(
                 steps.push(Step::Struct {
                     counter,
                     fields,
-                    line: meta::line(form_meta),
+                    site: defstruct::Site {
+                        line: meta::line(form_meta),
+                        generated: meta::is_true(form_meta, "generated"),
+                    },
                 });
             }
             _ => {

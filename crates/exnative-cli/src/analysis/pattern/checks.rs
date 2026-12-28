@@ -185,6 +185,9 @@ pub enum MatchFailure {
     Function(FunctionId, Option<Type>, Option<Box<FunctionClauseMfa>>),
     Assignment(Option<Span>),
     WithElse(Option<Box<WithFailureFrames>>),
+    /// Types returned unchanged by the final fallback of an unguarded
+    /// with generator. Used for contracts only, never for dispatch.
+    WithPassthrough(Box<[Type]>),
     TryElse,
     TryCatch,
     Comprehension,

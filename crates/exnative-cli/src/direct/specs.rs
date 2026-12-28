@@ -2,14 +2,16 @@
 //! its function, so only reaching that contract produces a diagnostic.
 use super::{module_name, number, tuple};
 use crate::diagnostic::Span;
-use crate::wire::{Spec, SpecType};
+use crate::wire::{Spec, SpecRoot, SpecType};
 use exnative_eval::bigint::Big;
 use exnative_expander::meta::{atom, get, list};
-use exnative_expander::quoted::inspect_atom;
 use exnative_syntax::term::{Integer, Term};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (String, usize);
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn collect(
     attributes: &Term,
@@ -17,7 +19,32 @@ pub(super) fn collect(
     definitions: &[Term],
 ) -> Result<BTreeMap<Key, Vec<Spec>>, String> {
     let mut specs = BTreeMap::new();
-    for attribute in list(attributes).ok_or("invalid typespecs")? {
+    let attributes = list(attributes).ok_or("invalid typespecs")?;
+    // Types follow signatures in the payload. Read the entire module
+    // before resolving even the first spec. Keep unresolved and recursive
+    // contracts local to the functions that use them.
+    let mut aliases = BTreeMap::new();
+    for attribute in attributes {
+        if let [tag, _, kind, declaration] = tuple(attribute)
+            && atom(tag) == Some("attribute")
+            && matches!(atom(kind), Some("type" | "opaque"))
+            && let [name, body, params] = tuple(declaration)
+            && let Some([]) = list(params)
+        {
+            let name = atom(name).ok_or("invalid type name")?;
+            if aliases.insert(name, body).is_some() {
+                return Err(format!("duplicate type {name}/0"));
+            }
+        }
+    }
+    let mut resolver = Resolver {
+        aliases,
+        roots: BTreeMap::new(),
+        active: BTreeSet::new(),
+        recursive: BTreeSet::new(),
+        remaining: 16_384,
+    };
+    for attribute in attributes {
         let [tag, location, kind, definition] = tuple(attribute) else {
             return Err("invalid attribute".into());
         };
@@ -49,7 +76,7 @@ pub(super) fn collect(
         };
         let items = specs.entry(key).or_insert_with(Vec::new);
         for clause in list(clauses).ok_or("invalid spec clauses")? {
-            items.push(signature(clause, span.clone()));
+            items.push(signature(clause, span.clone(), &mut resolver));
         }
     }
     Ok(specs)
@@ -66,21 +93,23 @@ fn named<'a>(term: &'a Term, name: &str) -> Option<&'a [Term]> {
     }
 }
 
-fn signature(form: &Term, span: Span) -> Spec {
-    if let Some([arguments, result]) = named(form, "fun")
-        && let Some(types) = named(arguments, "product")
-    {
-        Spec::Signature {
-            span,
-            arguments: types.iter().map(translate).collect(),
-            result: translate(result),
+fn signature(form: &Term, span: Span, resolver: &mut Resolver<'_>) -> Spec {
+    let parsed = (|| {
+        if let Some([arguments, result]) = named(form, "fun")
+            && let Some(types) = named(arguments, "product")
+        {
+            return Ok(Spec::Signature {
+                span: span.clone(),
+                arguments: types
+                    .iter()
+                    .map(|ty| resolver.root(ty))
+                    .collect::<Result<_, _>>()?,
+                result: resolver.root(result)?,
+            });
         }
-    } else {
-        Spec::Unsupported {
-            span,
-            description: "bounded or unsupported function signature".into(),
-        }
-    }
+        Err("bounded or unsupported function signature".into())
+    })();
+    parsed.unwrap_or_else(|description| Spec::Unsupported { span, description })
 }
 
 fn atom_literal(term: &Term) -> Option<&str> {
@@ -94,112 +123,164 @@ fn atom_literal(term: &Term) -> Option<&str> {
     }
 }
 
-fn unsupported(description: impl Into<String>) -> SpecType {
-    SpecType::Unsupported {
-        description: description.into(),
-    }
+fn unsupported(description: impl Into<String>) -> Result<SpecType, String> {
+    Err(description.into())
 }
 
-fn translate(term: &Term) -> SpecType {
-    match tuple(term) {
-        [tag, _, name, parameters] if atom(tag) == Some("type") => {
-            let Some(name) = atom(name) else {
-                return unsupported("typespec expression");
-            };
-            match (name, list(parameters)) {
-                ("any" | "dynamic" | "term", Some([])) => SpecType::Any,
-                ("atom", Some([])) => SpecType::Atom,
-                ("pid", Some([])) => SpecType::Pid,
-                ("reference", Some([])) => SpecType::Reference,
-                ("binary", Some([])) => SpecType::Binary,
-                ("float", Some([])) => SpecType::Float,
-                ("integer", Some([])) => SpecType::Integer,
-                ("non_neg_integer", Some([])) => SpecType::NonNegInteger,
-                ("pos_integer", Some([])) => SpecType::PosInteger,
-                ("neg_integer", Some([])) => SpecType::NegInteger,
-                ("number", Some([])) => SpecType::Number,
-                ("no_return", Some([])) => SpecType::NoReturn,
-                ("tuple", Some(fields)) => SpecType::Tuple {
-                    fields: fields.iter().map(translate).collect(),
-                },
-                ("list", Some([element])) => SpecType::List {
-                    element: Box::new(translate(element)),
-                },
-                ("union", Some(types)) => SpecType::Union {
-                    members: types.iter().map(translate).collect(),
-                },
-                ("map", None) if atom(parameters) == Some("any") => SpecType::AnyMap,
-                ("map", Some([])) => SpecType::EmptyMap,
-                ("map", Some(fields)) => {
-                    if let [field] = fields
-                        && let Some([key, value]) = named(field, "map_field_assoc")
-                    {
-                        SpecType::Map {
-                            key: Box::new(translate(key)),
-                            value: Box::new(translate(value)),
+// Both input and output can share an alias many times. Charge every
+// expanded node to one module budget and stop at the first failure.
+// Ordinary signatures without aliases remain independent of that budget.
+struct Resolver<'a> {
+    roots: BTreeMap<&'a str, SpecRoot>,
+    aliases: BTreeMap<&'a str, &'a Term>,
+    active: BTreeSet<&'a str>,
+    recursive: BTreeSet<&'a str>,
+    remaining: usize,
+}
+
+impl Resolver<'_> {
+    // Share complete arguments and results, but keep charging for
+    // nested expansions. Reusing cached subtrees inside an alias could
+    // otherwise leave exponential work for consumers of the type.
+    fn root(&mut self, term: &Term) -> Result<SpecRoot, String> {
+        if let [tag, _, name, args] = tuple(term)
+            && atom(tag) == Some("user_type")
+            && let Some([]) = list(args)
+            && let Some(name) = atom(name)
+            && let Some((&key, _)) = self.aliases.get_key_value(name)
+        {
+            if let Some(root) = self.roots.get(key) {
+                return Ok(root.clone());
+            }
+            let root = SpecRoot::from(self.translate(term, 0)?);
+            self.roots.insert(key, root.clone());
+            return Ok(root);
+        }
+        self.translate(term, 0).map(SpecRoot::from)
+    }
+
+    fn translate(&mut self, term: &Term, depth: usize) -> Result<SpecType, String> {
+        if depth >= 64 {
+            return unsupported("type expansion too deep");
+        }
+        if !self.active.is_empty() {
+            self.remaining = self
+                .remaining
+                .checked_sub(1)
+                .ok_or("type expansion too large")?;
+        }
+        let mut translate = |ty: &Term| self.translate(ty, depth + 1);
+        Ok(match tuple(term) {
+            [tag, _, name, parameters] if atom(tag) == Some("type") => {
+                let Some(name) = atom(name) else {
+                    return unsupported("typespec expression");
+                };
+                match (name, list(parameters)) {
+                    ("any" | "dynamic" | "term", Some([])) => SpecType::Any,
+                    ("atom", Some([])) => SpecType::Atom,
+                    ("boolean", Some([])) => SpecType::Union {
+                        members: ["true", "false"]
+                            .map(|name| SpecType::LiteralAtom { name: name.into() })
+                            .into(),
+                    },
+                    ("pid", Some([])) => SpecType::Pid,
+                    ("reference", Some([])) => SpecType::Reference,
+                    ("binary", Some([])) => SpecType::Binary,
+                    ("float", Some([])) => SpecType::Float,
+                    ("integer", Some([])) => SpecType::Integer,
+                    ("non_neg_integer", Some([])) => SpecType::NonNegInteger,
+                    ("pos_integer", Some([])) => SpecType::PosInteger,
+                    ("neg_integer", Some([])) => SpecType::NegInteger,
+                    ("number", Some([])) => SpecType::Number,
+                    ("no_return", Some([])) => SpecType::NoReturn,
+                    ("tuple", Some(fields)) => SpecType::Tuple {
+                        fields: fields.iter().map(translate).collect::<Result<_, _>>()?,
+                    },
+                    ("list", Some([element])) => SpecType::List {
+                        element: Box::new(translate(element)?),
+                    },
+                    ("union", Some(types)) => SpecType::Union {
+                        members: types.iter().map(translate).collect::<Result<_, _>>()?,
+                    },
+                    ("map", None) if atom(parameters) == Some("any") => SpecType::AnyMap,
+                    ("map", Some([])) => SpecType::EmptyMap,
+                    ("map", Some(fields)) => {
+                        if let [field] = fields
+                            && let Some([key, value]) = named(field, "map_field_assoc")
+                        {
+                            SpecType::Map {
+                                key: Box::new(translate(key)?),
+                                value: Box::new(translate(value)?),
+                            }
+                        } else {
+                            return unsupported("multiple or required map fields");
                         }
-                    } else {
-                        unsupported("multiple or required map fields")
                     }
+                    _ => return unsupported(format!("{name}()")),
                 }
-                _ => unsupported(format!("{name}()")),
             }
-        }
-        [tag, _, name, args] if atom(tag) == Some("user_type") => {
-            if let (Some(name), Some(args)) = (atom(name), list(args)) {
-                return unsupported(format!("{name}/{}", args.len()));
-            }
-            unsupported("typespec expression")
-        }
-        [tag, _, items] if atom(tag) == Some("remote_type") => {
-            if let Some([module, name, args]) = list(items)
-                && let (Some(module), Some(name), Some(args)) =
-                    (atom_literal(module), atom_literal(name), list(args))
-            {
-                if module == "Elixir.String" && name == "t" && args.is_empty() {
-                    return SpecType::Binary;
+            [tag, _, name, args] if atom(tag) == Some("user_type") => {
+                if let (Some(name), Some(args)) = (atom(name), list(args)) {
+                    if args.is_empty()
+                        && let Some((&alias, &body)) = self.aliases.get_key_value(name)
+                    {
+                        if self.recursive.contains(alias) || !self.active.insert(alias) {
+                            self.recursive.extend(self.active.iter().copied());
+                            return unsupported(format!("recursive type {alias}/0"));
+                        }
+                        let resolved = self.translate(body, depth + 1);
+                        self.active.remove(alias);
+                        return resolved;
+                    }
+                    return unsupported(format!("{name}/{}", args.len()));
                 }
-                return unsupported(format!("{}.{name}/{}", module_name(module), args.len()));
+                return unsupported("typespec expression");
             }
-            unsupported("typespec expression")
-        }
-        [tag, _, Term::Integer(integer)] if atom(tag) == Some("integer") => {
-            unsupported(match integer {
-                Integer::Small(n) => n.to_string(),
-                Integer::Big {
-                    negative,
-                    magnitude,
-                } => Big::from_le_bytes(*negative, magnitude).to_decimal(),
-            })
-        }
-        _ => unsupported(
-            atom_literal(term)
-                .and_then(inspect_atom)
-                .unwrap_or_else(|| "typespec expression".into()),
-        ),
+            [tag, _, items] if atom(tag) == Some("remote_type") => {
+                if let Some([module, name, args]) = list(items)
+                    && let (Some(module), Some(name), Some(args)) =
+                        (atom_literal(module), atom_literal(name), list(args))
+                {
+                    if module == "Elixir.String" && name == "t" && args.is_empty() {
+                        return Ok(SpecType::Binary);
+                    }
+                    return unsupported(format!("{}.{name}/{}", module_name(module), args.len()));
+                }
+                return unsupported("typespec expression");
+            }
+            [tag, _, Term::Integer(integer)] if atom(tag) == Some("integer") => {
+                return unsupported(match integer {
+                    Integer::Small(n) => n.to_string(),
+                    Integer::Big {
+                        negative,
+                        magnitude,
+                    } => Big::from_le_bytes(*negative, magnitude).to_decimal(),
+                });
+            }
+            _ => match atom_literal(term) {
+                Some(name) => SpecType::LiteralAtom {
+                    name: name.to_owned(),
+                },
+                None => return unsupported("typespec expression"),
+            },
+        })
     }
 }
 
 // Library, standalone and project modules are lowered before the target is
 // selected. Keep an unsupported contract local to its function on native.
 pub(super) fn native(functions: &mut [crate::wire::Function]) {
-    fn restrict(ty: &mut SpecType) {
+    fn unavailable(ty: &SpecType) -> Option<&SpecType> {
         match ty {
-            SpecType::Pid | SpecType::Reference => {
-                *ty = SpecType::Unsupported {
-                    description: ty.to_string(),
-                }
-            }
+            SpecType::Pid | SpecType::Reference => Some(ty),
             SpecType::Tuple { fields } | SpecType::Union { members: fields } => {
-                fields.iter_mut().for_each(restrict)
+                fields.iter().find_map(unavailable)
             }
-            SpecType::Map { key, value } => {
-                restrict(key);
-                restrict(value);
-            }
-            SpecType::List { element } => restrict(element),
+            SpecType::Map { key, value } => unavailable(key).or_else(|| unavailable(value)),
+            SpecType::List { element } => unavailable(element),
             SpecType::Any
             | SpecType::Atom
+            | SpecType::LiteralAtom { .. }
             | SpecType::Binary
             | SpecType::Float
             | SpecType::Integer
@@ -210,7 +291,7 @@ pub(super) fn native(functions: &mut [crate::wire::Function]) {
             | SpecType::NoReturn
             | SpecType::AnyMap
             | SpecType::EmptyMap
-            | SpecType::Unsupported { .. } => {}
+            | SpecType::Unsupported { .. } => None,
         }
     }
     for function in functions {
@@ -219,8 +300,14 @@ pub(super) fn native(functions: &mut [crate::wire::Function]) {
                 arguments, result, ..
             } = spec
             {
-                arguments.iter_mut().for_each(restrict);
-                restrict(result);
+                for root in arguments.iter_mut().chain([result]) {
+                    if let Some(ty) = unavailable(root) {
+                        *root = SpecType::Unsupported {
+                            description: ty.to_string(),
+                        }
+                        .into();
+                    }
+                }
             }
         }
     }

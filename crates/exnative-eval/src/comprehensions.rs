@@ -30,6 +30,29 @@ enum Collected {
     Reduced(Value),
 }
 
+// A generator whose head requires the literal :behaviour key cannot
+// observe other attributes, including a BEAM-generated module version.
+// Never substitute this projection for the whole __info__ result.
+fn behaviour_receiver<'a>(pattern: &Term, source: &'a Term) -> Option<&'a Term> {
+    let Term::Tuple(pair) = pattern else {
+        return None;
+    };
+    let [key, _] = pair.as_slice() else {
+        return None;
+    };
+    let (head, _, args) = triple(source)?;
+    let [query] = list(args)? else { return None };
+    let (dot, _, operands) = triple(head)?;
+    let [receiver, function] = list(operands)? else {
+        return None;
+    };
+    (atom(key) == Some("behaviour")
+        && atom(query) == Some("attributes")
+        && atom(dot) == Some(".")
+        && atom(function) == Some("__info__"))
+    .then_some(receiver)
+}
+
 impl Frame<'_> {
     pub(crate) fn comprehension(&mut self, args: &[Term]) -> Evaluated<Value> {
         let Some((options, qualifiers)) = args.split_last() else {
@@ -86,7 +109,14 @@ impl Frame<'_> {
                 let [pattern] = patterns else {
                     return unsupported("a generator of other than one pattern");
                 };
-                let enumerable = self.expr(right)?;
+                let enumerable = if let Some(receiver) = behaviour_receiver(pattern, right) {
+                    let Value::Atom(module) = self.expr(receiver)? else {
+                        return unsupported("a remote call whose receiver is not a module");
+                    };
+                    self.program.behaviour_attributes(&module)?
+                } else {
+                    self.expr(right)?
+                };
                 let outer = self.bindings.clone();
                 for item in elements_in(enumerable, self.program.deterministic_map_order())? {
                     self.bindings = outer.clone();

@@ -60,3 +60,20 @@ for {name, module} <- Enum.sort(rows) do
 end
 
 IO.puts("];")
+
+IO.puts("""
+
+/// Modules declaring behaviours, in the order reflection returns them.
+#[rustfmt::skip]
+pub const BEHAVIOURS: &[(&str, &[&str])] = &[\
+""")
+
+for {name, module} <- Enum.sort(rows) do
+  declarations = Keyword.get_values(module.__info__(:attributes), :behaviour)
+  names = Enum.map(declarations, fn [behaviour] -> ModulesTable.string(Atom.to_string(behaviour)) end)
+  if names != [] do
+    IO.puts("    (#{ModulesTable.string(name)}, &[#{Enum.join(names, ", ")}]),")
+  end
+end
+
+IO.puts("];")

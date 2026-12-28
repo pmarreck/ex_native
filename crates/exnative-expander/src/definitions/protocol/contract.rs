@@ -169,6 +169,10 @@ impl Contract {
                 .find(|(key, _)| atom(key) == Some("attributes"))
         {
             items.push(Term::tuple(vec![
+                Term::atom("behaviour"),
+                Term::atom("Elixir.Protocol"),
+            ]));
+            items.push(Term::tuple(vec![
                 Term::atom("__protocol__"),
                 Term::keywords(vec![(
                     "fallback_to_any",

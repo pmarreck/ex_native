@@ -38,6 +38,124 @@ compare_program() {
   grep -Fx completed "$out/$name"
 }
 
+# The macro emits two modules at a single use site. Compare their
+# execution here and their entire expanded payloads in expanderComparison.
+for target in native actor; do
+  compare_program "$sources/expander/cases/generated-module.ex" GeneratedClient.run "generated-module-$target" "$target"
+done
+
+if [[ $mode == rust ]]; then
+  cat >contract-passthrough.ex <<'EX'
+defmodule ContractPass do
+  defp result(0), do: {:ok, :input}
+  defp result(1), do: {:error, :missing}
+  defp result(_), do: {:error, :invalid}
+  @spec convert(integer()) :: {:ok, :output} | {:error, :missing | :invalid}
+  def convert(n) do
+    with {:ok, _} <- result(n), do: {:ok, :output}
+  end
+  @spec narrow(integer()) :: {:ok, :output} | {:error, :missing}
+  def narrow(n) do
+    with {:ok, _} <- result(n), do: {:ok, :output}
+  end
+  @spec guarded(integer()) :: {:ok, :output} | {:error, :missing | :invalid}
+  def guarded(n) do
+    with {:ok, x} when x == :other <- result(n), do: {:ok, :output}
+  end
+  def valid, do: convert(1)
+  def wrong, do: narrow(2)
+  def skipped, do: guarded(0)
+end
+EX
+  cat >contract-aliases.ex <<'EX'
+defmodule ContractAliases do
+  @typep token :: integer()
+  @type id :: token()
+  @type result :: :ok
+  @type tree :: :leaf | {tree(), tree()}
+  @type state :: :ready | :busy
+  @type tagged :: {:ready, integer()} | {:busy, integer()}
+  @spec same(:ready) :: :ready
+  def same(x), do: x
+  @spec choose(integer()) :: state()
+  def choose(0), do: :ready
+  def choose(_), do: :busy
+  @spec pair(integer()) :: tagged()
+  def pair(n), do: {choose(n), n}
+  @spec states(integer()) :: [state()]
+  def states(n), do: [choose(n), same(:ready)]
+  @spec flags(integer()) :: true | false
+  def flags(n), do: n == 0
+  @spec report(integer()) :: {:ok, :created} | {:error, :invalid}
+  def report(0), do: {:ok, :created}
+  def report(_), do: {:error, :invalid}
+  @spec forward(integer()) :: {:ok, :created} | {:error, :invalid}
+  def forward(n), do: report(n)
+  @spec reports() :: [{:ok, :created} | {:error, :invalid}]
+  def reports, do: [report(0), report(1)]
+  @spec sizes(integer()) :: {:ready, non_neg_integer()} | {:busy, non_neg_integer()}
+  def sizes(n), do: {choose(n), abs(n)}
+  @spec nested(integer()) :: {:ok, {:a, integer()}} | {:ok, {:b, integer()}}
+  def nested(0), do: {:ok, {:a, 1}}
+  def nested(n), do: {:ok, {:b, n}}
+  @spec choices(integer()) :: [:a] | [:b]
+  def choices(0), do: [:a]
+  def choices(_), do: [:b]
+  @spec boolean_flag(integer()) :: boolean()
+  def boolean_flag(n), do: n == 0
+  @spec accepts(id()) :: result()
+  def accepts(_), do: :ok
+  def valid, do: {pair(0), states(1), flags(1), accepts(42), report(1),
+                  sizes(-1), nested(0), choices(2), boolean_flag(1), forward(2), reports()}
+  def wrong_input, do: accepts(:other)
+  def wrong_literal, do: same(:busy)
+  @spec wrong_set(integer()) :: state()
+  def wrong_set(0), do: :ready
+  def wrong_set(_), do: :unexpected
+  def wrong_union, do: wrong_set(1)
+  @spec wrong_tag() :: {:ready, integer()} | {:busy, binary()}
+  def wrong_tag, do: {:busy, 12}
+  @spec mismatch(integer()) :: {:ok, :created} | {:error, :invalid}
+  def mismatch(0), do: {:ok, :created}
+  def mismatch(_), do: {:error, :created}
+  def wrong_pair, do: mismatch(1)
+  defp bad_result(0), do: {:ok, :created}
+  defp bad_result(_), do: {:error, :unexpected}
+  @spec wrong_payload() :: {:ok, :created} | {:error, :invalid}
+  def wrong_payload, do: bad_result(1)
+  defp one_name(0), do: {:ok, :invalid}
+  defp one_name(_), do: {:error, :invalid}
+  @spec wrong_partner() :: {:ok, :created} | {:error, :invalid}
+  def wrong_partner, do: one_name(1)
+  @spec wrong_sign() :: {:ready, pos_integer()} | {:busy, non_neg_integer()}
+  def wrong_sign, do: {:busy, -2}
+  @spec wrong_output() :: result()
+  def wrong_output, do: :other
+  @spec recursive() :: tree()
+  def recursive, do: :leaf
+end
+EX
+  for target in native actor; do
+    # Dependencies and the Phoenix probe allow generators without else.
+    EXN_ALLOW_MISSING_ELSE=1 exn check contract-passthrough.ex "--$target" --entry ContractPass.valid/0
+    for entry in wrong skipped; do
+      rc=0
+      EXN_ALLOW_MISSING_ELSE=1 exn check contract-passthrough.ex "--$target" --entry "ContractPass.$entry/0" --diagnostics json >stdout 2>stderr || rc=$?
+      test "$rc" = 1
+      jq -se 'map(select(.severity=="error") | .code) == ["EXN-TYPE-CONTRACT"]' stderr
+    done
+    exn check contract-aliases.ex "--$target" --entry ContractAliases.valid/0
+    for entry in wrong_input wrong_output wrong_literal wrong_union wrong_tag wrong_pair wrong_sign wrong_partner wrong_payload recursive; do
+      code=EXN-TYPE-CONTRACT
+      if [[ $entry == recursive ]]; then code=EXN-TYPESPEC; fi
+      rc=0
+      exn check contract-aliases.ex "--$target" --entry "ContractAliases.$entry/0" --diagnostics json >stdout 2>stderr || rc=$?
+      test "$rc" = 1
+      jq -se --arg code "$code" 'map(select(.severity=="error") | .code) == [$code]' stderr
+    done
+  done
+fi
+
 # The same lookup can produce a valid module, an absent module or
 # ordinary data. Arguments run before badarg, once per attempted call.
 cat >mixed-receiver.ex <<'EX'

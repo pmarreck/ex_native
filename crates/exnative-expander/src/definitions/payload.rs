@@ -145,7 +145,7 @@ pub(super) fn payload(
     impls.extend_from_slice(&e.attributes.borrow().impls);
     let info = Term::Map(vec![
         (Term::atom("after_verify"), empty()),
-        (Term::atom("anno"), annotation(meta)?),
+        (Term::atom("anno"), module_annotation(meta)),
         (
             Term::atom("attributes"),
             match (implementation, exception) {
@@ -204,16 +204,29 @@ pub(crate) fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Ve
         .collect()
 }
 
-/// `elixir_erl:get_ann/1`: the line, or the line and column, the last of
-/// each in the metadata.
-pub(super) fn annotation(meta: &Term) -> Expanded<Term> {
+// A generated module carries a tagged annotation. Its types and specs
+// keep just their source positions, even when quoted by the same macro.
+fn module_annotation(meta: &Term) -> Term {
+    let position = annotation(meta);
+    if list(meta).unwrap_or_default().iter().any(|item| {
+        matches!(item, Term::Tuple(pair) if matches!(pair.as_slice(),
+            [key, value] if atom(key) == Some("generated") && atom(value) == Some("true")))
+    }) {
+        Term::keywords(vec![
+            ("generated", Term::atom("true")),
+            ("location", position),
+        ])
+    } else {
+        position
+    }
+}
+
+/// Use the last line and column in the metadata.
+pub(super) fn annotation(meta: &Term) -> Term {
     let (mut line, mut column) = (Term::int(0), None);
     for item in list(meta).unwrap_or_default() {
         match item {
             Term::Tuple(pair) if pair.len() == 2 => match (atom(&pair[0]), &pair[1]) {
-                (Some("generated"), value) if atom(value) == Some("true") => {
-                    return unsupported("a generated module");
-                }
                 (Some("line"), value @ Term::Integer(_)) => line = value.clone(),
                 (Some("column"), value @ Term::Integer(_)) => column = Some(value.clone()),
                 _ => {}
@@ -221,10 +234,10 @@ pub(super) fn annotation(meta: &Term) -> Expanded<Term> {
             _ => {}
         }
     }
-    Ok(match column {
+    match column {
         Some(column) => Term::tuple(vec![line, column]),
         None => line,
-    })
+    }
 }
 
 #[cfg(test)]

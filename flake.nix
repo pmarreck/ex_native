@@ -1469,6 +1469,10 @@
         "override-macro-native ${./tests/expander/cases/override-macro.ex} native RuleClient.run"
         "override-macro-actor ${./tests/expander/cases/override-macro.ex} actor RuleClient.run"
         "override-otp ${./tests/expander/cases/override-otp.ex} actor CallbackRunner.run"
+        "behaviour-attributes-native ${./tests/expander/cases/behaviour-attributes.ex} native Reading.main"
+        "behaviour-attributes-actor ${./tests/expander/cases/behaviour-attributes.ex} actor Reading.main"
+        "behaviour-reflection-native ${./tests/project/behaviour-reflection.ex} native Reflection.main"
+        "behaviour-reflection-actor ${./tests/project/behaviour-reflection.ex} actor Reflection.main"
         "override-query-native ${./tests/expander/cases/override-query.ex} native OtpQueries.run"
         "override-query-actor ${./tests/expander/cases/override-query.ex} actor OtpQueries.run"
         "override-source-native ${./tests/expander/cases/override-source.ex} native ScoreClient.run"
@@ -1722,6 +1726,7 @@
       independentProjectFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
         fileset = pkgs.lib.fileset.unions [
+          ./tests/expander/cases/generated-module.ex
           ./tests/project/simple
           ./tests/m0/computed-project/mix.exs
           ./tests/m0/independent-routing.sh
