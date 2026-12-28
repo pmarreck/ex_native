@@ -34,6 +34,11 @@ defmodule ExNative.Std.Logger do
 
   def get_process_level(owner) when owner === self(), do: Process.get(:logger_level)
 
+  def put_process_level(owner, level) when owner === self() do
+    _ = Process.put(:logger_level, normalize_level(level))
+    :ok
+  end
+
   def delete_process_level(owner) when owner === self() do
     _ = Process.delete(:logger_level)
     :ok
@@ -87,10 +92,29 @@ defmodule ExNative.Std.Logger do
     level
   end
 
+  def compare_levels(left, right) do
+    :logger.compare_levels(normalize_level(left), normalize_level(right))
+  end
+
+  def __should_log__(level, module) do
+    level = normalize_level(level)
+    if :logger.allow(level, module), do: level, else: nil
+  end
+
+  # The deprecated alias applies to Elixir calls. Erlang's logger still
+  # rejects it, including when setting a module's minimum level.
+  defp normalize_level(:warn) do
+    IO.warn("the log level :warn is deprecated, use :warning instead", [])
+    :warning
+  end
+
+  defp normalize_level(level), do: level
+
   # bare_log is a function. Call arguments are evaluated eagerly, but
   # invoke a supplied zero-arity message function only for admitted events.
   def bare_log(level, message), do: bare_log(level, message, [])
   def bare_log(level, message, metadata) do
+    level = normalize_level(level)
     case :logger.compare_levels(level, level()) do
       :lt -> :ok
       _ -> __do_log__(level, message, metadata, %{})

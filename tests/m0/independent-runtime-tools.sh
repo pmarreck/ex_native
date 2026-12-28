@@ -242,6 +242,94 @@ EX
   diff -u expected actual
 done
 
+# The deprecated level is accepted by the Elixir API only. The macro
+# still skips its message and metadata when a module filter blocks it.
+mkdir -p alias-level/lib alias-level/config
+cp formatter/mix.exs alias-level/
+cat >alias-level/config/runtime.exs <<'EX'
+import Config
+config :logger, level: :warn
+config :logger, :default_formatter, format: "$level $message\n"
+EX
+cat >alias-level/lib/tool.ex <<'EX'
+defmodule Tools do
+  require Logger
+
+  def main do
+    {:ok, _} = Application.ensure_all_started(:tools)
+    :warning = Logger.level()
+    :warn = Application.get_env(:logger, :level)
+    {:error, {:invalid_level, :warn}} = Logger.put_module_level(Tools, :warn)
+    :ok = Logger.put_process_level(self(), :warn)
+    :warning = Logger.get_process_level(self())
+    :ok = Logger.put_process_level(self(), :error)
+    Logger.warning("hidden by process level")
+    :ok = Logger.delete_process_level(self())
+    nil = Logger.get_process_level(self())
+    :eq = Logger.compare_levels(:warning, :warn)
+    :lt = Logger.compare_levels(:warn, :error)
+    :ok = Logger.put_module_level(Tools, :error)
+    Logger.log(:warn, evaluated(), hidden: evaluated())
+    nil = Process.get(:evaluated)
+    Logger.bare_log(:warn, "bare")
+    :ok = Logger.delete_module_level(Tools)
+    Logger.log(level(), "alias")
+    1 = Process.get(:checked)
+    Logger.log(:warning, "current")
+    Logger.flush()
+  end
+
+  defp evaluated do
+    Process.put(:evaluated, true)
+    "hidden"
+  end
+
+  defp level do
+    Process.put(:checked, Process.get(:checked, 0) + 1)
+    :warn
+  end
+end
+EX
+printf '%s\n' 'warning bare' 'warning alias' 'warning current' >expected
+{
+  printf '%s\n\n' 'warning: :logger :level has been set to :warn in config files, please use :warning instead'
+  for n in 1 2 3 4 5 6; do
+    printf '%s\n\n' 'warning: the log level :warn is deprecated, use :warning instead'
+  done
+} >expected-err
+exn emit-rust alias-level --actor --entry Tools.main/0 --out-dir alias-out
+build_independent_program alias-out
+env -i PATH=/unavailable EXN_WORKER_THREADS=1 alias-out/target/debug/exnative-application >actual 2>stderr || {
+  cat actual stderr >&2
+  exit 1
+}
+diff -u expected actual
+diff -u expected-err stderr
+
+# A handler level, unlike the primary level, goes to Erlang unchanged.
+cat >alias-level/config/runtime.exs <<'EX'
+import Config
+config :logger, :console, level: :warn
+EX
+cat >alias-level/lib/tool.ex <<'EX'
+defmodule Tools do
+  require Logger
+
+  def main do
+    {:ok, _} = Application.ensure_all_started(:tools)
+    :debug = Logger.level()
+    Logger.warning("no handler")
+    Logger.flush()
+  end
+end
+EX
+exn emit-rust alias-level --actor --entry Tools.main/0 --out-dir alias-handler
+build_independent_program alias-handler
+env -i PATH=/unavailable EXN_WORKER_THREADS=1 alias-handler/target/debug/exnative-application >actual 2>stderr
+test ! -s actual
+printf '%s\n' 'Could not attach default Logger handler: {:invalid_level, :warn}' >expected-err
+diff -u expected-err stderr
+
 cat >tools/config/config.exs <<'EX'
 import Config
 config :runtime_tools, :ttb_autostart_module, :custom_provider

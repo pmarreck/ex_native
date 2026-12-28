@@ -12,8 +12,21 @@ defmodule Logger do
   defmacro warn(message_or_fun), do: do_log(:warning, message_or_fun, [], __CALLER__)
   defmacro warn(message_or_fun, metadata), do: do_log(:warning, message_or_fun, metadata, __CALLER__)
 
-  defmacro log(level, message_or_fun), do: do_log(level, message_or_fun, [], __CALLER__)
-  defmacro log(level, message_or_fun, metadata), do: do_log(level, message_or_fun, metadata, __CALLER__)
+  defmacro log(level, message_or_fun), do: log_at(level, message_or_fun, [], __CALLER__)
+  defmacro log(level, message_or_fun, metadata), do: log_at(level, message_or_fun, metadata, __CALLER__)
+
+  defp log_at(level, message_or_fun, metadata, caller) do
+    location = location(caller)
+    metadata = with_application(caller, metadata)
+
+    quote do
+      case Logger.__should_log__(unquote(level), __MODULE__) do
+        nil -> :ok
+        enabled ->
+          Logger.__do_log__(enabled, unquote(message_or_fun), unquote(metadata), unquote(location))
+      end
+    end
+  end
 
   defp do_log(level, message_or_fun, metadata, caller) do
     location = location(caller)

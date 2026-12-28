@@ -15,7 +15,7 @@ defmodule Logger.App do
 
   defp start_logger(translators, enabled) do
     previous = :logger.get_primary_config()
-    :ok = :logger.set_primary_config(:level, Application.get_env(:logger, :level, :debug))
+    :ok = :logger.set_primary_config(:level, default_level())
 
     case Application.fetch_env!(:logger, :metadata) do
       [] -> :ok
@@ -40,6 +40,19 @@ defmodule Logger.App do
       error ->
         :ok = stop({previous, saved})
         error
+    end
+  end
+
+  # Only the primary level accepts this legacy setting. Preserve the
+  # original application environment for programs that read it back.
+  defp default_level do
+    case Application.get_env(:logger, :level, :debug) do
+      :warn ->
+        IO.warn(":logger :level has been set to :warn in config files, please use :warning instead", [])
+        :warning
+
+      level ->
+        level
     end
   end
 
