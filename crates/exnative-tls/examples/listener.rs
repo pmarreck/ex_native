@@ -1,5 +1,6 @@
 //! Loopback server for the pinned OTP client in tests/tls/policy.exs.
 #![forbid(unsafe_code)]
+mod common;
 use exnative_tls::{ConfigError, ServerPolicy, Versions};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rustls::{AlertDescription, Error, ProtocolVersion};
@@ -35,7 +36,7 @@ fn main() {
         ));
         return;
     }
-    let mut conn = policy.unwrap().accept().unwrap();
+    let policy = policy.unwrap();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     println!("{}", listener.local_addr().unwrap().port());
     let (mut tcp, _) = listener.accept().unwrap();
@@ -52,7 +53,37 @@ fn main() {
         "direct" => {}
         _ => panic!("unexpected mode"),
     }
-    if let Err(err) = conn.complete_io(&mut tcp) {
+    let result = if std::env::var_os("TEST_TOKIO_TLS").is_some() {
+        common::on_tokio(tcp, async |tcp| {
+            let stream = policy.upgrade(tcp).await?;
+            assert_eq!(expected, "ok");
+            assert_eq!(stream.version(), Some(protocol));
+            assert_eq!(stream.alpn().as_deref(), Some(b"h2".as_slice()));
+            check_name(name, stream.server_name().as_deref());
+            assert!(stream.certificate().is_none());
+            assert_eq!(stream.recv(4).await.unwrap().unwrap(), b"ping");
+            stream.send(b"pong").await.unwrap();
+            stream.close().await.unwrap();
+            Ok(())
+        })
+    } else {
+        let mut conn = policy.accept().unwrap();
+        conn.complete_io(&mut tcp).map(|_| {
+            assert_eq!(expected, "ok");
+            assert_eq!(conn.protocol_version(), Some(protocol));
+            assert_eq!(conn.alpn_protocol(), Some(b"h2".as_slice()));
+            check_name(name, conn.server_name());
+            let mut request = [0; 4];
+            let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(&request, b"ping");
+            stream.write_all(b"pong").unwrap();
+            stream.flush().unwrap();
+            conn.send_close_notify();
+            conn.complete_io(&mut tcp).unwrap();
+        })
+    };
+    if let Err(err) = result {
         let Some(Error::AlertReceived(alert)) =
             err.get_ref().and_then(|e| e.downcast_ref::<Error>())
         else {
@@ -67,22 +98,13 @@ fn main() {
             _ => panic!("unexpected alert: {alert:?}"),
         };
         assert_eq!(*alert, expected_alert);
-        return;
     }
-    assert_eq!(expected, "ok");
-    assert_eq!(conn.protocol_version(), Some(protocol));
-    assert_eq!(conn.alpn_protocol(), Some(b"h2".as_slice()));
+}
+
+fn check_name(name: &str, sni: Option<&str>) {
     if name == "127.0.0.1" {
-        assert!(conn.server_name().is_none());
+        assert!(sni.is_none());
     } else {
-        assert!(conn.server_name().unwrap().eq_ignore_ascii_case(name));
+        assert!(sni.unwrap().eq_ignore_ascii_case(name));
     }
-    let mut request = [0; 4];
-    let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
-    stream.read_exact(&mut request).unwrap();
-    assert_eq!(&request, b"ping");
-    stream.write_all(b"pong").unwrap();
-    stream.flush().unwrap();
-    conn.send_close_notify();
-    conn.complete_io(&mut tcp).unwrap();
 }

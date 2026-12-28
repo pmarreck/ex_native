@@ -1,5 +1,6 @@
 //! Loopback-only witness for tests/tls/policy.exs.
 #![forbid(unsafe_code)]
+mod common;
 use exnative_tls::{ClientPolicy, Hostnames, Versions};
 use rustls::pki_types::pem::PemObject;
 use rustls::{CertificateError, Error, ProtocolVersion, pki_types::CertificateDer};
@@ -35,7 +36,6 @@ fn main() {
         _ => panic!("unexpected matcher"),
     };
     let policy = ClientPolicy::new(versions, hostnames, &[ca], &alpn).unwrap();
-    let mut conn = policy.connect(name).unwrap();
     let timeout = Duration::from_secs(15);
     let mut tcp = TcpStream::connect_timeout(
         &(Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap()).into(),
@@ -54,37 +54,31 @@ fn main() {
         "direct" => {}
         _ => panic!("unexpected mode"),
     }
-    if let Err(err) = conn.complete_io(&mut tcp) {
-        let Some(Error::InvalidCertificate(reason)) =
-            err.get_ref().and_then(|e| e.downcast_ref::<Error>())
-        else {
-            panic!("unexpected transport or TLS failure: {err:?}");
-        };
-        let result = match reason {
-            CertificateError::UnknownIssuer => "unknown_ca",
-            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
-                "hostname_check_failed"
-            }
-            CertificateError::ApplicationVerificationFailure => "self_issued",
-            CertificateError::InvalidPurpose => "invalid_usage",
-            CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => {
-                "certificate_expired"
-            }
-            CertificateError::Other(reason)
-                if matches!(
-                    reason.0.downcast_ref::<webpki::Error>(),
-                    Some(webpki::Error::PathLenConstraintViolated)
-                ) =>
-            {
-                "path_len"
-            }
-            CertificateError::Expired | CertificateError::ExpiredContext { .. } => {
-                "certificate_expired"
-            }
-            _ => panic!("unexpected certificate failure: {reason:?}"),
-        };
-        println!("{result}");
+    if std::env::var_os("TEST_TOKIO_TLS").is_some() {
+        let result = common::on_tokio(tcp, async |tcp| {
+            let peer = tcp.peer_addr().unwrap();
+            let local = tcp.local_addr().unwrap();
+            let stream = policy.upgrade(tcp, name).await?;
+            assert_eq!(stream.peer_addr().unwrap(), peer);
+            assert_eq!(stream.local_addr().unwrap(), local);
+            assert_eq!(stream.version(), Some(expected));
+            assert_eq!(stream.alpn().as_deref(), Some(b"h2".as_slice()));
+            assert_eq!(stream.certificate().unwrap(), std::fs::read(leaf).unwrap());
+            stream.send(b"ping").await.unwrap();
+            assert_eq!(stream.recv(2).await.unwrap().unwrap(), b"po");
+            assert_eq!(stream.recv(2).await.unwrap().unwrap(), b"ng");
+            assert_eq!(stream.recv(0).await.unwrap(), None);
+            Ok(())
+        });
+        match result {
+            Ok(()) => println!("ok"),
+            Err(err) => refusal(err),
+        }
         return;
+    }
+    let mut conn = policy.connect(name).unwrap();
+    if let Err(err) = conn.complete_io(&mut tcp) {
+        return refusal(err);
     }
     assert_eq!(conn.protocol_version(), Some(expected));
     assert_eq!(conn.alpn_protocol(), Some(b"h2".as_slice()));
@@ -99,4 +93,36 @@ fn main() {
     stream.read_exact(&mut response).unwrap();
     assert_eq!(&response, b"pong");
     println!("ok");
+}
+
+fn refusal(err: std::io::Error) {
+    let Some(Error::InvalidCertificate(reason)) =
+        err.get_ref().and_then(|e| e.downcast_ref::<Error>())
+    else {
+        panic!("unexpected transport or TLS failure: {err:?}");
+    };
+    let result = match reason {
+        CertificateError::UnknownIssuer => "unknown_ca",
+        CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
+            "hostname_check_failed"
+        }
+        CertificateError::ApplicationVerificationFailure => "self_issued",
+        CertificateError::InvalidPurpose => "invalid_usage",
+        CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => {
+            "certificate_expired"
+        }
+        CertificateError::Other(reason)
+            if matches!(
+                reason.0.downcast_ref::<webpki::Error>(),
+                Some(webpki::Error::PathLenConstraintViolated)
+            ) =>
+        {
+            "path_len"
+        }
+        CertificateError::Expired | CertificateError::ExpiredContext { .. } => {
+            "certificate_expired"
+        }
+        _ => panic!("unexpected certificate failure: {reason:?}"),
+    };
+    println!("{result}");
 }

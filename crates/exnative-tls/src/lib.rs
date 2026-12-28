@@ -3,6 +3,7 @@
 
 mod certificate;
 mod server;
+mod stream;
 mod verify;
 
 use rustls::client::Resumption;
@@ -11,6 +12,7 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, version};
 pub use server::ServerPolicy;
 use std::sync::Arc;
+pub use stream::{TlsStream, UpgradeError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Versions {

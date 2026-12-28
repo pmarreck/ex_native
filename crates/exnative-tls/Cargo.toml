@@ -13,3 +13,6 @@ rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_r
 rustls-webpki = { version = "=0.103.17", default-features = false }
 # WebPKI omits key usage and does not retain trust anchor validity dates.
 x509-cert = { version = "=0.3.2", default-features = false }
+# Match the generated TCP runtime, including the feature set.
+tokio = { version = "=1.48.0", default-features = false, features = ["net", "rt-multi-thread", "sync", "time"] }
+socket2 = { version = "=0.6.5", default-features = false, features = ["all"] }
