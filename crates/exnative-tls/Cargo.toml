@@ -1,0 +1,15 @@
+[package]
+name = "exnative-tls"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The compiler and applications with no TLS calls do not link a TLS backend.
+[workspace]
+
+[dependencies]
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# Use the same DNS SAN parser as rustls for the stricter default matcher.
+rustls-webpki = { version = "=0.103.17", default-features = false }
+# WebPKI omits key usage and does not retain trust anchor validity dates.
+x509-cert = { version = "=0.3.2", default-features = false }

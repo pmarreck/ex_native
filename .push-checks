@@ -33,6 +33,7 @@ checks.x86_64-linux.wasiCompilerProbe
 checks.x86_64-linux.arm64CompilerProbe
 checks.x86_64-linux.sdkLinuxAmd64
 checks.x86_64-linux.actorNetworking
+checks.x86_64-linux.tlsPolicy
 checks.x86_64-linux.windowsCompiler
 checks.x86_64-linux.windowsFrontend
 checks.x86_64-linux.windowsSdk
@@ -249,6 +250,7 @@ checks.x86_64-linux.preferSafe-wasiCompilerProbe
 checks.x86_64-linux.preferSafe-arm64CompilerProbe
 checks.x86_64-linux.preferSafe-sdkLinuxAmd64
 checks.x86_64-linux.preferSafe-actorNetworking
+checks.x86_64-linux.preferSafe-tlsPolicy
 checks.x86_64-linux.preferSafe-windowsCompiler
 checks.x86_64-linux.preferSafe-windowsFrontend
 checks.x86_64-linux.preferSafe-windowsSdk
