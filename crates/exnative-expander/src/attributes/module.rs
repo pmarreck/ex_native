@@ -30,6 +30,9 @@ pub(super) struct Module {
 impl Host for Module {
     fn call(&self, module: &str, function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
         match (module, function, args) {
+            ("Elixir.Regex", name, args) if !self.loaded.contains_key(module) => {
+                return crate::regex::call(name, args);
+            }
             ("Elixir.Macro", "escape", args) => {
                 return Some(crate::macro_expand::escape_in_module(
                     args,

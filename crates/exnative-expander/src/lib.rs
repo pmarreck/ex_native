@@ -23,6 +23,8 @@
 //! past (`function_error`, `module_error`) up to the end of the first
 //! module that fails, then the one that stops the file (`file_error`).
 
+#![deny(unsafe_code)]
+
 pub mod at_macro;
 pub mod attributes;
 pub mod bitstrings;
@@ -60,6 +62,7 @@ pub mod project;
 pub mod quote;
 pub mod quoted;
 pub mod reachable;
+#[allow(unsafe_code)] // PCRE2 C API and bytecode export
 mod regex;
 mod require_file;
 pub mod rewrite;

@@ -1,5 +1,12 @@
 # Literals, containers and Kernel's arithmetic and comparisons, which
 # expand to calls to :erlang, as the values run/0 returns.
+defmodule EvalCase.RegexEscape do
+  def run do
+    {Regex.escape(""), Regex.escape("plain"), Regex.escape(<<0, 255, ?., ?#, 11>>),
+     Regex.escape(".^$*+?()[]{}|#-\\\t\n\f\r ")}
+  end
+end
+
 defmodule EvalCase.AtomNames do
   def run do
     [Atom.to_charlist(Plug.Builder), :erlang.atom_to_list(:""), Atom.to_charlist(:"é🐈"),

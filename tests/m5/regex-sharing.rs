@@ -26,6 +26,9 @@ fn inspect_binary(_: &[u8]) -> String {
 mod regex_runtime {
     use super::RuntimeError;
     include!("regex.rs");
+    include!("pcre.rs");
+    include!("regex_scan.rs");
+    include!("scan.rs");
     include!("regex_jit.rs");
 }
 use regex_runtime::{RegexDisplay, RegexProgram};
@@ -71,6 +74,12 @@ fn exercise(workers: usize) {
 }
 
 fn main() {
+    let inline =
+        RegexProgram::compile(b"(*UTF)", 0, false, false, RegexDisplay::Sigil("")).unwrap();
+    assert!(matches!(
+        inline.scan_subject("é".as_bytes(), 0, |_| Ok(())),
+        Err(RuntimeError::ExplicitRuntime(message)) if message.starts_with(b"unsupported (*UTF)")
+    ));
     let start = Barrier::new(8);
     thread::scope(|scope| {
         for _ in 0..8 {

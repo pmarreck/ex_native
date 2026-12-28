@@ -31,6 +31,7 @@ pub mod order;
 mod pattern;
 pub mod program;
 mod quote;
+mod regex_escape;
 pub mod value;
 mod with;
 

@@ -217,6 +217,9 @@ impl Frame<'_> {
             }
             ("Elixir.Macro.Env", "location", [env]) => Some(macro_env_location(env)),
             ("re", "import", [compiled]) => Some(Ok(compiled.clone())),
+            ("Elixir.Regex", "escape", [Value::Binary(input)]) => Some(Ok(Value::Binary(
+                crate::regex_escape::escape_regex_bytes(input).unwrap_or_else(|| input.clone()),
+            ))),
             ("Elixir.Macro", function, args) => self.macro_builtin(function, args),
             ("Elixir.List", "to_string", [value])
             | ("unicode", "characters_to_binary", [value]) => Some(chardata_to_string(value)),

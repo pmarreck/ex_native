@@ -26,3 +26,48 @@ b/m]
 
   def interpolated(x), do: {~r/^#{x}$/, ~r/a#{x}\d/iu}
 end
+
+defmodule ExpanderCase.RegexBuilder do
+  defmacro headers(name, lines) do
+    pattern = ~r/^#{Regex.escape(name)}:\s(?<content>[^\n]*)$/imx
+    Macro.escape({Regex.scan(pattern, lines, capture: ["content"]),
+                  Regex.run(pattern, "missing"), Regex.match?(pattern, lines),
+                  pattern.opts, Regex.scan(pattern, lines, capture: [1, "missing", 0])})
+  end
+
+  defmacro other do
+    re = Regex.compile!("(?<a>a)?(?<b>b)?", "su")
+    Macro.escape({Regex.scan(re, "ab", capture: ["b", "a"]), re.opts,
+                  Regex.scan(~r/|./u, "猫x"), Regex.scan(~r//s, "\r\n"),
+                  Regex.scan(~r/(a)?(b)?/, "a"), Regex.scan(~r/a/, "x"),
+                  Regex.scan(Regex.compile!(<<0, ?x>>), <<0, ?x, 0, ?x>>)})
+  end
+
+  defmacro scans do
+    Macro.escape([
+      Regex.scan(~r//, "\r\n"),
+      Regex.scan(~r/a|/, "ab"),
+      Regex.scan(~r/x*/, "axb"),
+      Regex.scan(~r/(?=a)/, "aa"),
+      Regex.scan(~r/\b/, "ab cd"),
+      Regex.scan(~r/a/, "aa", capture: :none),
+      Regex.scan(~r/(?<n>a)(b)?/, "aab", capture: ["n", "zz"]),
+      Regex.scan(~r/(a)(b)?/, "aab", capture: [2, 1, 9]),
+      Regex.scan(~r/^/m, "a\nb"),
+      Regex.scan(~r/$/m, "a\r\nb"),
+      Regex.scan(~r/(?=\r\n)|\n/s, "\r\n"),
+      Regex.scan(~r/a/, "aaa", capture: :first),
+      Regex.scan(~r/(a)|b/, "ab", capture: :all_but_first),
+      Regex.scan(~r/\w*?/, "ab"),
+      Regex.scan(~r/a*?/, "aa"),
+      Regex.scan(~r/(?<!a)|b/, "ab")
+    ])
+  end
+end
+
+defmodule ExpanderCase.RegexConsumer do
+  require ExpanderCase.RegexBuilder
+  def headers, do: ExpanderCase.RegexBuilder.headers("X+a", "x+a: first\nXaa: no\nX+A: second")
+  def other, do: ExpanderCase.RegexBuilder.other()
+  def scans, do: ExpanderCase.RegexBuilder.scans()
+end

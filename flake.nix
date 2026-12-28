@@ -8682,6 +8682,9 @@
           } ''
             cp ${./tests/m5/regex-sharing.rs} sharing.rs
             cp ${./crates/exnative-cli/src/runtime/regex.rs} regex.rs
+            cp ${./crates/exnative-expander/src/regex/matching/pcre.rs} pcre.rs
+            cp ${./crates/exnative-expander/src/regex/matching/scan.rs} scan.rs
+            cp ${./crates/exnative-cli/src/runtime/regex_scan.rs} regex_scan.rs
             cp ${./crates/exnative-cli/src/runtime/regex_jit.rs} regex_jit.rs
             rustc --edition=2024 -O --cfg 'feature="regex-jit"' sharing.rs \
               -L native=${(jitRuntime.buildRegexPcre2 pkgs).out}/lib -o glibc

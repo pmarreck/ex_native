@@ -3,8 +3,6 @@
 //! pass can then choose disjoint matches without retrying shorter prefixes.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Evaluated, Value, error};
 
@@ -17,7 +15,6 @@ struct State {
 
 #[derive(Debug)]
 pub struct Pattern {
-    pub(crate) identity: u64,
     tag: &'static str,
     states: Vec<State>,
 }
@@ -30,7 +27,7 @@ pub(crate) fn compile(input: &Value) -> Evaluated<Value> {
     let pattern = Pattern::new(input)?;
     Ok(Value::tuple(vec![
         Value::atom(pattern.tag),
-        Value::PatternRef(Rc::new(pattern)),
+        Value::pattern_ref(crate::value::Pattern::Binary(pattern))?,
     ]))
 }
 
@@ -40,6 +37,9 @@ pub(crate) fn matches(subject: &Value, input: &Value) -> Evaluated<Value> {
     };
     if let Value::Tuple(parts) = input {
         let [Value::Atom(tag), Value::PatternRef(pattern)] = parts.as_slice() else {
+            return badarg();
+        };
+        let crate::value::Pattern::Binary(pattern) = &pattern.kind else {
             return badarg();
         };
         if tag != pattern.tag {
@@ -85,14 +85,7 @@ impl Pattern {
                 queue.push_back((child, advance(&states, fallback, byte)));
             }
         }
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        let Ok(identity) =
-            NEXT_ID.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-        else {
-            return error(Value::atom("system_limit"));
-        };
         Ok(Self {
-            identity,
             tag: if needles.len() == 1 { "bm" } else { "ac" },
             states,
         })

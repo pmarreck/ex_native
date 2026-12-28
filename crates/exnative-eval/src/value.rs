@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use exnative_syntax::term::{Integer, Term};
 
@@ -15,6 +16,20 @@ pub type Var = (String, i64);
 
 /// The variables bound so far, each to its value.
 pub type Bindings = BTreeMap<Var, Value>;
+
+/// Local to the evaluator. References cannot be escaped into module
+/// attributes, serialized as terms or reconstructed from an integer.
+#[derive(Debug)]
+pub struct Reference {
+    pub(crate) identity: u64,
+    pub kind: Pattern,
+}
+
+#[derive(Debug)]
+pub enum Pattern {
+    Binary(crate::binary_pattern::Pattern),
+    Regex(Rc<dyn crate::Host>),
+}
 
 /// A value: a term, or a function.
 #[derive(Clone, Debug)]
@@ -38,8 +53,7 @@ pub enum Value {
     /// A map's entries, sorted by key in term order, no two keys exactly
     /// equal.
     Map(Vec<(Value, Value)>),
-    /// An opaque reference owned by a compiled :binary pattern.
-    PatternRef(Rc<crate::binary_pattern::Pattern>),
+    PatternRef(Rc<Reference>),
     Fun(Rc<Fun>),
 }
 
@@ -73,6 +87,16 @@ impl Fun {
 }
 
 impl Value {
+    pub fn pattern_ref(kind: Pattern) -> crate::Evaluated<Self> {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let Ok(identity) =
+            NEXT_ID.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        else {
+            return crate::error(Self::atom("system_limit"));
+        };
+        Ok(Self::PatternRef(Rc::new(Reference { identity, kind })))
+    }
+
     pub fn atom(name: &str) -> Self {
         Value::Atom(name.to_owned())
     }

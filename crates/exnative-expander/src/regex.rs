@@ -1,12 +1,15 @@
-//! Validate literal regexes with the frontend fork. Only an explicit
-//! export also needs the bytecode of the runtime version.
+//! Compile patterns during expansion with the frontend fork. Only an
+//! explicit export needs the bytecode of the runtime version.
 
 use std::ffi::{c_int, c_void};
-use std::ptr::null_mut;
+use std::ptr::{NonNull, null_mut};
 
 use exnative_eval::{Evaluated, Value, error, unsupported};
 
-pub(super) fn validate(pattern: &[u8], options: &[Value]) -> Evaluated<Value> {
+mod matching;
+pub(super) use matching::call;
+
+fn compile_options(options: &[Value]) -> Evaluated<(u32, bool, bool)> {
     let mut flags = 0;
     let mut any_crlf = false;
     let mut export = false;
@@ -36,6 +39,11 @@ pub(super) fn validate(pattern: &[u8], options: &[Value]) -> Evaluated<Value> {
             _ => return unsupported("unknown compound regex option"),
         }
     }
+    Ok((flags, any_crlf, export))
+}
+
+pub(super) fn validate(pattern: &[u8], options: &[Value]) -> Evaluated<Value> {
+    let (flags, any_crlf, export) = compile_options(options)?;
     compile(pattern, flags, any_crlf)?;
     if export {
         return exported(pattern, flags, any_crlf);
@@ -59,7 +67,22 @@ unsafe extern "C" {
     fn pcre2_code_free_8(pattern: *mut c_void);
 }
 
-fn compile(pattern: &[u8], flags: u32, any_crlf: bool) -> Evaluated<()> {
+struct Compiled(NonNull<c_void>, u32);
+
+impl std::fmt::Debug for Compiled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Compiled")
+    }
+}
+
+impl Drop for Compiled {
+    fn drop(&mut self) {
+        // SAFETY: Sole owner of a successful compile, using PCRE2's allocator.
+        unsafe { pcre2_code_free_8(self.0.as_ptr()) };
+    }
+}
+
+fn compile(pattern: &[u8], flags: u32, any_crlf: bool) -> Evaluated<Compiled> {
     const NEWLINE_ANYCRLF: u32 = 5;
     const ERROR_HEAP_FAILED: c_int = 121;
     let mut code = 0;
@@ -95,15 +118,13 @@ fn compile(pattern: &[u8], flags: u32, any_crlf: bool) -> Evaluated<()> {
         // SAFETY: Compilation has returned and retains no context pointer.
         unsafe { pcre2_compile_context_free_8(context) };
     }
-    if compiled.is_null() {
+    let Some(compiled) = NonNull::new(compiled) else {
         if code == ERROR_HEAP_FAILED {
             return unsupported("PCRE2 ran out of memory compiling a literal regex");
         }
         return error(Value::atom("Elixir.Regex.CompileError"));
-    }
-    // SAFETY: This is the sole owner of the program PCRE2 just allocated.
-    unsafe { pcre2_code_free_8(compiled) };
-    Ok(())
+    };
+    Ok(Compiled(compiled, flags))
 }
 
 #[link(name = "exnative-regex-export", kind = "static")]

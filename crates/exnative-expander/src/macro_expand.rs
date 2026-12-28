@@ -46,6 +46,7 @@ impl Host for Expansion {
                 | "Elixir.Mix"
                 | "Elixir.Mix.Project"
                 | "Elixir.IO"
+                | "Elixir.Regex"
         ) || (module == "Elixir.Code"
             && matches!(
                 function,

@@ -1544,11 +1544,17 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if regex {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
         rust.push_str(include_str!("runtime/regex.rs"));
+        rust.push_str(include_str!(
+            "../../exnative-expander/src/regex/matching/pcre.rs"
+        ));
         if program.uses_regex_jit() {
             rust.push_str(include_str!("runtime/regex_jit.rs"));
         }
         if regex_replace || regex_split || regex_scan {
             rust.push_str(include_str!("runtime/regex_scan.rs"));
+            rust.push_str(include_str!(
+                "../../exnative-expander/src/regex/matching/scan.rs"
+            ));
         }
         if regex_replace {
             rust.push_str(include_str!("runtime/regex_replace.rs"));
@@ -1559,6 +1565,7 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
         rust.push_str("\n}\nuse regex_runtime::RegexProgram;\n");
     }
     if regex_escape {
+        rust.push_str(include_str!("../../exnative-eval/src/regex_escape.rs"));
         rust.push_str(include_str!("runtime/regex_escape.rs"));
     }
     if program.links_float_text() {
