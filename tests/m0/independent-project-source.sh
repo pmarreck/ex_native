@@ -34,10 +34,10 @@ target_cases() {
 # The functions of process-reports.ex, by the same two ways.
 compiled_reports() {
   elixir -pa "$1" -e 'for {name, 0} <- ProcessReports.__info__(:functions), do: IO.puts(name)' |
-    grep -E '^(root_|spawned_|task$|server$)' | LC_ALL=C sort
+    grep -E '^(root_|spawned_|task$|server$|server_)' | LC_ALL=C sort
 }
 source_reports() {
-  sed -nE 's/^  def (root_[a-z]+|spawned_[a-z]+|task|server)(,| do).*/\1/p' "$1" | LC_ALL=C sort
+  sed -nE 's/^  def (root_[a-z]+|spawned_[a-z]+|task|server|server_[a-z]+)(,| do).*/\1/p' "$1" | LC_ALL=C sort
 }
 # As the functions of a program show here.
 local_functions='s|#Function<[0-9]+\.[0-9]+/([0-9]+) in [^>]*>|#Function<\1>|g'
@@ -141,7 +141,7 @@ EX
           # process, the frame of a built-in with its arguments, and Task's
           # own frames and function.
           sed -E -e '/^(Process|Task) #PID<[0-9.]+> .*(raised an exception|terminating)$/d' \
-            -e '/^    :erlang\.[a-z_]+\(.*\)$/d' -e '/^    \(elixir [0-9.]+\) /d' \
+            -e '/^    :erlang\.[a-z_]+\(.*\)$/d' -e '/^    \(elixir [0-9.]+\) lib\/task[./]/d' \
             -e '/^Function: /d' -e '/^    Args: /d' -e 's/^(\*\* \(ArithmeticError\) .*expression): .*/\1/' \
             -e 's/#PID<[0-9.]+>/<local PID>/' "$name.report" >"$out/$name-$function.err"
           test -s "$out/$name-$function.err"
@@ -723,6 +723,13 @@ EX
           fi
           if [[ $name == library-stack-watched ]]; then
             test "$(grep -c '^\*\* (' "$run/stderr")" = 8
+            # Four Enum calls, including a tail call and a reraise. The
+            # other two library failures come from String and Integer.
+            test "$(grep -Fxc '    (elixir 1.20.5) lib/enum.ex:1926: anonymous fn/0 in Enum.max/1' "$run/stderr")" = 4
+            grep -Fx '    (elixir 1.20.5) lib/string.ex:1137: String.replace_leading/3' "$run/stderr"
+            grep -Fx '    (elixir 1.20.5) lib/string.ex:1433: String.trim/2' "$run/stderr"
+            grep -Fx '    (elixir 1.20.5) lib/integer.ex:355: Integer.parse/2' "$run/stderr"
+            test "$(grep -Fc '    (elixir 1.20.5) lib/' "$run/stderr")" = 7
             : >"$out/$name.err"
           fi
           if [[ $name == raised-again-actor ]]; then

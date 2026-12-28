@@ -625,6 +625,11 @@ impl RuntimeError {
             if let Self::MapLookup { key, map, map_get: true, .. } = &failure.cause {
                 eprintln!("    :erlang.map_get({}, {})", plain_text(key), plain_text(map));
             }
+            // The library frames precede the caller even when a tail call
+            // replaced it. A reraise keeps the same prefix.
+            for frame in failure.library {
+                report_source_frame(frame, ELIXIR_FRAME_LABEL);
+            }
             // The report of a process shows the arguments in the frame.
             let called = match &failure.cause {
                 Self::SourceFunctionClause(_, Some(report)) if !blame => Some((report.0)()),
@@ -640,10 +645,10 @@ impl RuntimeError {
                     failure.origin.file, failure.origin.line, function.formatted
                 );
             } else if !failure.origin_replaced {
-                report_source_frame(&failure.origin);
+                report_source_frame(&failure.origin, "");
             }
             for frame in &failure.callers {
-                report_source_frame(frame);
+                report_source_frame(frame, "");
             }
         }
         std::process::ExitCode::FAILURE
@@ -661,8 +666,11 @@ fn exit_atom_text(atom: &str) -> String {
     }.to_owned()
 }
 
-fn report_source_frame(frame: &SourceFrame) {
-    let mut line = format_source_frame(frame, None, "");
+// The version pinned by the locations in emit/library_frames.rs.
+const ELIXIR_FRAME_LABEL: &str = "(elixir 1.20.5) ";
+
+fn report_source_frame(frame: &SourceFrame, label: &str) {
+    let mut line = format_source_frame(frame, None, label);
     line.push('\n');
     eprint!("{line}");
 }
@@ -677,7 +685,9 @@ fn format_source_frame(frame: &SourceFrame, arguments: Option<String>, label: &s
         .function
         .strip_prefix('-')
         .and_then(|name| name.rsplit_once('/'))
-        && let [arity, "fun", _, ""] = suffix.splitn(4, '-').collect::<Vec<_>>().as_slice()
+        && let Some((arity, rest)) = suffix.split_once('-')
+        && let Some(index) = rest.strip_prefix("fun-").and_then(|s| s.strip_suffix('-'))
+        && !index.contains('-')
     {
         let parent = inspect_atom(parent);
         let parent = parent.strip_prefix(':').unwrap_or(&parent);

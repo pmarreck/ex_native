@@ -29,6 +29,10 @@ impl crate::RuntimeError {
                 Self::TypedFunctionClause { arguments, .. } => arguments.frame_arguments(),
                 _ => failure.origin_arguments.as_deref().and_then(|args| args.frame_arguments()),
             };
+            for frame in failure.library {
+                text.push('\n');
+                text.push_str(&crate::format_source_frame(frame, None, crate::ELIXIR_FRAME_LABEL));
+            }
             if !failure.origin_replaced {
                 text.push('\n');
                 text.push_str(&crate::format_source_frame(&failure.origin, arguments, crate::server_frame_label(&failure.origin)));

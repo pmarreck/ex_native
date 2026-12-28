@@ -38,8 +38,7 @@ defmodule ProcessReports do
   def spawned_division, do: ended(spawn(fn -> outer(:division) end))
   def spawned_conversion, do: ended(spawn(fn -> outer(:conversion) end))
   def spawned_radix, do: ended(spawn(fn -> outer(:radix) end))
-  # A library function has no frame here. As a last call it leaves none of
-  # its caller either.
+  # A library frame survives even if a tail call replaces its caller.
   def spawned_library, do: ended(spawn(fn -> outer(:library) end))
   def spawned_reduced, do: ended(spawn(fn -> outer(:reduced) end))
   def spawned_trimmed, do: ended(spawn(fn -> {:ok, trimmed("x", "")} end))
@@ -76,15 +75,19 @@ defmodule ProcessReports do
     ended(task.pid)
   end
 
-  def server do
+  def server, do: start_worker(:fail)
+  def server_library, do: start_worker(:library)
+
+  defp start_worker(message) do
     Process.flag(:trap_exit, true)
     {:ok, pid} = GenServer.start_link(__MODULE__, 1)
-    GenServer.cast(pid, :fail)
+    GenServer.cast(pid, message)
     ended(pid)
   end
 
   def init(state), do: {:ok, state}
   def handle_cast(:fail, state), do: {:noreply, {outer(:raise), state}}
+  def handle_cast(:library, state), do: {:noreply, {outer(:library), state}}
 
   def outer(kind), do: {:ok, inner(kind)}
   def inner(:raise), do: raise("boom")
