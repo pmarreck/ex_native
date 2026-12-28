@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$2"
+setup runtime-logger
 mkdir -p tools/lib tools/config resume
 cat >tools/mix.exs <<'EX'
 defmodule Tools.MixProject do
@@ -29,6 +31,133 @@ test ! -s stderr
 printf '%s\n' '{:unsupported_trace_resume, {:runtime_tools, :start, [:normal, []]}}' >expected
 diff -u expected actual
 cmp saved resume/ttb_autostart.bin
+
+# Keep the production branch and the runtime overrides in one executable.
+mkdir -p endpoint/config endpoint/lib
+cat >endpoint/mix.exs <<'EX'
+defmodule Web.MixProject do
+  use Mix.Project
+  def project, do: [app: :web, version: "0.1.0"]
+end
+EX
+cat >endpoint/config/config.exs <<'EX'
+import Config
+config :web, Web.Endpoint,
+  url: [host: "localhost"],
+  adapter: Web.Adapter,
+  render_errors: [formats: [html: Web.HTML, json: Web.JSON], layout: false],
+  pubsub_server: Web.PubSub,
+  live_view: [signing_salt: "fixture"]
+config :web, Web.Repo, pool_size: 2, socket_options: []
+EX
+cat >endpoint/config/runtime.exs <<'EX'
+import Config
+if System.get_env("PHX_SERVER") do
+  config :web, Web.Endpoint, server: true
+end
+config :web, Web.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+if config_env() == :prod do
+  host = System.get_env("PHX_HOST") || "example.com"
+  config :web, Web.Endpoint,
+    url: [host: host, port: 443, scheme: "https"],
+    http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}],
+    check_origin: false,
+    secret_key_base: System.get_env("SECRET_KEY_BASE", "fixture")
+  sockets = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
+  config :web, Web.Repo, url: System.get_env("DATABASE_URL"), pool_size: 10, socket_options: sockets
+end
+config :web, :opts, format: "f", metadata: [:request_id]
+config :web, :opts, metadata: [:other], z: 3
+config :web, :provider, format: "f", metadata: [:request_id], mod: Web.B
+EX
+cat >endpoint/lib/web.ex <<'EX'
+defmodule Web do
+  def main do
+    o = Application.fetch_env!(:web, Web.Endpoint)
+    IO.inspect(o[:url])
+    IO.inspect(o[:http])
+    IO.inspect(o[:server])
+    false = o[:check_origin]
+    IO.inspect(o[:secret_key_base] == "fixture")
+    repo = Application.fetch_env!(:web, Web.Repo)
+    10 = repo[:pool_size]
+    IO.inspect(repo[:socket_options])
+    IO.inspect(Application.get_env(:web, :opts, []))
+    options = Application.get_env(:web, :provider, [])
+    "f" = options[:format]
+    [:request_id] = options[:metadata]
+    provider = Application.fetch_env!(:web, :provider)[:mod]
+    provider.run()
+  end
+end
+defmodule Web.B do
+  def run, do: IO.puts("B")
+end
+EX
+MIX_ENV=prod EXN_ALLOW_MISSING_ELSE=1 exn emit-rust endpoint --actor --entry Web.main/0 --out-dir web
+build_independent_program web
+for scenario in default configured; do
+  host=example.com port=4000 server=nil original=true sockets='[]' overrides=()
+  if [[ $scenario == configured ]]; then
+    host=app.example.com port=5000 server=true original=false sockets='[:inet6]'
+    overrides=(PHX_SERVER=1 PHX_HOST="$host" PORT="$port" SECRET_KEY_BASE=changed ECTO_IPV6=1)
+  fi
+  env -i PATH=/unavailable EXN_WORKER_THREADS=1 "${overrides[@]}" web/target/debug/exnative-application >actual 2>stderr || {
+    cat actual stderr >&2
+    exit 1
+  }
+  test ! -s stderr
+  printf '[host: "%s", port: 443, scheme: "https"]\n[port: %s, ip: {0, 0, 0, 0, 0, 0, 0, 0}]\n' "$host" "$port" >expected
+  printf '%s\n' "$server" "$original" "$sockets" '[format: "f", metadata: [:other], z: 3]' B >>expected
+  diff -u expected actual
+done
+
+# A startup write can introduce a heterogeneous keyword list or replace
+# part of an existing one. Compare actual handler output in both cases.
+mkdir -p formatter/lib formatter/config
+cat >formatter/mix.exs <<'EX'
+defmodule Tools.MixProject do
+  use Mix.Project
+  def project, do: [app: :tools, version: "0.1.0"]
+  def application, do: [extra_applications: [:logger]]
+end
+EX
+cat >formatter/lib/tool.ex <<'EX'
+defmodule Tools do
+  require Logger
+  def main do
+    {:ok, _} = Application.ensure_all_started(:tools)
+    IO.inspect(Logger.level())
+    Logger.info("info one")
+    Logger.warning("warn one")
+    Logger.error("error one", request_id: "r1")
+    :logger.info("erl info")
+    Logger.flush()
+  end
+end
+EX
+cat >formatter/config/runtime.exs <<'EX'
+import Config
+config :logger, :default_formatter, format: "[$level] $message $metadata\n", metadata: [:request_id]
+EX
+printf '%s\n' ':debug' '[info] info one ' '[warning] warn one ' \
+  '[error] error one request_id=r1 ' '[info] erl info ' >expected
+for kind in fresh overriding; do
+  if [[ $kind == overriding ]]; then
+    cat >formatter/config/config.exs <<'EX'
+import Config
+config :logger, :default_formatter, format: "a $message\n"
+EX
+  fi
+  exn emit-rust formatter --actor --entry Tools.main/0 --out-dir "$kind"
+  build_independent_program "$kind"
+  env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$kind/target/debug/exnative-application" >actual 2>stderr || {
+    cat actual stderr >&2
+    exit 1
+  }
+  test ! -s stderr
+  diff -u expected actual
+done
 
 cat >tools/config/config.exs <<'EX'
 import Config
@@ -89,7 +218,14 @@ cat >logger/config/runtime.exs <<'EX'
 import Config
 config :logger, level: :error
 EX
-exn emit-rust logger --actor --entry Tools.logger/0 --out-dir logged
+# Measure startup alone as well as the default GenServer report. The
+# format parser's recursive list walks once dominated compilation here.
+run 0 exn check logger --actor --entry Tools.logger_start/0
+run 0 exn check logger --actor --entry Tools.logger/0
+# Starting runtime_tools adds an application write. This activates a
+# second configuration analysis pass with its own recursive summaries.
+sed -i 's/\[:logger\]/[:logger, :runtime_tools]/' logger/mix.exs
+run 0 exn emit-rust logger --actor --entry Tools.logger_with_tools/0 --out-dir logged
 build_independent_program logged
 printf '%s\n' '' '[error] Tools.Server PID received unexpected message in handle_info/2: :unexpected' '' \
   'day=2026-01-01 time_of_day=12:34:56.123 local=2026-02-03 04:05:06 utc=2026-03-04 05:06:07Z done' >expected
@@ -100,13 +236,24 @@ for workers in 1 4; do
   diff -u expected normalized
 done
 
-mkdir -p resources/lib
+mkdir -p resources/lib resources/config resources/support/lib
 cp "$1" resources/lib/tools.ex
+cat >resources/config/runtime.exs <<'EX'
+import Config
+config :resources, :opts, format: "f", metadata: [:request_id]
+EX
+cat >resources/support/mix.exs <<'EX'
+defmodule Support.MixProject do
+  use Mix.Project
+  def project, do: [app: :support, version: "0.1.0"]
+end
+EX
 cat >resources/mix.exs <<'EX'
 defmodule Resources.MixProject do
   use Mix.Project
-  def project, do: [app: :resources, version: "0.1.0"]
-  def application, do: [extra_applications: [:public_key, {:eex, :optional}, :eex, xmerl: :optional, unused_optional: :optional]]
+  def project, do: [app: :resources, version: "0.1.0", deps: [{:support, path: "support"}]]
+  def application, do: [extra_applications: [:public_key, {:eex, :optional}, :eex,
+    xmerl: :optional, unused_optional: :optional, support: :optional]]
 end
 EX
 exn emit-rust resources --actor --entry Tools.resources/0 --out-dir bundled
@@ -116,5 +263,5 @@ env -i PATH=/unavailable EXN_WORKER_THREADS=1 bundled/target/debug/exnative-appl
   exit 1
 }
 test ! -s stderr
-printf '%s\n' '[:asn1, :crypto, :public_key, :eex, :xmerl, :resources]' >expected
+printf '%s\n' '[:asn1, :crypto, :public_key, :eex, :xmerl, :support, :resources]' >expected
 diff -u expected actual

@@ -220,13 +220,28 @@ impl Analyzer<'_> {
             ty: layout,
             kind: ExprKind::EnvValue,
         };
+        // The generated loader stages all assignments, then reads each
+        // key once to merge its old value. Feeding the result back into
+        // this read invents a second merge, which can alternate between
+        // incompatible element layouts for heterogeneous keyword lists.
+        #[cfg(feature = "independent")]
+        let merging = matches!(op, EnvOp::Get)
+            && !self.startup_child
+            && matches!(self.stack.as_slice(), [root]
+                if self.project.startup_phase(&root.source) == super::StartupPhase::Configuration)
+            && !self.env.writes.contains_key(&env_key)
+            && !self.env.deletions.contains(&env_key)
+            && self.project.runtime_writes.iter().any(|write| {
+                matches!(write.path.as_slice(), [a, k] if a == &app && k == key)
+                    && matches!(write.value, crate::direct::BootValue::Keyword)
+            });
         // A module callback runs before runtime.exs. Its keyword setting
         // can be much narrower than the cell's eventual storage layout.
         // Keep the actual read (and eager default). Withdraw this proof
         // on reanalysis if any application code also writes the cell.
         #[cfg(feature = "independent")]
         let fixed_at_load = !mutation
-            && self.in_module_load()
+            && (self.in_module_load() || merging)
             && self
                 .project
                 .mutable_settings
@@ -294,7 +309,7 @@ impl Analyzer<'_> {
                 #[cfg(feature = "independent")]
                 let stored = if fixed_at_load
                     && !configured
-                    && matches!(self.shapes.list_element(default.ty), Some(None))
+                    && (merging || matches!(self.shapes.list_element(default.ty), Some(None)))
                     && !self.env_lifecycle.contains(&app)
                     && !self.env.lifecycle.contains(&app)
                 {

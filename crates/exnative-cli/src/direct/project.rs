@@ -312,7 +312,13 @@ impl Graph {
             }
         }
         for dep in manifest.deps {
-            if !dep.runtime || included.contains(&dep.app) || applications.contains(&dep.app) {
+            if !dep.runtime || included.contains(&dep.app) {
+                continue;
+            }
+            if applications.contains(&dep.app) {
+                if !dep.optional {
+                    optional.retain(|app| app != &dep.app);
+                }
                 continue;
             }
             if dep.optional {

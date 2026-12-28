@@ -1721,7 +1721,7 @@
         touch "$out"
       '';
       independentProjects = independentTest "projects" ./tests/m0/independent-projects.sh
-        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh} ${./tests/m0/independent-destinations.sh} ${./tests/m0/independent-branches.sh} ${./tests/m0/independent-stored.sh} ${./tests/m0/independent-overwrite.sh} ${./tests/m0/independent-positions.sh}"
+        "${independentProjectFixtures} ${./docs/decisions/0011-closed-world-modules.md} ${./tests/m0/independent-handlers.sh} ${./tests/m0/independent-selectors.sh} ${./tests/m0/independent-fetched.sh} ${./tests/m0/independent-destinations.sh} ${./tests/m0/independent-branches.sh} ${./tests/m0/independent-stored.sh} ${./tests/m0/independent-overwrite.sh} ${./tests/m0/independent-positions.sh} ${cliHelpersFor "runtime-logger"}/cli-helpers.sh"
         ''cp forwarded.out "$out"'';
       independentProjectFixtures = pkgs.lib.fileset.toSource {
         root = ./tests;
@@ -10469,15 +10469,17 @@
           :ok = Application.load(:runtime_tools)
           Tools.main()
           Tools.metadata()
+          :ok = :application.load({:application, :support, [vsn: ~c"0.1.0"]})
           :ok = :application.load({:application, :resources,
-            [vsn: ~c"0.1.0", applications: [:kernel, :stdlib, :elixir, :public_key, :eex, :xmerl, :unused_optional],
+            [vsn: ~c"0.1.0", applications: [:kernel, :stdlib, :elixir, :public_key, :eex, :xmerl, :unused_optional, :support],
              optional_applications: [:xmerl, :unused_optional]]})
+          :ok = Application.put_env(:resources, :opts, format: "f", metadata: [:request_id])
           for app <- [:public_key, :asn1, :crypto, :eex, :xmerl], do: :ok = Application.load(app)
           Tools.resources()
         ' > runtime-tools.out
         printf '%s\n' '[:runtime_tools, :tools]' stopped \
           'day=2026-01-01 time_of_day=12:34:56.123 local=2026-02-03 04:05:06 utc=2026-03-04 05:06:07Z done' \
-          '[:asn1, :crypto, :public_key, :eex, :xmerl, :resources]' > runtime-tools.expected
+          '[:asn1, :crypto, :public_key, :eex, :xmerl, :support, :resources]' > runtime-tools.expected
         diff -u runtime-tools.expected runtime-tools.out
         if ! cmp -s modules_table.rs ${./crates/exnative-expander/src/modules_table.rs}; then
           diff -u ${./crates/exnative-expander/src/modules_table.rs} modules_table.rs >&2 || true

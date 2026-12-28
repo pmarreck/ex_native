@@ -241,10 +241,10 @@ pub(super) fn summaries<'a>(
             changed |= size != summary.returned.len() + summary.receivers.len();
             if changed && let Some(users) = callers.get(id) {
                 // A recursive list walk can discover just one more tail
-                // per visit. Finish its own read summary before visiting
+                // per visit. Finish its own summary before visiting
                 // every caller again. The other readers stay queued and
                 // any later change in a dependency still wakes this one.
-                if reads && users.contains(id) {
+                if users.contains(id) {
                     remaining.insert(id);
                 }
                 pending.extend(users.difference(&remaining).copied());

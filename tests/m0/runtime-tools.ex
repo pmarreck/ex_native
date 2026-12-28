@@ -1,9 +1,18 @@
 defmodule Tools do
   defstruct [:connection]
 
-  def logger do
+  def logger_start do
     {:ok, _} = Application.ensure_all_started(:tools)
     :error = Logger.level()
+  end
+
+  def logger_with_tools do
+    logger()
+    true = is_pid(Process.whereis(:runtime_tools_sup))
+  end
+
+  def logger do
+    :error = logger_start()
     :ok = :logger.log(:info, "filtered", %{})
     {:ok, pid} = GenServer.start_link(Tools.Server, :ready)
     send(pid, :unexpected)
@@ -42,7 +51,10 @@ defmodule Tools do
   end
 
   def resources do
-    [:kernel, :stdlib, :elixir, :public_key, :eex, :xmerl, :unused_optional] =
+    settings = Application.get_env(:resources, :opts, [])
+    "f" = settings[:format]
+    [:request_id] = settings[:metadata]
+    [:kernel, :stdlib, :elixir, :public_key, :eex, :xmerl, :unused_optional, :support] =
       Application.spec(:resources, :applications)
     [:xmerl, :unused_optional] = Application.spec(:resources, :optional_applications)
     [:asn1, :crypto, :kernel, :stdlib] = Application.spec(:public_key, :applications)

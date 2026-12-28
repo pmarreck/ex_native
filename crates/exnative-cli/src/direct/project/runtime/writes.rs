@@ -3,6 +3,36 @@
 use super::{Script, Term, call, choices, list, literal, tuple};
 use std::collections::BTreeSet;
 
+// Distinct keyword keys can be merged one at a time, in source order.
+// This keeps nested options out of the scalar argument to the recursive
+// merge callback. With duplicate keys, Keyword.merge/3 consumes successive
+// entries from the left, so the right side must stay intact.
+fn separate_fields<'a>(locals: &choices::Locals, value: &'a Term) -> Option<&'a [Term]> {
+    let fields = list(value)?;
+    let mut names = BTreeSet::new();
+    let mut nested = false;
+    let mut other = false;
+    for field in fields {
+        let [Term::Atom(name), item] = tuple(field) else {
+            return None;
+        };
+        // A finite atom choice may be a module receiver. Keep that
+        // field in the original tagged literal. A sequence of merges
+        // can erase the association between its name and its type.
+        let flag =
+            matches!(item, Term::Atom(value) if matches!(value.as_str(), "true" | "false" | "nil"));
+        if !names.insert(name) || (!flag && choices::keys(locals, item).is_some()) {
+            return None;
+        }
+        if list(item).is_some() {
+            nested = true;
+        } else {
+            other = true;
+        }
+    }
+    (nested && other).then_some(fields)
+}
+
 impl Script {
     pub(super) fn config(&mut self, app: &Term, rest: &[Term], meta: &Term) -> Result<(), String> {
         let apps = choices::keys(&self.locals, app)
@@ -46,6 +76,27 @@ impl Script {
         let mut routes = Vec::new();
         for (keys, selected_key, same, value) in pairs {
             choices::invalidate(&mut self.locals, value);
+            if selected_app.is_none()
+                && selected_key.is_none()
+                && let (Some(app), Some(key)) = (apps.first(), keys.first())
+                && let Some(fields) = separate_fields(&self.locals, value)
+            {
+                // Preserve a single assignment for receiver proofs. Stage
+                // every field in the same tuple before running any merge.
+                let entry = (app.clone(), key.clone());
+                choices::record(
+                    &self.locals,
+                    &mut self.boot,
+                    vec![app.clone(), key.clone()],
+                    value,
+                );
+                for field in fields {
+                    let single = Term::list(vec![field.clone()]);
+                    let input = stage(self, &Term::list(vec![single]));
+                    self.merge_write(entry.clone(), input);
+                }
+                continue;
+            }
             let input = stage(self, &Term::list(vec![value.clone()]));
             for app in &apps {
                 for key in &keys {

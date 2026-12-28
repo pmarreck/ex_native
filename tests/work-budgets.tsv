@@ -3214,17 +3214,17 @@ project-environment	instructions	3383641159	3377222256	mix compile
 project-environment	instructions	2383283874	2376094327	mix run --no-start --no-compile -e EnvEntrypoint.raw()
 project-environment	instructions	4745579145	4745805936	exnative emit-rust WORK/env-runtime --native --diagnostics json --out-dir WORK/env-runtime-native
 project-environment	instructions	4088866057	4077701073	env EXN_ADAPTER_QUERY=exnative-0.1.0/bin/exnative EXN_ADAPTER_TARGET=native elixir project/capture_boundary.exs exnative-compiled-frontend WORK/env-runtime  Eli...(248 bytes)
-project-environment	instructions	12986923252	12981933745	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment	rust-bytes	894613	894613	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment	instructions	9810922857	9798036068	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment	rust-bytes	671376	671376	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-native/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	instructions	7004961	6999784	env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 WORK/env-runtime-native/target/x86_64-unknown-li...(85 bytes)
 project-environment	instructions	2397473103	2395841932	env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e EnvEntrypoint.main()
 project-environment	instructions	4745283706	4745289389	exnative emit-rust WORK/env-runtime --native --entry EnvEntrypoint.main/0 --diagnostics json --out-dir WORK/env-runtime-entry
-project-environment	instructions	12981329364	12987030124	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
-project-environment	rust-bytes	894613	894613	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment	instructions	9850872285	9820882441	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
+project-environment	rust-bytes	674935	674935	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo build --manifest-path WORK/env-runtime-entry/Cargo.toml --frozen --release --target x86_64-unknown-linux-musl
 project-environment	instructions	7004952	6999782	env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 WORK/env-runtime-entry/target/x86_64-unknown-lin...(84 bytes)
 project-environment	instructions	4781327082	4781531748	exnative emit-rust WORK/env-runtime --actor --entry EnvEntrypoint.actor_entry/0 --diagnostics json --out-dir WORK/env-runtime-actor
 project-environment	instructions	22639139956	22641969432	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-runtime-actor/Cargo.toml --...(211 bytes)
-project-environment	rust-bytes	916714	916714	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-runtime-actor/Cargo.toml --...(211 bytes)
+project-environment	rust-bytes	728369	728369	env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 CARGO_HOME=WORK/cargo-actor cargo build --manifest-path WORK/env-runtime-actor/Cargo.toml --...(211 bytes)
 project-environment	instructions	7333401	7328967	env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 EXN_WORKER_THREADS=2 WORK/env-runtime-actor/target/x86_64-unknown-lin...(84 bytes)
 project-environment	instructions	2393718370	2468057808	env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e EnvEntrypoint.actor_entry()
 project-environment	instructions	2276680173	2276768996	exnative check WORK/env-runtime-dynamic --native --diagnostics json
@@ -4144,6 +4144,10 @@ pruning	instructions	2138671542	2138379978	elixir -r exnative-expanded-pruning-f
 pruning	instructions	138659	139277	exnative-application-0.0.0
 pruning	instructions	2736939783	2736934313	exn explain-reachability exnative-expanded-pruning-fixtures/actors.ex --actor --entry NativeUnreachedActor.main/0
 pruning	backstop	120	-	ten times the longest command, 5 s: exn explain-reachability exnative-expanded-pruning-fixtures/collectable.ex --native --entry NativeUnreachedEnumerable.main/0
+runtime-logger	instructions	28318491788	28322936428	exn check logger --actor --entry Tools.logger_start/0
+runtime-logger	instructions	111940000259	111934442594	exn check logger --actor --entry Tools.logger/0
+runtime-logger	instructions	297349758793	297356766336	exn emit-rust logger --actor --entry Tools.logger_with_tools/0 --out-dir logged
+runtime-logger	backstop	420	-	ten times the longest command, 42 s: exn emit-rust logger --actor --entry Tools.logger_with_tools/0 --out-dir logged
 snippets	instructions	2618366451	2618699195	elixir snippets/oracles.exs population -257 -256 -1 255 256 257 1361129467683753853853498429727072846077
 snippets	instructions	2340037974	2341748644	elixir -r snippets/workloads.ex -e NativeSnippetWorkloads.population() -- -257 -256 -1 255 256 257 1361129467683753853853498429727072846077
 snippets	instructions	307351	354627	exnative-application-0.0.0 -257 -256 -1 255 256 257 1361129467683753853853498429727072846077
