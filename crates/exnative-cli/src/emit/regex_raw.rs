@@ -57,7 +57,7 @@ pub(super) fn run<'a>(
     let atom = |value: &str| representation.shapes.convert(value, Type::ATOM, expr.ty);
     let nomatch = atom("\"nomatch\"");
     let matched = atom("\"match\"");
-    let once = "_pattern.match_subject(_subject.as_bytes(), _offset)?";
+    let once = "_pattern.match_subject::<false>(_subject.as_bytes(), _offset)?";
     let Some(found) = settings.found else {
         write!(
             rust,

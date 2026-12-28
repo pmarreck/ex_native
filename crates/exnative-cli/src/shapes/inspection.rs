@@ -80,6 +80,8 @@ impl Shapes {
             Some(Shape::Struct { module, .. }) if module == "Elixir.Stream" => self
                 .inspected_sources(ty)
                 .is_some_and(|sources| sources.into_iter().all(inspect)),
+            Some(Shape::RegexProgram) => true,
+            Some(Shape::Struct { .. }) if self.is_jit_regex(ty) => true,
             Some(Shape::Struct { fields, .. })
                 if let Some([_, options]) = self.regex_inspection_fields(ty) =>
             {

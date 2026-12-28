@@ -249,10 +249,10 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, libcRuntime ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, regexJit ? false, floatText ? false, math ? false, actors ? false, network ? false, libcRuntime ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
-          cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
+          cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs regexJit; erlang = pkgs.beam28Packages.erlang; };
         in
         (import ${./nix/application.nix} {
           inherit pkgs;
@@ -267,6 +267,7 @@
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
           pcre2 = if !regex then null else if wasi then (cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32).out
             else if dynamic then (cRuntime.buildRegexPcre2 pkgs).out
+            else if regexJit then (cRuntime.buildRegexPcre2 pkgs.pkgsMusl).out
             else builtins.storePath "${regexPcre2.out}";
           ryu = if !floatText then null else if wasi then cRuntime.buildFloatShort pkgs.pkgsCross.wasi32
             else if dynamic then cRuntime.buildFloatShort pkgs
@@ -1328,7 +1329,7 @@
         "report-values-actor ${./tests/project/report-values.ex} actor ReportValues.main"
         "regex-clause ${./tests/project/regex-clause.ex} actor RegexClause.run"
         "clause-arguments ${./tests/project/clause-arguments.ex} native ClauseArguments.regexes"
-        "clause-arguments-actor ${./tests/project/clause-arguments.ex} actor ClauseArguments.main"
+        "clause-arguments-actor ${./tests/project/clause-arguments.ex} actor ClauseArguments.regexes"
         "stream-shown ${./tests/project/stream-shown.ex} native StreamShown.main"
         "stream-shown-actor ${./tests/project/stream-shown.ex} actor StreamShown.actor"
         "stream-without-enum-actor ${./tests/stdlib/native/stream_without_enum.ex} actor StreamWithoutEnum.main"
@@ -7117,12 +7118,9 @@
           test "$status" = 1
           grep -F 'error[EXN-TYPE]: native Kernel.inspect/1 requires a supported value layout' stream-refused.log
         done
-        for refused in monitor nested branch later link server raise literal class again stack; do
-          status=0
-          exn check ${./tests/project/regex-clause.ex} --actor --entry "RegexClause.refused_$refused/0" > regex-refused.log 2>&1 || status=$?
-          test "$status" = 1
-          grep -E '^error\[EXN-ACTOR-UNSUPPORTED\]: the (exit reason|stack) of an unmatched call to RegexClause.only/2 holds its arguments' regex-refused.log
-        done
+        # Regex arguments now travel with the reason. Run all eleven
+        # previously refused cases against Elixir in the actor check.
+        test -f ${regexActorCheck}
         elixir -r ${./tests/stdlib/native/stream_cycle_timers.ex} -e 'CycleTimersContract.main()' > stream-cycle-timers-beam.out
         ${stdlibNativeApplications.stream_cycle_timers} > stream-cycle-timers-native.out
         diff -u stream-cycle-timers-beam.out stream-cycle-timers-native.out
@@ -8603,9 +8601,178 @@
         fast-path-literals = applicationFor bitFixtures "fast-paths" "NativeBinaryFastPaths.literals/0" bigintVendor;
         fast-path-appends = applicationFor bitFixtures "fast-paths" "NativeBinaryFastPaths.appends/0" bigintVendor;
       };
+      regexActorCheck =
+        let
+          ordinary = { pcre2 = regexPcre2.out; actorVendor = actorBigintVendor; };
+          messages = applicationTargetWith "actor" bitFixtures "regex-actors" "RegexActors.run/0" ordinary;
+          defaults = applicationTargetWith "actor" ./tests/project "regex-defaults" "RegexDefaults.run/0" ordinary;
+          reasons = applicationTargetWith "actor" ./tests/project "regex-clause" "RegexClause.observed/0" ordinary;
+          exits = applicationTargetWith "actor" bitFixtures "regex-reasons" "RegexReasons.run/0" ordinary;
+        in pkgs.runCommand "exnative-regex-actors" {
+          nativeBuildInputs = [ elixir beam.erlang ];
+          ERL_FLAGS = "+S 2:2";
+          LANG = "C.UTF-8";
+        } ''
+          elixir -r ${bitFixtures}/regex-actors.ex -e 'RegexActors.run()' -- '^(a)$' > messages.expected
+          elixir -r ${./tests/project/regex-defaults.ex} -e 'RegexDefaults.run()' -- '^(a)$' > defaults.expected
+          grep -Fx '{true, ~r/b/}' defaults.expected
+          elixir -r ${./tests/project/regex-clause.ex} \
+            -e ':logger.set_primary_config(:level, :none); RegexClause.observed()' > reasons.expected
+          test "$(wc -l < reasons.expected)" = 11
+          elixir -r ${bitFixtures}/regex-reasons.ex \
+            -e ':logger.set_primary_config(:level, :none); RegexReasons.run()' > exits.expected
+          test "$(wc -l < exits.expected)" = 12
+          for workers in 1 4; do
+            export EXN_WORKER_THREADS=$workers
+            ${messages} '^(a)$' > messages.out
+            diff -u messages.expected messages.out
+            ${defaults} '^(a)$' > defaults.out
+            diff -u defaults.expected defaults.out
+            ${reasons} > reasons.out 2> reports
+            diff -u reasons.expected reasons.out
+            grep -F 'RegexClause.only({:held, [%{key: ~r/a/}]}, :other)' reports
+            grep -F 'RegexClause.only({~r/a/, "a"}, :other)' reports
+            ${exits} > exits.out 2> exit-reports
+            diff -u exits.expected exits.out
+            grep -F ':erlang.map_get(:other, %{key: ~r/a/i})' exit-reports
+          done
+          touch "$out"
+        '';
+      regexJitCheck =
+        let
+          jitRuntime = import ./nix/c-runtime.nix {
+            inherit pkgs;
+            erlang = beam.erlang;
+            regexJit = true;
+          };
+          fixture = applicationWith bitFixtures "regex" "NativeRegexFixture.jit/0";
+          interpreted = fixture { pcre2 = regexPcre2.out; };
+          ordinaryActor = applicationTargetWith "actor" bitFixtures "regex" "NativeRegexFixture.ordinary_actor/0" {
+            pcre2 = regexPcre2.out;
+            actorVendor = actorBigintVendor;
+          };
+          selected = applicationWith bitFixtures "regex" "NativeRegexFixture.selected_jit/0" {
+            pcre2 = (jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out;
+          };
+          actor = applicationTargetWith "actor" bitFixtures "regex" "NativeRegexFixture.selected_jit/0" {
+            pcre2 = (jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out;
+            actorVendor = actorBigintVendor;
+          };
+          handles = applicationTargetWith "actor" bitFixtures "regex-actors" "RegexActors.selected/0" {
+            pcre2 = (jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out;
+            actorVendor = actorBigintVendor;
+          };
+          defaults = applicationTargetWith "actor" ./tests/project "regex-defaults" "RegexDefaults.selected/0" {
+            pcre2 = (jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out;
+            actorVendor = actorBigintVendor;
+          };
+          sharing = pkgs.runCommandCC "exnative-regex-sharing" {
+            nativeBuildInputs = [ rust ];
+          } ''
+            cp ${./tests/m5/regex-sharing.rs} sharing.rs
+            cp ${./crates/exnative-cli/src/runtime/regex.rs} regex.rs
+            cp ${./crates/exnative-cli/src/runtime/regex_jit.rs} regex_jit.rs
+            rustc --edition=2024 -O --cfg 'feature="regex-jit"' sharing.rs \
+              -L native=${(jitRuntime.buildRegexPcre2 pkgs).out}/lib -o glibc
+            rustc --edition=2024 -O --cfg 'feature="regex-jit"' sharing.rs \
+              --target x86_64-unknown-linux-musl -L native=${(jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out}/lib -o musl
+            ./glibc
+            ./musl
+            touch "$out"
+          '';
+        in pkgs.runCommand "exnative-regex-jit" {
+          nativeBuildInputs = [ independentCompiler elixir beam.erlang ];
+          ERL_FLAGS = "+S 2:2";
+          LANG = "C.UTF-8";
+        } ''
+          test -f ${sharing}
+          test -f ${regexActorCheck}
+          cat > handles.expected <<'OUT'
+          {:ok, #ExNative.Regex<~r/a\/b/i>}
+          {#ExNative.Regex<~r/^(a)$/i>, ~r/^(a)$/i}
+          {true, #ExNative.Regex<~r/^(a)$/i>, ["A", "A"]}
+          false
+          ["A", "A"]
+          nil
+          {true, ["Z", "Z"]}
+          {:stopped, true}
+          ["A", "A"]
+          {:bad, ~r/^(a)$/i, #ExNative.Regex<~r/^(a)$/i>}
+          {RegexActors, :only, [#ExNative.Regex<~r/^(a)$/i>, "^(a)$"]}
+          {RegexActors, :only, [#ExNative.RegexProgram<opaque>, "^(a)$"]}
+          {RegexActors, :only, ["text", "^(a)$"]}
+          OUT
+          printf '%s\n' '{true, #ExNative.Regex<~r/b/>}' '{true, ["A", "A"]}' > defaults.expected
+          for workers in 1 4; do
+            EXN_WORKER_THREADS=$workers ${handles} '^(a)$' > handles.out
+            diff -u handles.expected handles.out
+            EXN_WORKER_THREADS=$workers ${defaults} '^(a)$' > defaults.out
+            diff -u defaults.expected defaults.out
+          done
+          printf 'compiled\ntrue\n' > expected-ordinary
+          ${ordinaryActor} '^a$' > ordinary
+          diff -u expected-ordinary ordinary
+          cat > boundaries.ex <<'EX'
+          defmodule Boundaries do
+            @compile {:no_warn_undefined, ExNative.Regex}
+            def plain, do: Regex.run(ExNative.Regex.jit!(~r/a/), "a")
+            def fast, do: ExNative.Regex.match?(~r/a/, "a")
+            def twice, do: ExNative.Regex.jit!(ExNative.Regex.jit!(~r/a/))
+            def valid, do: ExNative.Regex.match?(ExNative.Regex.jit!(~r/a/), "a")
+          end
+          EX
+          for entry in plain fast twice; do
+            status=0
+            exn check boundaries.ex --native --entry Boundaries.$entry/0 2> type.err || status=$?
+            test "$status" = 1
+            grep -F 'error[EXN-TYPE]' type.err
+          done
+          status=0
+          exn check boundaries.ex --native --entry Boundaries.valid/0 --platform wasm32-wasip1 2> target.err || status=$?
+          test "$status" = 1
+          grep -F 'ExNative.Regex requires a host build with PCRE2 JIT' target.err
+          printf -v repeated '%032768d' 0
+          args=('^a(b)c$' "''${repeated//0/a}")
+          elixir -r ${bitFixtures}/regex.ex -e 'NativeRegexFixture.jit()' -- "''${args[@]}" > expected
+          ${interpreted} "''${args[@]}" > plain
+          diff -u expected plain
+          grep -Fx 'false' expected
+          sed -n '4p' expected | grep -Fx true
+          sed -n '5p' expected | grep -F 'reached :match_limit,'
+          sed -n '6p' expected | grep -F 'reached :match_limit_recursion,'
+          # Only the selected alias ignores the interpreter depth limit.
+          # On x86-64 32768 captures fit the growing stack. Twice that
+          # retries in bytecode, where the depth limit applies again.
+          ${selected} '(*LIMIT_DEPTH=1)^(a)$' "''${args[1]}" > selected
+          {
+            echo true
+            sed -n '6p' expected
+            printf '%s\n' false '["a", "a"]' nil '{:error, "PCRE2 JIT does not support this pattern"}' \
+              '{:ok, #ExNative.Regex<~r/a\/b/i>}' true true
+            sed -n '6s/(a)/(a)+/p' expected
+            sed -n '5p' expected
+            sed -n '6p' expected
+          } > expected-selected
+          diff -u expected-selected selected
+          ${actor} '(*LIMIT_DEPTH=1)^(a)$' "''${args[1]}" > selected-actor
+          diff -u expected-selected selected-actor
+          status=0
+          ${actor} '(*NO_JIT)^a$' a > disabled.out 2> disabled.err || status=$?
+          test "$status" = 1
+          grep -F '** (RuntimeError) PCRE2 JIT is disabled for this pattern' disabled.err
+          grep -F 'NativeRegexFixture.make_jit/1' disabled.err
+          for app in ${interpreted} ${selected}; do
+            status=0
+            "$app" '(' a > bad.out 2> bad.err || status=$?
+            test "$status" = 1
+            grep -Fx '** (Regex.CompileError) missing closing parenthesis at position 1' bad.err
+          done
+          touch "$out"
+        '';
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq pkgs.binutils ];
       } ''
+        test -f ${regexJitCheck}
         bash ${./tests/m5/check.sh} ${cliHelpersFor "bit-segments"}/cli-helpers.sh ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
         touch "$out"
       '';
@@ -11272,7 +11439,7 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
-        inherit raiseProfilesCheck erlangSurveyCheck erlangManifestComparison erlangActorComparison;
+        inherit raiseProfilesCheck regexJitCheck erlangSurveyCheck erlangManifestComparison erlangActorComparison;
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';

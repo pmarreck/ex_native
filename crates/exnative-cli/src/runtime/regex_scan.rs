@@ -56,7 +56,8 @@ impl RegexProgram {
                 } else {
                     0
                 };
-            let Some(count) = self.match_count(subject, offset, flags, &mut primary)? else {
+            let Some(count) = self.match_count::<false>(subject, offset, flags, &mut primary)?
+            else {
                 break;
             };
             validated_utf8 = utf8;
@@ -72,7 +73,7 @@ impl RegexProgram {
                 anchored = Some(RegexMatchData::new(self)?);
             }
             let data = anchored.as_mut().expect("anchored match data");
-            if let Some(count) = self.match_count(
+            if let Some(count) = self.match_count::<false>(
                 subject,
                 offset,
                 ANCHORED_NOTEMPTY_ATSTART | if utf8 { NO_UTF_CHECK } else { 0 },

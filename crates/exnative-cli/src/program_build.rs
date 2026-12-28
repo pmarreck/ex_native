@@ -168,6 +168,15 @@ pub(crate) fn build(
         ])
         .args([
             "--arg",
+            "regexJit",
+            if program.uses_regex_jit() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
             "floatText",
             if program.links_float_text() {
                 "true"

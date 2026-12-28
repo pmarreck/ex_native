@@ -356,6 +356,16 @@ The pinned sigil cases exercise raw and interpolated string and charlist forms, 
 
 ## Regular expressions
 
+On Linux AMD64 development hosts, compiled Elixir can use
+[`ExNative.Regex`](decisions/0004-regex.md) for opt-in PCRE2 JIT matching.
+Call `jit!/1` on a regex, then use `ExNative.Regex.match?/2` or
+`ExNative.Regex.run/2` on the returned handle. Match `{:ok, handle}` or
+`{:error, message}` when using `jit/1`. For optional state, guard the
+matching clause with `is_struct(handle, ExNative.Regex)`. A truthiness
+check alone may leave the type ambiguous. Both regexes and JIT handles
+can travel between local actors. ETS requires encodable values and
+rejects these handles. Standalone SDK and cross builds reject JIT calls.
+
 The frontend extracts source bytes and options from literal `~r` and `~R` values. A native program compiles those bytes using a static PCRE2 10.47 library, the version reported by the pinned OTP oracle. Tests cover `Regex.match?/2`, `String.match?/2`, and `=~`, with backreferences, lookahead, Unicode properties, caseless matching, the CRLF newline option, NUL bytes, and invalid UTF-8. The tests also check that binary substring matching omits PCRE2 and that the regex executable has no shared library dependencies. [Elixir modifier translation](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/regex.ex#L975-L999) and [PCRE2 API](https://www.pcre.org/current/doc/html/pcre2api.html)
 
 `Regex.run/2` returns `nil` or the first match and its captures. Capture results use views of the subject bytes, including views of unaligned binaries. A missing group before a matched group produces an empty binary. Groups after the last match are omitted. The tests cover those cases, empty matches, embedded NUL bytes, and invalid UTF-8. [Elixir `Regex.run`](https://elixir.hexdocs.pm/1.20.5/Regex.html#run/3) and [PCRE2 capture offsets](https://www.pcre.org/current/doc/html/pcre2api.html)

@@ -1,4 +1,4 @@
-{ pkgs, erlang }:
+{ pkgs, erlang, regexJit ? false }:
 {
   buildRegexPcre2 = libc: let
     wasi = libc.stdenv.hostPlatform.isWasi;
@@ -8,7 +8,8 @@
       url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.47/pcre2-10.47.tar.bz2";
       hash = "sha256-R/6MmUYSUNQviebo/a66naBXhV0G63/AjZygP9CNe8c=";
     };
-    configureFlags = [ "--enable-static" "--disable-shared" "--disable-jit" ]
+    configureFlags = [ "--enable-static" "--disable-shared"
+      (if regexJit && !wasi then "--enable-jit" else "--disable-jit") ]
       ++ pkgs.lib.optionals wasi [
         "--disable-pcre2grep-callout" "--disable-pcre2grep-callout-fork"
       ];

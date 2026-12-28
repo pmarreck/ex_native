@@ -250,6 +250,12 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 let text = representation.shapes.function_inspection(ty).expect("external capture inspection");
                 format!("out.text.push_str({text:?});")
             }
+            // A raw re_pattern can also appear in a shared actor exit type.
+            // The VM reference has no portable value or native address to show.
+            Shape::RegexProgram => "out.text.push_str(\"#ExNative.RegexProgram<opaque>\");".into(),
+            Shape::Struct { .. } if representation.shapes.is_jit_regex(ty) => {
+                "out.text.push_str(&value.0.inspect_jit());".into()
+            }
             Shape::Struct { fields, .. }
                 if let Some([source, options]) = representation.shapes.regex_inspection_fields(ty) =>
             {

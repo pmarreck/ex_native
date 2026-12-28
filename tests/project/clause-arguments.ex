@@ -15,7 +15,7 @@ defmodule ClauseArguments do
     IO.puts("done")
   end
 
-  # A native program also keeps a regex. A process could not send it on.
+  # Keep actual regex arguments in the first frame on both targets.
   def regexes do
     one(~r/a+/i)
     one(%{key: ~r/b/})

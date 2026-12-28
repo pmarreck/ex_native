@@ -18,7 +18,7 @@ pub(in crate::emit) fn prints_library_struct(shapes: &Shapes) -> bool {
         matches!(shape, Shape::Struct { module, .. } if matches!(
             module.strip_prefix("Elixir.").unwrap_or(module),
             "Date" | "Date.Range" | "DateTime" | "MapSet" | "NaiveDateTime" | "Regex"
-                | "Stream" | "Time" | "Version.Requirement"
+                | "ExNative.Regex" | "Stream" | "Time" | "Version.Requirement"
         ))
     })
 }
@@ -35,6 +35,9 @@ pub(super) fn text(value: &str, ty: Type, representation: Representation<'_>) ->
         return None;
     };
     let place = format!("({value})");
+    if shapes.is_jit_regex(ty) {
+        return Some(format!("{place}.0.inspect_jit()"));
+    }
     if let Some(call) = iso_call(ty, &place, "&mut _text", representation) {
         let text = format!(
             "{{ let mut _text = Vec::new(); {call}; String::from_utf8_lossy(&_text).into_owned() }}"

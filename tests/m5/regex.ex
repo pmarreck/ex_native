@@ -14,6 +14,8 @@ defmodule NativeInterpolationMissing do
 end
 
 defmodule NativeRegexFixture do
+  @compile {:no_warn_undefined, ExNative.Regex}
+
   def main do
     input = List.first(System.argv(), "É-É")
     pattern = ~r/^(\p{L}+)-\1$/iu
@@ -234,5 +236,51 @@ defmodule NativeRegexFixture do
 
   def bytes_only do
     IO.puts(<<0, ?x>> =~ <<0>>)
+  end
+
+  def jit do
+    [pattern, repeated] = System.argv()
+    IO.puts(Regex.match?(~r/^a$/, "b"))
+    IO.puts(Regex.match?(~r/^a$/, "a"))
+    IO.inspect(Regex.run(Regex.compile!(pattern), "abc"))
+    IO.puts(Regex.match?(~r/^(a)+$/, repeated))
+    IO.puts(caught(fn text -> Regex.match?(~r/(*LIMIT_MATCH=1)(a+)+$/, text) end, "baaaaaac"))
+    IO.puts(caught(fn text -> Regex.match?(~r/(*LIMIT_DEPTH=1)^(a)$/, text) end, "a"))
+    IO.puts(Regex.match?(~r/^a\Cb$/u, "axb"))
+    IO.puts(Regex.match?(~r/(*LIMIT_HEAP=0)^(a|b)*c$/, "ac"))
+    IO.inspect(Regex.run(~r/^(?:(?R)|a)b/, "ab"))
+  end
+
+  def selected_jit do
+    [source, long] = System.argv()
+    original = Regex.compile!(source)
+    fast = make_jit(original)
+    IO.puts(ExNative.Regex.match?(fast, "a"))
+    IO.puts(caught(fn text -> Regex.match?(original, text) end, "a"))
+    IO.puts(ExNative.Regex.match?(fast, "b"))
+    IO.inspect(ExNative.Regex.run(fast, "a"))
+    IO.inspect(ExNative.Regex.run(fast, "b"))
+    IO.inspect(ExNative.Regex.jit(~r/^a\Cb$/u))
+    IO.inspect(ExNative.Regex.jit(~r/a\/b/i))
+    {:ok, repeated} = ExNative.Regex.jit(~r/(*LIMIT_DEPTH=1)^(a)+$/)
+    IO.puts(ExNative.Regex.match?(repeated, long))
+    IO.puts(ExNative.Regex.match?(~r/^(a)+$/ |> ExNative.Regex.jit!(), long <> long))
+    IO.puts(caught(fn text -> ExNative.Regex.match?(repeated, text) end, long <> long))
+    limited = ExNative.Regex.jit!(~r/(*LIMIT_MATCH=1)(a+)+$/)
+    IO.puts(caught(fn text -> ExNative.Regex.match?(limited, text) end, "baaaaaac"))
+    %{program: code} = fast
+    restored = %{original | re_pattern: code}
+    IO.puts(caught(fn text -> Regex.match?(restored, text) end, "a"))
+  end
+
+  defp make_jit(pattern) do
+    ExNative.Regex.jit!(pattern)
+  end
+
+  def ordinary_actor do
+    [source] = System.argv()
+    pattern = Regex.compile!(source)
+    IO.puts("compiled")
+    IO.puts(Regex.match?(pattern, "a"))
   end
 end

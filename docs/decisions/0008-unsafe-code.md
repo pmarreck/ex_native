@@ -6,6 +6,17 @@ necessary. Two kinds of code need it and keep it:
 - Calls into C: PCRE2, `dlopen` and `dlsym`, the float formatter, and
   functions a program declares through the foreign function interface.
   Rust cannot check a C function's contract, so every call is `unsafe`.
+  On 2026-12-27 the owner approved extending this exception to
+  `Send` and `Sync` for `RegexCode` alone. The
+  [PCRE2 threading contract](https://www.pcre.org/current/doc/html/pcre2api.html)
+  permits sharing a finished, immutable pattern. Each concurrent match
+  needs private match data. The last owner must be able to free the code
+  on any worker using the original allocator. For serialized PCRE2
+  10.47 patterns, decode one code per call and avoid `pcre2_code_copy`.
+  Otherwise separate codes can share character tables whose reference
+  count changes without synchronization. Document these guarantees at
+  the implementations and revisit them before changing allocation,
+  character tables, match contexts or JIT compilation.
 - The global allocator. Rust only allows `GlobalAlloc` through an
   `unsafe impl`.
 

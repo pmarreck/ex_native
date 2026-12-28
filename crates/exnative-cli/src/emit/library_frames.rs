@@ -88,6 +88,7 @@ fn frames(kind: &ExprKind) -> Option<Vec<LibraryFrame>> {
         ExprKind::RangeNew { .. } => vec![frame("Elixir.Range", "new", 3, "lib/range.ex", 227)],
         ExprKind::RegexCompile { .. } => vec![regex("compile!", 2, 258)],
         ExprKind::Regex { call, .. } => match call {
+            RegexCall::JitMatch | RegexCall::JitRun => return None,
             RegexCall::RegexFirst | RegexCall::StringFirst | RegexCall::Operator => {
                 vec![SAFE_RUN, regex("match?", 2, 341)]
             }

@@ -186,6 +186,7 @@ mod tests {
         }
         let registered: BTreeSet<_> = all_features()
             .chain(crate::emit::ACTOR_CAPABILITY_FEATURES.iter().copied())
+            .chain(crate::emit::REGEX_FEATURES.iter().copied())
             .map(str::to_owned)
             .collect();
         assert_eq!(in_templates, registered);

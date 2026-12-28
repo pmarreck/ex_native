@@ -544,6 +544,7 @@ impl Proof<'_> {
             | ExprKind::RegexNames(_)
             | ExprKind::RegexProgramLoaded(_)
             | ExprKind::RegexProgramImport(_)
+            | ExprKind::RegexJit(..)
             | ExprKind::RegexRawRun { .. }
             | ExprKind::RegexEscape(_)
             | ExprKind::Cond(_)

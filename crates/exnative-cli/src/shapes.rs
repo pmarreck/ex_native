@@ -587,6 +587,13 @@ impl Shapes {
             .as_deref()
     }
 
+    pub fn is_jit_regex(&self, ty: Type) -> bool {
+        matches!(self.get(ty), Some(Shape::Struct { module, fields, .. })
+            if module == "Elixir.ExNative.Regex"
+                && matches!(fields.as_slice(), [(name, field)]
+                    if name == "program" && matches!(self.get(*field), Some(Shape::RegexProgram))))
+    }
+
     pub fn regex_inspection_fields(&self, ty: Type) -> Option<[usize; 2]> {
         let Shape::Struct { module, fields, .. } = self.get(ty)? else {
             return None;
@@ -1036,15 +1043,12 @@ impl Shapes {
             || self.recursive_actor_exit.is_some()
             || self.recursive_source_stack.is_some()
         {
-            return !self.layout_reaches(ty, |member| {
-                matches!(
-                    self.get(member),
-                    Some(Shape::RegexProgram | Shape::ForeignHandle(_))
-                )
-            });
+            return !self.contains_foreign_handle(ty);
         }
         match self.get(ty) {
-            Some(Shape::RegexProgram | Shape::ForeignHandle(_)) => false,
+            Some(Shape::ForeignHandle(_)) => false,
+            // Actor messages share immutable PCRE2 code inside one process.
+            Some(Shape::RegexProgram) => true,
             Some(
                 Shape::Union(types)
                 | Shape::Tuple(types)

@@ -134,6 +134,33 @@ and uses mimalloc, with a possible increase in executable size.
 Linux applications link musl by default. The Linux AMD64 `--dynamic` option
 uses the host's glibc loader and enables shared-library FFI.
 
+Ordinary regexes use PCRE2 bytecode. In compiled Elixir on a Linux AMD64
+development host, use `ExNative.Regex` to generate machine code for a
+pattern you plan to reuse. Keep the handle for repeated matches. Actors
+in one executable can share it in messages, tasks and GenServer state.
+`inspect/1` displays the pattern, for example `#ExNative.Regex<~r/a/i>`.
+To send a pattern over the wire, send its source and options and compile
+at the destination.
+
+```elixir
+@compile {:no_warn_undefined, ExNative.Regex}
+
+def example do
+  original = ~r/^order-(\d+)$/
+  fast = ExNative.Regex.jit!(original)
+  ExNative.Regex.match?(fast, "order-42")  # true
+  ExNative.Regex.run(fast, "order-42")     # ["order-42", "42"]
+  Regex.run(original, "order-42")          # the original still uses bytecode
+end
+```
+
+`jit!/1` raises if PCRE2 cannot generate machine code. Use `jit/1` for
+`{:ok, handle}` or `{:error, message}`. A miss returns `false` or `nil`.
+Match errors raise. JIT counts work differently and ignores the interpreter's
+depth limit, so some matches that raise in Elixir can succeed. If the JIT
+stack fills, ExNative retries once in bytecode. Standalone SDKs and cross
+builds including WASI reject this extension.
+
 Arithmetic on a value the compiler cannot prove is a number, such as a
 closure argument that may be nil, compiles with a warning and raises
 `ArithmeticError` at run time if the value is not a number, as in Elixir.

@@ -383,6 +383,9 @@ m5/float-text.ex Elixir.NativeFloatText
 m5/graphemes.ex Elixir.NativeGraphemes
 m5/population.ex Elixir.NativePopulationFold
 m5/raw-bytes.ex Elixir.NativeRawBytes
+m5/regex-actors.ex Elixir.RegexActors
+m5/regex-actors.ex Elixir.RegexJitServer
+m5/regex-reasons.ex Elixir.RegexReasons
 m5/regex-replace.ex Elixir.NativeRegexReplace
 m5/regex-replace.ex Elixir.RPNForthThing
 m5/regex-stacks.ex Elixir.NativeRegexStacks

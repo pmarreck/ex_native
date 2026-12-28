@@ -82,7 +82,7 @@ impl RegexProgram {
         if global {
             self.scan(input, 0, visit)
         } else {
-            if let Some(found) = self.match_subject(input, 0)? {
+            if let Some(found) = self.match_subject::<false>(input, 0)? {
                 visit(found.captures().0)?;
             }
             Ok(())

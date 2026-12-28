@@ -178,7 +178,7 @@ fn render(value: &str, ty: Type, representation: Representation<'_>) -> String {
             Shape::StreamIterate { .. }
             | Shape::StreamUnfold { .. }
             | Shape::StreamResource { .. } => "\"#Function<2>\".to_owned()".into(),
-            Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),
+            Shape::RegexProgram => "\"#ExNative.RegexProgram<opaque>\".to_owned()".into(),
             Shape::BinaryPatternReference => "\"<binary pattern reference>\".to_owned()".into(),
             Shape::ActorPid => "\"<local PID>\".to_owned()".into(),
             Shape::TcpSocket => "\"<local TCP socket>\".to_owned()".into(),

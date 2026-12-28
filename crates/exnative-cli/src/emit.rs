@@ -158,6 +158,7 @@ const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-fea
 const SOCKET2_DEPENDENCY: &str =
     "socket2 = { version = \"=0.6.5\", default-features = false, features = [\"all\"] }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
+pub(crate) const REGEX_FEATURES: &[&str] = &["regex-jit"];
 pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "tcp",
     "udp",
@@ -1508,6 +1509,9 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if regex {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
         rust.push_str(include_str!("runtime/regex.rs"));
+        if program.uses_regex_jit() {
+            rust.push_str(include_str!("runtime/regex_jit.rs"));
+        }
         if regex_replace || regex_split || regex_scan {
             rust.push_str(include_str!("runtime/regex_scan.rs"));
         }
@@ -2061,6 +2065,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
     let mut runtime_features = crate::runtime_alternatives::enabled_features(preference);
+    if program.uses_regex_jit() {
+        runtime_features.push("regex-jit");
+    }
     if capabilities.contains_key("gen-server") {
         runtime_features.push("actor-client-frames");
     }
@@ -2117,6 +2124,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         small_allocator,
         &math_libraries,
         PlatformDependencies {
+            regex,
             tcp: program.uses_tcp(),
             udp: program.uses_udp(),
             local_calendar,
@@ -2423,6 +2431,7 @@ fn emit_runtime_template(rust: &mut String, source: &str, fragments: &[(&str, &s
 /// Host services reached by the program.
 #[derive(Clone, Copy)]
 struct PlatformDependencies {
+    regex: bool,
     tcp: bool,
     udp: bool,
     local_calendar: bool,
@@ -2436,6 +2445,7 @@ fn runtime_package(
     small_allocator: bool,
     math_libraries: &[MathLibrary],
     PlatformDependencies {
+        regex,
         tcp,
         udp,
         local_calendar,
@@ -2485,6 +2495,11 @@ fn runtime_package(
         manifest = manifest.replace("panic = \"abort\"", "panic = \"unwind\"");
     }
     manifest.push_str("\n[features]\n");
+    if regex {
+        for feature in REGEX_FEATURES {
+            writeln!(manifest, "{feature} = []").unwrap();
+        }
+    }
     for feature in crate::runtime_alternatives::all_features() {
         writeln!(manifest, "{feature} = []").unwrap();
     }
@@ -5664,6 +5679,10 @@ fn expression<'a>(
             rust.push_str("; let _right = ");
             case::operand(right, indices, rust, line, mappings, representation);
             let mut start = rust.len();
+            let jit = matches!(
+                call,
+                crate::analysis::RegexCall::JitMatch | crate::analysis::RegexCall::JitRun
+            );
             let (program, subject) = if call.regex_first() {
                 ("_left", "_right")
             } else {
@@ -5714,12 +5733,16 @@ fn expression<'a>(
                     let some = shapes.convert("_captures", captures_type, expr.ty);
                     let captures =
                         regex_capture_result(run, program, subject, representation.bigint);
-                    write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_matched) => {{ let _found = _matched.captures(); let _captures = {captures}; {some} }} }} }}").unwrap();
+                    write!(rust, "; match {program}.match_subject::<{jit}>({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_matched) => {{ let _found = _matched.captures(); let _captures = {captures}; {some} }} }} }}").unwrap();
                 }
             } else if representation.owned_binary {
-                write!(rust, "; {program}.is_match({subject}.as_bytes())? }}").unwrap();
+                write!(
+                    rust,
+                    "; {program}.is_match::<{jit}>({subject}.as_bytes())? }}"
+                )
+                .unwrap();
             } else {
-                write!(rust, "; {program}.is_match({subject})? }}").unwrap();
+                write!(rust, "; {program}.is_match::<{jit}>({subject})? }}").unwrap();
             }
             place_rest(rust, start, expr, representation);
         }
@@ -5760,6 +5783,30 @@ fn expression<'a>(
             rust.push_str("if regex_runtime::RegexProgram::is_loaded(&(");
             expression(regex, indices, rust, line, mappings, representation);
             rust.push_str(")) { \"true\" } else { \"false\" }");
+        }
+        ExprKind::RegexJit(regex, result) => {
+            rust.push_str("{ let mut _program = ");
+            expression(regex, indices, rust, line, mappings, representation);
+            if let Some(result) = result {
+                let ok = representation.shapes.convert(
+                    "crate::ExnShared::new((\"ok\", crate::ExnShared::new((_program,))))",
+                    result.success,
+                    expr.ty,
+                );
+                let error = representation.shapes.convert(
+                    "crate::ExnShared::new((\"error\", Binary::from_buffer(_reason)))",
+                    result.failure,
+                    expr.ty,
+                );
+                write!(rust, "; match _program.jit() {{ Ok(()) => {ok}, Err(_error) => {{ let _reason = match _error {{ RuntimeError::ExplicitRuntime(bytes) => bytes, other => other.to_string().into_bytes() }}; {error} }} }} }}").unwrap();
+            } else {
+                let place = place_error(expr, representation).unwrap_or_default();
+                write!(
+                    rust,
+                    "; _program.jit(){place}?; crate::ExnShared::new((_program,)) }}"
+                )
+                .unwrap();
+            }
         }
         ExprKind::RegexProgramImport(regex) => {
             rust.push_str("regex_runtime::RegexProgram::import_exported(");

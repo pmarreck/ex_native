@@ -1,9 +1,8 @@
 //! Refuses an exit reason or a stack that a program would read wrong.
 //!
-//! In Elixir, both hold the arguments of a call that no clause takes. A regex
-//! cannot leave its process here, so such a reason has no layout, and whoever
-//! watches the process would get another one. For the same cause, the stack
-//! has the number of the arguments in their place.
+//! In Elixir, both hold the arguments of a call that no clause takes. If an
+//! argument cannot be sent, a watcher would get a different reason and a
+//! handler would see the arity in place of the arguments.
 use super::{
     ExprKind, FunctionClauseMfa, FunctionId, MatchFailure, Program, RescueHandler, TypedExpr,
 };

@@ -1,9 +1,7 @@
 defmodule RegexClause do
   use GenServer
 
-  # A regex cannot leave its process, but the error of a call that no clause
-  # takes can. Its report is ready then, and such a process may end that way
-  # as long as nothing reads its reason.
+  # Include a process that exits without an observer and one with a monitor.
   def run do
     gone(spawn(fn -> only(~r/a/, pick()) end))
     gone(spawn(fn -> only({:held, [%{key: ~r/b/i}]}, pick()) end))
@@ -38,11 +36,11 @@ defmodule RegexClause do
       IO.inspect({error.__struct__, module, name, arity})
   end
 
-  # Each of these would read a wrong reason, so the compiler refuses it.
-  def refused_monitor, do: watched(fn -> only(~r/a/, pick()) end)
-  def refused_nested, do: watched(fn -> only({:held, [%{key: ~r/a/}]}, pick()) end)
+  # Compare the exception and arguments visible outside the failing process.
+  def observed_monitor, do: watched(fn -> only(~r/a/, pick()) end)
+  def observed_nested, do: watched(fn -> only({:held, [%{key: ~r/a/}]}, pick()) end)
 
-  def refused_branch do
+  def observed_branch do
     {_, reference} = spawn_monitor(fn -> only(~r/a/, pick()) end)
 
     receive do
@@ -51,35 +49,35 @@ defmodule RegexClause do
     end
   end
 
-  def refused_later do
+  def observed_later do
     pid = spawn(fn -> wait() end)
     reference = Process.monitor(pid)
     send(pid, :go)
 
     receive do
-      {:DOWN, ^reference, _, _, reason} -> IO.inspect(reason)
+      {:DOWN, ^reference, _, _, reason} -> reason_head(reason)
     end
   end
 
-  def refused_link do
+  def observed_link do
     Process.flag(:trap_exit, true)
     pid = spawn_link(fn -> only(~r/a/, pick()) end)
 
     receive do
-      {:EXIT, ^pid, reason} -> IO.inspect(reason)
+      {:EXIT, ^pid, reason} -> reason_head(reason)
     end
   end
 
-  def refused_server do
+  def observed_server do
     {:ok, pid} = GenServer.start(__MODULE__, "a")
     IO.inspect(GenServer.call(pid, :go))
   catch
-    :exit, {reason, _} -> IO.inspect(reason)
+    :exit, {reason, _} -> reason_head(reason)
   end
 
   # A handler that ends the error lets it go no further, unless it raises it
   # again, or reads the stack, where the arguments would be missing.
-  def refused_raise do
+  def observed_raise do
     watched(fn ->
       try do
         only(~r/a/, pick())
@@ -89,7 +87,7 @@ defmodule RegexClause do
     end)
   end
 
-  def refused_literal do
+  def observed_literal do
     watched(fn ->
       try do
         only(~r/a/, pick())
@@ -99,7 +97,7 @@ defmodule RegexClause do
     end)
   end
 
-  def refused_class do
+  def observed_class do
     watched(fn ->
       try do
         only(~r/a/, pick())
@@ -109,7 +107,7 @@ defmodule RegexClause do
     end)
   end
 
-  def refused_again do
+  def observed_again do
     watched(fn ->
       try do
         only(~r/a/, pick())
@@ -119,7 +117,7 @@ defmodule RegexClause do
     end)
   end
 
-  def refused_stack do
+  def observed_stack do
     parent = self()
     spawn(fn -> send(parent, {:stack, stack()}) end)
 
@@ -159,8 +157,8 @@ defmodule RegexClause do
     {pid, reference} = spawn_monitor(fun)
 
     receive do
-      {:DOWN, ^reference, :process, ^pid, {reason, [{module, name, _, _} | _]}} ->
-        IO.inspect({reason, module, name})
+      {:DOWN, ^reference, :process, ^pid, {reason, [{module, name, args, _} | _]}} ->
+        IO.inspect({reason, module, name, args})
 
       {:DOWN, ^reference, :process, ^pid, reason} ->
         IO.inspect(reason)
@@ -170,4 +168,22 @@ defmodule RegexClause do
   def only(value, :ok), do: value
   def pick, do: if(System.argv() == [], do: :other, else: :ok)
   def long, do: "b " <> String.duplicate("a", 60) <> "c"
+
+  defp reason_head({kind, [{module, name, args, _} | _]}) do
+    IO.inspect({kind, module, name, args})
+  end
+
+  def observed do
+    observed_monitor()
+    observed_nested()
+    observed_branch()
+    observed_later()
+    observed_link()
+    observed_server()
+    observed_raise()
+    observed_literal()
+    observed_class()
+    observed_again()
+    observed_stack()
+  end
 end

@@ -87,6 +87,19 @@ pub(crate) fn analyze(
             return Err((1, Diagnostic::error("EXN-TARGET", message)));
         }
     }
+    if program.uses_regex_jit()
+        && (cfg!(target_family = "wasm")
+            || sdk.is_some()
+            || matches!(options.link_target, LinkTarget::Cross(_)))
+    {
+        return Err((
+            1,
+            Diagnostic::error(
+                "EXN-TARGET",
+                "ExNative.Regex requires a host build with PCRE2 JIT",
+            ),
+        ));
+    }
     if let LinkTarget::Cross(target) = options.link_target {
         if !(program.foreign.is_empty() && program.shared_foreign.is_empty()) {
             return Err((

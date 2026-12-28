@@ -87,6 +87,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         ExprKind::BitBuild(parts) if !parts.iter().any(BitPart::may_fail) => FailureSite::Missing,
         ExprKind::BitBuild { .. }
         | ExprKind::HasFunctionArity { .. }
+        | ExprKind::RegexJit(_, None)
         | ExprKind::StrictFloat { .. } => FailureSite::Place,
         ExprKind::TrimPattern { .. }
         | ExprKind::IntegerPrefix { .. }
@@ -324,6 +325,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::TryReason
         | ExprKind::TryStacktrace { .. }
         | ExprKind::Binary { .. }
+        | ExprKind::RegexJit(_, Some(_))
         | ExprKind::RegexProgramLoaded { .. }
         | ExprKind::RegexReplacementCapture { .. }
         | ExprKind::Bitstring { .. }

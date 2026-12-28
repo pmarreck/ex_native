@@ -594,6 +594,8 @@ pub enum Adapter {
         options: bool,
     },
     RegexImport,
+    RegexJit,
+    RegexTryJit,
     RegexLoaded,
     RegexVersion {
         elixir: bool,
@@ -1436,6 +1438,10 @@ impl Adapter {
                 options: arity == 3,
             }),
             ("re", "import", 1) => Some(Self::RegexImport),
+            ("ExNative.Regex", "jit!", 1) => Some(Self::RegexJit),
+            ("ExNative.Regex", "jit", 1) => Some(Self::RegexTryJit),
+            ("ExNative.Regex", "match?", 2) => Some(Self::Regex(RegexCall::JitMatch)),
+            ("ExNative.Regex", "run", 2) => Some(Self::Regex(RegexCall::JitRun)),
             ("exnative_bif", "regex_loaded", 1) => Some(Self::RegexLoaded),
             ("re", "version", 0) => Some(Self::RegexVersion { elixir: false }),
             ("Regex", "escape", 1) => Some(Self::RegexEscape),
@@ -2183,6 +2189,10 @@ impl Adapter {
             Self::RegexRawRun { options: false } => "re.run/2",
             Self::RegexRawRun { options: true } => "re.run/3",
             Self::RegexImport => "re.import/1",
+            Self::RegexJit => "ExNative.Regex.jit!/1",
+            Self::RegexTryJit => "ExNative.Regex.jit/1",
+            Self::Regex(RegexCall::JitMatch) => "ExNative.Regex.match?/2",
+            Self::Regex(RegexCall::JitRun) => "ExNative.Regex.run/2",
             Self::RegexLoaded => "exnative_bif.regex_loaded/1",
             Self::RegexVersion { elixir: true } => "Regex.version/0",
             Self::RegexVersion { elixir: false } => "re.version/0",
@@ -2784,6 +2794,8 @@ impl Adapter {
             Self::RegexInspect
             | Self::RegexRawRun { .. }
             | Self::RegexImport
+            | Self::RegexJit
+            | Self::RegexTryJit
             | Self::RegexLoaded => "regex",
             Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
@@ -3081,6 +3093,8 @@ impl GraphemeRange {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RegexCall {
+    JitMatch,
+    JitRun,
     RegexFirst,
     StringFirst,
     Operator,
@@ -3097,6 +3111,8 @@ impl RegexCall {
         matches!(
             self,
             Self::RegexFirst
+                | Self::JitMatch
+                | Self::JitRun
                 | Self::Run
                 | Self::RunOptions
                 | Self::Scan
@@ -3384,6 +3400,10 @@ impl Program {
     pub fn uses_regex(&self) -> bool {
         let capabilities = &self.reachability.capabilities;
         capabilities.contains_key("regex") || capabilities.contains_key("regex-version")
+    }
+
+    pub fn uses_regex_jit(&self) -> bool {
+        self.reachability.capabilities.contains_key("regex-jit")
     }
 
     pub fn uses_float_text(&self) -> bool {
@@ -3730,6 +3750,7 @@ impl TypedExpr {
             | ExprKind::RegexNames(value)
             | ExprKind::RegexProgramLoaded(value)
             | ExprKind::RegexProgramImport(value)
+            | ExprKind::RegexJit(value, _)
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
@@ -5182,6 +5203,7 @@ pub enum ExprKind {
     RegexNames(Box<TypedExpr>),
     RegexProgramLoaded(Box<TypedExpr>),
     RegexProgramImport(Box<TypedExpr>),
+    RegexJit(Box<TypedExpr>, Option<RegexCompileResult>),
     RegexRawRun {
         operands: Box<[TypedExpr; 2]>,
         settings: Box<regex_raw::RawRegexRun>,
@@ -11079,14 +11101,34 @@ impl Analyzer<'_> {
                         &subject.span,
                     ));
                 }
-                let regex = self.regex_program_input(regex)?;
+                let regex = if matches!(call, RegexCall::JitMatch | RegexCall::JitRun) {
+                    let program = self.shapes.regex_program();
+                    if !self.shapes.is_jit_regex(regex.ty) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "ExNative.Regex matching requires the result of ExNative.Regex.jit!/1 or jit/1",
+                            &regex.span,
+                        ));
+                    }
+                    TypedExpr {
+                        id: format!("{}.program", regex.id),
+                        span: regex.span.clone(),
+                        ty: program,
+                        kind: ExprKind::Project {
+                            projection: Projection::StructField("program".into()),
+                            value: Box::new(regex),
+                        },
+                    }
+                } else {
+                    self.regex_program_input(regex)?
+                };
                 let (left, right) = if call.regex_first() {
                     (regex, subject)
                 } else {
                     (subject, regex)
                 };
                 let mut run = match call {
-                    RegexCall::Run | RegexCall::Scan | RegexCall::Named => {
+                    RegexCall::JitRun | RegexCall::Run | RegexCall::Scan | RegexCall::Named => {
                         Some(RegexRun::default())
                     }
                     RegexCall::RunOptions | RegexCall::ScanOptions | RegexCall::NamedOptions => {
@@ -11192,6 +11234,28 @@ impl Analyzer<'_> {
                 let subject = args.next().expect("resolved regex subject");
                 let pattern = args.next().expect("resolved regex pattern");
                 self.lower_raw_regex_run(subject, pattern, args.next(), span)?
+            }
+            Adapter::RegexJit | Adapter::RegexTryJit => {
+                self.record_capability("regex-jit", adapter.name());
+                let pattern = args.next().expect("resolved regex JIT pattern");
+                let pattern = self.regex_program_input(pattern)?;
+                let handle = self.shapes.struct_type(
+                    "Elixir.ExNative.Regex".into(),
+                    vec![("program".into(), pattern.ty)],
+                    &["program".into()],
+                );
+                let (ty, result) = if matches!(adapter, Adapter::RegexJit) {
+                    (handle, None)
+                } else {
+                    let success = self.shapes.tuple(vec![Type::ATOM, handle]);
+                    let failure = self.shapes.tuple(vec![Type::ATOM, Type::Binary]);
+                    (
+                        self.shapes
+                            .union_with_tags([(success, Some("ok")), (failure, Some("error"))]),
+                        Some(RegexCompileResult { success, failure }),
+                    )
+                };
+                (ty, ExprKind::RegexJit(Box::new(pattern), result))
             }
             Adapter::RegexImport => {
                 let pattern = args.next().expect("resolved regex import pattern");
