@@ -278,11 +278,8 @@ pub(crate) fn run_quoted(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let binding_state = (receiver == KERNEL && name == "binding")
-        .then_some(state)
-        .flatten();
-    let caller = caller(call_meta, e, binding_state);
-    let host = crate::macro_expand::host(e, &caller, state);
+    let caller = caller(call_meta, e, state)?;
+    let host = crate::macro_expand::host(e, &caller);
     let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
         Err(stop) => return failures::failure(stop, receiver, name, args.len(), call_meta),
@@ -344,7 +341,7 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
 /// `__CALLER__`, the environment of the call a macro runs for: as much of
 /// `Macro.Env` as the macros here read, its context, file, function, line
 /// and module.
-pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Value {
+pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Expanded<Value> {
     let context = match e.context {
         Context::None => Value::nil(),
         Context::Match => Value::atom("match"),
@@ -368,25 +365,19 @@ pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Valu
         (Value::atom("line"), Value::Int(meta::line(call_meta))),
         (Value::atom("module"), module),
     ];
-    // Only the built-in binding macro requests these keys. ExState.read
-    // is ordered by name, then context. Selecting one literal context
-    // leaves the keys in the order binding/1 returns. Hygiene counters
-    // have no atom context and cannot appear in this public list.
+    // A nested macro sees the same hygienic keys as __ENV__. A binding
+    // read selects just one atom context from this map.
+    let mut variables = Vec::new();
     if let Some(state) = state {
-        let entries = state
-            .read
-            .keys()
-            .filter_map(|(name, context)| {
-                let context = context.strip_prefix(':')?;
-                Some(Value::tuple(vec![Value::atom(name), Value::atom(context)]))
-            })
-            .collect();
-        fields.push((
-            Value::atom("exnative_visible_variables"),
-            Value::list(entries),
-        ));
+        for (key, version) in crate::environment::variable_keys(state)? {
+            let Some(key) = Value::from_term(&key) else {
+                return unsupported("unrepresentable variable in __CALLER__");
+            };
+            variables.push((key, Value::Int(version)));
+        }
     }
-    Value::map(fields)
+    fields.push((Value::atom("versioned_vars"), Value::map(variables)));
+    Ok(Value::map(fields))
 }
 
 /// `stop_generated/1` for an argument.

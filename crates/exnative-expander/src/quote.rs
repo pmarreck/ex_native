@@ -116,7 +116,10 @@ pub(crate) fn expand_quote(meta: &Term, args: &[Term], s: ExState, e: Env) -> Ex
             Some(expr) if e.context == Context::None => {
                 let version = s.version;
                 s.version += 1;
-                let var_key = ("line".to_owned(), ":elixir_quote".to_owned());
+                let var_key = (
+                    "line".to_owned(),
+                    crate::meta::VarContext::Atom("elixir_quote".into()),
+                );
                 s.read.insert(var_key.clone(), version);
                 if let Some(write) = &mut s.write {
                     write.insert(var_key, version);

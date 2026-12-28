@@ -63,6 +63,7 @@ fn expand_from(path: &Value, base: &Value) -> Evaluated<Value> {
 
 pub(super) fn path_builtin(function: &str, args: &[Value]) -> Option<Evaluated<Value>> {
     match (function, args) {
+        ("split", [path]) => Some(split(path)),
         ("expand", [path, base]) => Some(expand_from(path, base)),
         ("basename", [Value::Binary(path)]) => Some(Ok(Value::Binary(basename(path)))),
         ("basename", [Value::Binary(path), Value::Binary(ext)]) => {
@@ -81,6 +82,22 @@ pub(super) fn path_builtin(function: &str, args: &[Value]) -> Option<Evaluated<V
         ("relative_to_cwd", [Value::Binary(path)]) => Some(Ok(Value::Binary(path.clone()))),
         _ => None,
     }
+}
+
+// Use the same slash semantics as Path.join. Splitting keeps dot
+// components and arbitrary bytes. It never consults the host file system.
+fn split(path: &Value) -> Evaluated<Value> {
+    let path = segment(path)?;
+    let mut parts = Vec::new();
+    if path.starts_with(b"/") {
+        parts.push(Value::Binary(b"/".to_vec()));
+    }
+    parts.extend(
+        path.split(|&byte| byte == b'/')
+            .filter(|part| !part.is_empty())
+            .map(|part| Value::Binary(part.to_vec())),
+    );
+    Ok(Value::list(parts))
 }
 
 pub(super) fn string_duplicate(bytes: &[u8], count: i64) -> Evaluated<Value> {

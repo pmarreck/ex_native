@@ -54,6 +54,16 @@ impl Host for Module {
                 return Some(Ok(Value::atom("ok")));
             }
             ("Elixir.File", "read!", [path]) => return Some(self.read(path)),
+            ("Elixir.File", "read", [Value::Binary(bytes)]) => {
+                let path = std::str::from_utf8(bytes).ok()?;
+                let path = self.settings.as_ref().map(|s| s.resource(&self.file, path));
+                let args = [Value::Binary(
+                    path.as_deref()
+                        .map_or(bytes.as_slice(), str::as_bytes)
+                        .to_vec(),
+                )];
+                return self.host.as_ref()?.0.call(module, function, &args);
+            }
             ("Elixir.File", "stream!", [path]) => return Some(self.stream_lines(path)),
             (
                 "Elixir.ExNative.Module",

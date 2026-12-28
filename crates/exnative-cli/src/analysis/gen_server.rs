@@ -179,6 +179,27 @@ impl Analyzer<'_> {
             }
         }
 
+        for callback in &callbacks {
+            if callback.request.kind == RequestKind::Call {
+                let mut replies = Vec::new();
+                self.server_reply_layouts(callback, &mut replies);
+                if !replies.is_empty() {
+                    let address = match &options.name {
+                        None => service::Address::Anonymous,
+                        Some(name) => self
+                            .literal_module(name)
+                            .map_or(service::Address::Unknown, service::Address::Local),
+                    };
+                    self.servers
+                        .callback_replies
+                        .entry(callback.request)
+                        .or_default()
+                        .entry(address)
+                        .or_default()
+                        .extend(replies);
+                }
+            }
+        }
         let actions = state
             .map(|state| self.server_actions(&init_id, state, init_type, span))
             .transpose()?;

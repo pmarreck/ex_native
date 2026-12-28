@@ -220,6 +220,32 @@ impl Analyzer<'_> {
             ty: layout,
             kind: ExprKind::EnvValue,
         };
+        // A module callback runs before runtime.exs. Its keyword setting
+        // can be much narrower than the cell's eventual storage layout.
+        // Keep the actual read (and eager default). Withdraw this proof
+        // on reanalysis if any application code also writes the cell.
+        #[cfg(feature = "independent")]
+        let (layout, value) = if !mutation
+            && always_set
+            && !self.startup_child
+            && self.stack.first().is_some_and(|frame| {
+                self.project.startup_phase(&frame.source) == super::StartupPhase::ModuleLoad
+            })
+            && self
+                .project
+                .mutable_settings
+                .as_ref()
+                .is_some_and(|settings| !settings.contains_key(&(app.clone(), key.clone())))
+            && !self.env.cells[cell].written_by_application
+            && let Some(initial) = self.env.cells[cell].initial.as_ref()
+            && matches!(initial.kind, ExprKind::List { .. })
+            && let Some(literal) = super::literal::copy_option_literal(initial)
+        {
+            self.env.cells[cell].keyword_read = true;
+            (literal.ty, literal)
+        } else {
+            (layout, value)
+        };
         let nil_type = self.shapes.atom("nil");
         let nil = || TypedExpr {
             id: format!("{}.nil", key_arg.id),

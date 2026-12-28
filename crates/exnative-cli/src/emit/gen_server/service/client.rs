@@ -195,6 +195,26 @@ pub(in crate::emit) fn request<'a>(
         )
         .unwrap();
     }
+    // Ignore unrelated references. A reply to this request with an
+    // unrecognized layout is a compiler error, never a server timeout.
+    for &layout in shapes.alternatives(&mailbox) {
+        if let Some(Shape::Tuple(fields)) = shapes.get(layout)
+            && let [tag_type, _] = fields.as_slice()
+            && matches!(shapes.get(*tag_type), Some(Shape::ActorReference))
+            && !call
+                .replies
+                .iter()
+                .any(|&known| shapes.same_repr(known, layout))
+        {
+            let pattern = variant_pattern(layout, "signal", representation);
+            write!(tag, "{pattern} => Some(signal.0), ").unwrap();
+            write!(
+                select,
+                "{pattern} if signal.0 == reference => Some(gen_server::Call::UnexpectedReply), "
+            )
+            .unwrap();
+        }
+    }
     let pattern = variant_pattern(call.down, "signal", representation);
     let Some(Shape::Tuple(fields)) = shapes.get(call.down) else {
         unreachable!()

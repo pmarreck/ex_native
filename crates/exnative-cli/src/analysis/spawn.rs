@@ -12,6 +12,20 @@ pub struct Entry {
 }
 
 impl Analyzer<'_> {
+    // A process started by a load callback may run on either side of
+    // runtime.exs. It can use neither the callback's initial constants nor
+    // the entry's post-boot constants. Keep the loader's full cell layout
+    // and give calls in this process their own specializations.
+    pub(super) fn in_child_process<T>(&mut self, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.startup_child;
+        self.startup_child = self.stack.first().is_some_and(|frame| {
+            self.project.startup_phase(&frame.source) != super::StartupPhase::Running
+        });
+        let result = lower(self);
+        self.startup_child = previous;
+        result
+    }
+
     pub(super) fn actor_entry(
         &mut self,
         mut args: impl Iterator<Item = TypedExpr>,
@@ -35,8 +49,11 @@ impl Analyzer<'_> {
                     arity,
                 })
             });
-        let (callback, ty, kind) =
-            self.actor_mfa(module, function, inputs, span, spawn.is_some())?;
+        let (callback, ty, kind) = if spawn.is_some() {
+            self.in_child_process(|child| child.actor_mfa(module, function, inputs, span, true))?
+        } else {
+            self.actor_mfa(module, function, inputs, span, false)?
+        };
         if let Some((mode, options)) = spawn {
             let (result, mut spawned) = self.spawn_body(
                 callback,
@@ -158,7 +175,8 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.require_sendable(&callback)?;
-        let (ty, kind) = self.actor_callback_body(&callback, span)?;
+        let (ty, kind) =
+            self.in_child_process(|child| child.actor_callback_body(&callback, span))?;
         self.spawn_body(callback, mode, options, span, ty, kind)
     }
 

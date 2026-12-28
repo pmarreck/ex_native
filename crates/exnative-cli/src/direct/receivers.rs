@@ -319,6 +319,14 @@ impl Flow {
                         3
                     ) | ("erlang", "make_fun" | "function_exported", 3)
                         | ("Elixir.Kernel", "function_exported?", 3)
+                        | (
+                            "Elixir.Code",
+                            "ensure_loaded"
+                                | "ensure_compiled"
+                                | "ensure_loaded?"
+                                | "ensure_compiled?",
+                            1
+                        )
                         | ("erlang", "spawn_opt", 4)
                         | ("erlang" | "Elixir.Process", "hibernate", 3)
                         | ("Elixir.Process", "spawn", 4)

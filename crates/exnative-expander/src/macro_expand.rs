@@ -12,7 +12,7 @@ use exnative_syntax::term::Term;
 use crate::at_macro::{self, At};
 use crate::dispatch::{self, Alias, Import};
 use crate::meta::{atom, line, list, triple};
-use crate::state::{Env, ExState};
+use crate::state::Env;
 use crate::{Expanded, lexical, macros, sha256, unsupported};
 use exnative_syntax::nfc;
 
@@ -22,27 +22,15 @@ pub(crate) use helpers::{code_string_to_quoted, is_body_macro, unwrap_kernel_def
 struct Expansion {
     env: Env,
     caller: Value,
-    visible_vars: Vec<(String, String)>,
     counters: std::cell::RefCell<Vec<Vec<i64>>>,
 }
 
-pub(crate) fn host(env: &Env, caller: &Value, state: Option<&ExState>) -> Rc<dyn Host> {
+pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
     let mut env = env.clone();
     env.macro_expand_depth += 1;
-    let visible_vars = state
-        .map(|s| {
-            s.read
-                .keys()
-                .filter_map(|(name, context)| {
-                    Some((name.clone(), context.strip_prefix(':')?.to_owned()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     Rc::new(Expansion {
         env,
         caller: caller.clone(),
-        visible_vars,
         counters: std::cell::RefCell::new(Vec::new()),
     })
 }
@@ -114,8 +102,7 @@ impl Host for Expansion {
             return Some(result);
         }
         if module == "Elixir.Macro.Env"
-            && let Some(result) =
-                helpers::macro_env_call(function, args, &self.caller, &self.env, &self.visible_vars)
+            && let Some(result) = helpers::macro_env_call(function, args, &self.caller, &self.env)
         {
             return Some(result);
         }
@@ -247,7 +234,7 @@ fn eval_string(source: &[u8], caller: &Env) -> Evaluated<Value> {
     // A larger map has hash order, which we cannot reproduce.
     let mut visible = Vec::new();
     for ((name, context), version) in state.read.into_iter().rev() {
-        if context != ":nil" {
+        if context.atom_name() != Some("nil") {
             continue;
         }
         let key = Value::atom(&name);
@@ -405,7 +392,7 @@ mod tests {
         let mut env = Env::new("nofile");
         let args = [Value::Int(1), Value::nil()];
         let call = |env: &Env, caller| {
-            host(env, &caller, None)
+            host(env, &caller)
                 .call("Elixir.Macro", "expand", &args)
                 .unwrap()
         };
@@ -445,7 +432,7 @@ mod tests {
             (Value::atom("line"), Value::Int(1)),
             (Value::atom("module"), Value::atom("Elixir.Other")),
         ]);
-        let h = host(&env, &base_caller, None);
+        let h = host(&env, &base_caller);
         assert!(matches!(
             h.call("Elixir.Macro", "expand", &[Value::Int(1), updated]),
             Some(Ok(Value::Int(1)))

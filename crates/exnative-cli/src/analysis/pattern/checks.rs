@@ -6,6 +6,7 @@ use crate::analysis::partial_arithmetic::ArithmeticFailure;
 
 pub enum MatchCheck {
     Predicate(TypedExpr),
+    AvailableModule(TypedExpr),
     BitExtent {
         value: TypedExpr,
         start: BitPosition,
@@ -75,6 +76,7 @@ impl MatchCheck {
     pub fn expressions(&self) -> impl Iterator<Item = &TypedExpr> {
         let (value, key) = match self {
             Self::Predicate(value)
+            | Self::AvailableModule(value)
             | Self::ListPrefix { value, .. }
             | Self::ListFields { value, .. }
             | Self::ConsFields { value, .. }

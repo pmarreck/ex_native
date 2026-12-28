@@ -50,6 +50,8 @@ expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.None
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.Pair
 expander/cases/enforce-keys.ex Elixir.ExpanderCase.EnforceKeys.User
 expander/cases/environment.ex Elixir.ExpanderCase.Environment
+expander/cases/environment.ex Elixir.ExpanderCase.EnvironmentMacro
+expander/cases/environment.ex Elixir.ExpanderCase.HygienicEnvironment
 expander/cases/environment.ex Elixir.ExpanderCase.OtherEnvironment
 expander/cases/exception.ex Elixir.ExpanderCase.FixedError
 expander/cases/exception.ex Elixir.ExpanderCase.LabelError

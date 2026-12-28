@@ -65,6 +65,47 @@ fn call_monitor_is_published_with_the_request() {
         gen_server::reply(&server, pid, reference, Packet::Reply(reference));
         assert!(matches!(pending.await.unwrap(), Call::Reply(())));
         assert!(!monitor_exists(reference));
+        // A matching reference with a layout the compiler missed must
+        // fail immediately, including for an infinite receive.
+        let mut unexpected = pin!(gen_server::call(
+            &caller,
+            Some(server.pid()),
+            None,
+            |pid, reference| Packet::Request(pid, reference, false),
+            CallProtocol {
+                down: |reference, _, _| Packet::Down(reference),
+                select: |message, reference| match message {
+                    Packet::Reply(id) if *id == reference => Some(Call::<(), _>::UnexpectedReply),
+                    _ => None,
+                },
+            }
+        ));
+        poll_fn(|cx| {
+            assert!(unexpected.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        let reference = server
+            .receive(Deadline::Infinite, |packet| match packet {
+                Packet::Request(_, reference, _) => Some(*reference),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        gen_server::reply(&server, caller.pid(), reference, Packet::Reply(reference));
+        poll_fn(|cx| {
+            let Poll::Ready(Err(error)) = unexpected.as_mut().poll(cx) else {
+                panic!("unknown reply did not fail immediately");
+            };
+            assert!(
+                error
+                    .to_string()
+                    .contains("unexpected GenServer reply layout")
+            );
+            Poll::Ready(())
+        })
+        .await;
+        assert!(!monitor_exists(reference));
         caller
             .system
             .tasks

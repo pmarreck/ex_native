@@ -75,6 +75,17 @@ pub struct Request {
     pub payload: crate::shapes::TypeKey,
 }
 
+// Literal local registrations can exclude unrelated servers. A PID,
+// directory, computed name or explicit Process.register/2 cannot.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::analysis) enum Address {
+    Anonymous,
+    Local(String),
+    Unknown,
+}
+
+pub(in crate::analysis) type Replies = BTreeMap<Request, BTreeMap<Address, CanonicalTypes>>;
+
 #[derive(Default)]
 pub struct ServerAnalysis {
     pub prior_failures: CanonicalTypes,
@@ -92,6 +103,8 @@ pub struct ServerAnalysis {
     pub observed_states: BTreeMap<FunctionId, Type>,
     pub prior_replies: CanonicalTypes,
     pub observed_replies: CanonicalTypes,
+    pub(in crate::analysis) prior_callback_replies: Replies,
+    pub(in crate::analysis) callback_replies: Replies,
     pub prior_continuations: BTreeMap<FunctionId, Type>,
     pub observed_continuations: BTreeMap<FunctionId, Type>,
 }
@@ -140,6 +153,23 @@ pub struct CallPlan {
 }
 
 impl Analyzer<'_> {
+    pub(in crate::analysis) fn reconcile_server_addresses(&mut self) {
+        // A process can acquire a name independently of its startup
+        // options. Withdraw name-based narrowing on the next pass.
+        if ["Process.register/2", "erlang.register/2"]
+            .iter()
+            .any(|adapter| self.reachability.adapters.contains_key(*adapter))
+        {
+            for replies in self.servers.callback_replies.values_mut() {
+                let mut all = CanonicalTypes::default();
+                for types in replies.values() {
+                    all.extend(types.iter());
+                }
+                *replies = BTreeMap::from([(Address::Unknown, all)]);
+            }
+        }
+    }
+
     pub(super) fn seed_server_state(&mut self, init: &FunctionId, state: Type) {
         let previous = self
             .servers
@@ -270,6 +300,14 @@ impl Analyzer<'_> {
                     .is_none_or(|known| known == tag)
                     && self.shapes.may_have_tuple_tag(result, member, tag)
             };
+            // A server may reply explicitly from this or a later
+            // callback. A three-element stop can follow GenServer.reply/2.
+            if callback.request.kind == RequestKind::Call
+                && ((matches!(fields.len(), 2 | 3) && tags("noreply"))
+                    || (fields.len() == 3 && tags("stop")))
+            {
+                replies.extend(self.servers.prior_replies.iter());
+            }
             if (matches!(fields.len(), 3 | 4) && tags("reply"))
                 || (fields.len() == 4 && tags("stop"))
             {
@@ -353,6 +391,24 @@ impl Analyzer<'_> {
                 if let Some(callback) = self.server_callback(&init, state, request, span)? {
                     self.server_reply_layouts(&callback, &mut replies);
                     self.server_call_reasons(&callback, &mut reasons);
+                }
+            }
+            // A waiting client or a shared helper can call a server
+            // started later in traversal order. Include every reply the
+            // destination may receive, even if another reply is known.
+            let started_here = matches!(destination.kind, ExprKind::Variable(id)
+                if self.stack.last().is_some_and(|frame| frame.started_servers.contains(&id)));
+            if !started_here && let Some(prior) = self.servers.prior_callback_replies.get(&request)
+            {
+                let destination = self.literal_module(&destination);
+                for (address, types) in prior {
+                    if destination.as_ref().is_none_or(|name| match address {
+                        Address::Local(local) => local == name,
+                        Address::Anonymous => false,
+                        Address::Unknown => true,
+                    }) {
+                        replies.extend(types.iter());
+                    }
                 }
             }
             if replies.is_empty() {

@@ -427,7 +427,9 @@ impl Analyzer<'_> {
             .is_some_and(|name| self.shapes.alternatives(&name.ty).len() > 1);
         if !mixed && multiple.is_none() {
             self.prepare_directory(api, &mut options)?;
-            return self.gen_server_start(module, argument, options, api, relation, span);
+            return self.in_child_process(|child| {
+                child.gen_server_start(module, argument, options, api, relation, span)
+            });
         };
         let Some(callback) = self.literal_module(&module) else {
             return Err(self.reject(

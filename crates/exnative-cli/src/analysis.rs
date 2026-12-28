@@ -57,6 +57,7 @@ mod calendar;
 mod gen_server;
 mod improper;
 mod inspection;
+mod literal;
 use improper::{extends_argument, extends_recursive_tail, widen_improper_return};
 mod io_scan;
 mod iodata;
@@ -643,6 +644,10 @@ pub enum Adapter {
     },
     FunctionMfa,
     FunctionExported,
+    EnsureModule {
+        api: &'static str,
+        predicate: bool,
+    },
     FunctionCapture {
         elixir: bool,
     },
@@ -1654,6 +1659,22 @@ impl Adapter {
             ("Function", "identity", 1) => Some(Self::FunctionIdentity),
             ("Function", "info", 2) => Some(Self::FunctionInfo { elixir: true }),
             ("erlang", "fun_info_mfa", 1) => Some(Self::FunctionMfa),
+            ("Code", "ensure_loaded", 1) => Some(Self::EnsureModule {
+                api: "Code.ensure_loaded/1",
+                predicate: false,
+            }),
+            ("Code", "ensure_compiled", 1) => Some(Self::EnsureModule {
+                api: "Code.ensure_compiled/1",
+                predicate: false,
+            }),
+            ("Code", "ensure_loaded?", 1) => Some(Self::EnsureModule {
+                api: "Code.ensure_loaded?/1",
+                predicate: true,
+            }),
+            ("Code", "ensure_compiled?", 1) => Some(Self::EnsureModule {
+                api: "Code.ensure_compiled?/1",
+                predicate: true,
+            }),
             ("erlang", "function_exported", 3) | ("Kernel", "function_exported?", 3) => {
                 Some(Self::FunctionExported)
             }
@@ -2323,6 +2344,7 @@ impl Adapter {
             Self::FunctionInfo { elixir: true } => "Function.info/2",
             Self::FunctionMfa => "erlang.fun_info_mfa/1",
             Self::FunctionExported => "erlang.function_exported/3",
+            Self::EnsureModule { api, .. } => api,
             Self::FunctionCapture { elixir: false } => "erlang.make_fun/3",
             Self::FunctionCapture { elixir: true } => "Function.capture/3",
             Self::HasFunctionArity => "Kernel.is_function/2",
@@ -2924,6 +2946,7 @@ impl Adapter {
             Self::MessageException(_) | Self::NormalizeRaise | Self::UnicodeConversionException => {
                 "typed-struct"
             }
+            Self::EnsureModule { .. } => "module-availability",
             Self::FunctionInfo { .. } | Self::FunctionMfa | Self::FunctionExported => {
                 "function-introspection"
             }
@@ -6092,11 +6115,20 @@ pub fn analyze(
         .as_ref()
         .map(|loader| FunctionId::new(loader, "load", 0));
     let application_lifecycle = analyzer.application_lifecycle_specs();
+    let undefined_exports = undefined::exports(&analyzer);
+    if undefined_exports.is_some() {
+        analyzer
+            .release_modules
+            .get_or_init(|| runtime_code::release_modules(project));
+    }
     let mut program = Program {
         static_atoms: project.static_atoms.clone(),
-        available_modules: project.available_modules.clone(),
+        available_modules: analyzer
+            .release_modules
+            .take()
+            .unwrap_or_else(|| project.available_modules.clone()),
         frame_applications: source_stack::frame_applications(project, &analyzer),
-        undefined_exports: undefined::exports(&analyzer),
+        undefined_exports,
         frontend_directory: project.frontend_directory.clone(),
         target,
         entry,
@@ -6333,6 +6365,7 @@ fn lower_functions<'a>(
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
     let mut server_states = BTreeMap::new();
     let mut server_replies = CanonicalTypes::default();
+    let mut callback_replies = BTreeMap::new();
     let mut server_failures = CanonicalTypes::default();
     let mut startup_failures = BTreeMap::new();
     let mut recursive_calls = BTreeSet::new();
@@ -6356,6 +6389,8 @@ fn lower_functions<'a>(
         shapes.clear_recursive_maps();
         let mut analyzer = Analyzer {
             target,
+            startup_child: false,
+            release_modules: std::cell::OnceCell::new(),
             definitions,
             actor_tuple_tags: Rc::clone(&actor_tuple_tags),
             project,
@@ -6388,6 +6423,7 @@ fn lower_functions<'a>(
                 previous: server_requests.clone(),
                 previous_states: server_states.clone(),
                 prior_replies: server_replies.clone(),
+                prior_callback_replies: callback_replies.clone(),
                 prior_failures: server_failures.clone(),
                 prior_startup_failures: startup_failures.clone(),
                 recursive_calls: recursive_calls.clone(),
@@ -6420,14 +6456,31 @@ fn lower_functions<'a>(
             catches = catch::Recursion::default();
             continue;
         }
-        analyzer.visit(entry, &[], span)?;
-        // config/runtime.exs runs before the entry.
+        // Reserve the entry's normal instance before a callback can
+        // specialize it for startup. Analyze callbacks first so clients
+        // see the initial states of servers started during module load,
+        // including on the first pass through a typed expression.
+        if !project.on_load.is_empty() {
+            analyzer.instance_id(
+                entry,
+                &(
+                    vec![],
+                    vec![],
+                    Default::default(),
+                    Default::default(),
+                    project.startup_phase(entry),
+                ),
+            );
+        }
         let mut roots = vec![entry.clone()];
         for module in &project.on_load {
             let hook = FunctionId::new(module, crate::wire::LOAD_CHECK, 0);
             analyzer.visit(&hook, &[], span)?;
             roots.push(hook);
         }
+        analyzer.visit(entry, &[], span)?;
+        // config/runtime.exs runs before the entry. Its assignments are
+        // combined with application writes during environment refinement.
         if let Some(loader) = &project.runtime_loader {
             let loader = FunctionId::new(loader, "load", 0);
             analyzer.visit(&loader, &[], span)?;
@@ -6437,6 +6490,7 @@ fn lower_functions<'a>(
         let provisional = std::mem::take(&mut analyzer.catches.provisional);
         catches = std::mem::take(&mut analyzer.catches);
         analyzer.retain_reached_functions(&roots);
+        analyzer.reconcile_server_addresses();
         // All observations come from the same lowered program. Advance the
         // approximations together before rebuilding their consumers.
         let mut unstable = None;
@@ -6451,6 +6505,7 @@ fn lower_functions<'a>(
             || analyzer.servers.observed != server_requests
             || !canonical::stable(&server_states, &analyzer.servers.observed_states)
             || analyzer.servers.observed_replies != server_replies
+            || analyzer.servers.callback_replies != callback_replies
             || !canonical::stable(
                 &server_continuations,
                 &analyzer.servers.observed_continuations,
@@ -6782,6 +6837,7 @@ fn lower_functions<'a>(
                     server_requests = analyzer.servers.observed;
                     server_states = analyzer.servers.observed_states;
                     server_replies = analyzer.servers.observed_replies;
+                    callback_replies = analyzer.servers.callback_replies;
                     server_continuations = analyzer.servers.observed_continuations;
                 }
                 shapes = analyzer.shapes;
@@ -6897,6 +6953,7 @@ struct RecursiveMapReturn {
 }
 
 struct CallFrame {
+    started_servers: BTreeSet<u32>,
     source: FunctionId,
     instance: FunctionId,
     /// The call that entered this function.
@@ -6923,28 +6980,48 @@ struct Callable {
     literal_captures: BTreeMap<usize, String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum StartupPhase {
+    ModuleLoad,
+    Configuration,
+    Overlapping,
+    Running,
+}
+
 /// Argument layouts, literal selectors, configuration reads, Registry result
-/// types and whether execution precedes the runtime configuration writes.
+/// types and which settings are visible at this point in startup.
 /// A literal can specialize an instance without being a module receiver.
 type InstanceKey = (
     Vec<TypeKey>,
     Vec<(usize, String)>,
     app_env::ReadParameters,
     BTreeMap<u32, Option<TypeKey>>,
-    bool,
+    StartupPhase,
 );
 
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
 
 impl crate::wire::Project {
+    fn startup_phase(&self, root: &FunctionId) -> StartupPhase {
+        if root.name == crate::wire::LOAD_CHECK && self.on_load.contains(&root.module) {
+            StartupPhase::ModuleLoad
+        } else if root.name == "load" && Some(&root.module) == self.runtime_loader.as_ref() {
+            StartupPhase::Configuration
+        } else {
+            StartupPhase::Running
+        }
+    }
+
+    #[cfg(feature = "independent")]
     fn startup_function(&self, root: &FunctionId) -> bool {
-        (root.name == "load" && Some(&root.module) == self.runtime_loader.as_ref())
-            || (root.name == crate::wire::LOAD_CHECK && self.on_load.contains(&root.module))
+        self.startup_phase(root) != StartupPhase::Running
     }
 }
 
 struct Analyzer<'a> {
     target: Target,
+    startup_child: bool,
+    release_modules: std::cell::OnceCell<Vec<String>>,
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     actor_tuple_tags: Rc<BTreeMap<usize, BTreeSet<String>>>,
     project: &'a Project,
@@ -7189,6 +7266,17 @@ impl Analyzer<'_> {
                 {
                     return address;
                 }
+                // A load callback can select a module from keyword options
+                // after merging them in a helper. Preserve the finite module
+                // choices in that instance's key across helper boundaries.
+                if self.stack.first().is_some_and(|frame| frame.source.name == crate::wire::LOAD_CHECK)
+                    && let Some(item) = self.shapes.list_element(argument.ty).flatten()
+                    && self.shapes.alternatives(&item).iter().any(|&entry|
+                        matches!(self.shapes.get(entry), Some(Shape::Tuple(pair))
+                            if matches!(pair.as_slice(), [Type::Atom(_), value] if self.shapes.exact_atoms(*value).is_some())))
+                {
+                    return argument.ty;
+                }
                 self.call_parameter(id, argument.ty)
             })
             .collect();
@@ -7234,7 +7322,11 @@ impl Analyzer<'_> {
             literals.clone(),
             read_parameters.clone(),
             projections.clone(),
-            self.project.startup_function(root),
+            if self.startup_child {
+                StartupPhase::Overlapping
+            } else {
+                self.project.startup_phase(root)
+            },
         );
         let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {
@@ -7380,6 +7472,7 @@ impl Analyzer<'_> {
             None => BTreeMap::new(),
         };
         self.stack.push(CallFrame {
+            started_servers: BTreeSet::new(),
             exports: BTreeSet::new(),
             impossible: BTreeSet::new(),
             read_parameters,
@@ -12083,6 +12176,10 @@ impl Analyzer<'_> {
             Adapter::FunctionExported => {
                 return self.lower_function_exported(args.collect(), span);
             }
+            Adapter::EnsureModule { api, predicate } => {
+                let module = args.next().expect("resolved Code module query arity");
+                return self.ensure_module(module, api, predicate, span);
+            }
             Adapter::CalendarCallback(callback) => {
                 return self.lower_calendar_callback(callback, args.collect(), span);
             }
@@ -12616,16 +12713,18 @@ impl Analyzer<'_> {
                 let first = args.next().expect("supervisor module or children");
                 let second = args.next().expect("supervisor argument or options");
                 if otp || three || first.ty.is_atom() {
-                    return self.module_supervisor_start(
-                        first,
-                        second,
-                        args.next(),
-                        name,
-                        adapter.name(),
-                        span,
-                    );
+                    return self.in_child_process(|child| {
+                        child.module_supervisor_start(
+                            first,
+                            second,
+                            args.next(),
+                            name,
+                            adapter.name(),
+                            span,
+                        )
+                    });
                 }
-                return self.supervisor_start(first, second);
+                return self.in_child_process(|child| child.supervisor_start(first, second));
             }
             Adapter::GenServer(op) => return op.lower(self, args, span),
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
@@ -14924,7 +15023,22 @@ impl Analyzer<'_> {
             .list_domain(list.ty)
             .ok_or_else(|| self.invalid_keyword_list(&list.span))?;
         let mut possible = None;
-        let mut values = vec![default.as_ref().map_or(Type::ATOM, |value| value.ty)];
+        // During module validation a missing adapter is exactly nil.
+        // Elsewhere a runtime write can still supply the field and the
+        // configured-receiver pass needs the unbounded atom until it
+        // can prove which modules the key can name.
+        let fallback = if let Some(value) = &default {
+            value.ty
+        } else if !self.startup_child
+            && self.stack.first().is_some_and(|frame| {
+                self.project.startup_phase(&frame.source) == StartupPhase::ModuleLoad
+            })
+        {
+            self.shapes.atom("nil")
+        } else {
+            Type::ATOM
+        };
+        let mut values = vec![fallback];
         if let Some(element) = element {
             let entries = self.shapes.alternatives(&element);
             if self.shapes.has_tuple_tags(element)

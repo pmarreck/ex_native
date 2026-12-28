@@ -172,6 +172,7 @@ where
 
 pub enum Call<V, R> {
     Reply(V),
+    UnexpectedReply,
     Exit(R),
     Timeout,
     CallingSelf,
@@ -214,7 +215,14 @@ where
         .await;
     caller.demonitor(reference);
     caller.flush_monitor(|message| (protocol.select)(message, reference).is_some());
-    Ok(outcome.unwrap_or(Call::Timeout))
+    match outcome {
+        Some(Call::UnexpectedReply) => Err(unexpected_reply()),
+        other => Ok(other.unwrap_or(Call::Timeout)),
+    }
+}
+
+fn unexpected_reply() -> io::Error {
+    io::Error::other("ExNative compiler error: unexpected GenServer reply layout")
 }
 
 pub fn reply<M, R: ExitReason, D: Default>(
@@ -391,8 +399,10 @@ pub async fn multi_call<M: Clone, V, R: ExitReason, D: Default>(
         let Some((index, reference, response)) = outcome else { break };
         pending.remove(&reference.reference_identity());
         caller.demonitor(reference);
-        if let Call::Reply(value) = response {
-            slots[index].1 = Some(value);
+        match response {
+            Call::Reply(value) => slots[index].1 = Some(value),
+            Call::UnexpectedReply => failed = Some(unexpected_reply()),
+            _ => {}
         }
     }
     // A partial dispatch and a timeout both revoke outstanding requests

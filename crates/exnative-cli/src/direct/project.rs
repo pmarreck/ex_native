@@ -25,6 +25,25 @@ use std::{
 
 const DEFAULT_CONFIG: &str = "config/config.exs";
 
+fn release_apps(root: &str, specs: &[ApplicationSpec]) -> BTreeSet<String> {
+    let apps: BTreeMap<_, _> = specs.iter().map(|spec| (spec.app.as_str(), spec)).collect();
+    let mut pending = vec![root];
+    let mut runtime = BTreeSet::new();
+    while let Some(app) = pending.pop() {
+        if runtime.insert(app.to_owned())
+            && let Some(spec) = apps.get(app)
+        {
+            pending.extend(
+                spec.dependencies
+                    .iter()
+                    .chain(&spec.included)
+                    .map(String::as_str),
+            );
+        }
+    }
+    runtime
+}
+
 struct Unit {
     app: String,
     file: String,
@@ -432,6 +451,7 @@ pub(super) fn compile(
         expanded.push(result);
     }
     let mut flow = receivers::Flow::default();
+    let runtime_apps = release_apps(&root, &graph.specs);
     for (unit, result) in graph.units.iter().zip(expanded) {
         flow.enter(out.references.len(), &unit.forms);
         let mut refs = Lowering {
@@ -455,7 +475,9 @@ pub(super) fn compile(
             }
         }
         out.project.static_atoms.extend(file.project.static_atoms);
-        out.project.on_load.extend(file.project.on_load);
+        if runtime_apps.contains(&unit.app) {
+            out.project.on_load.extend(file.project.on_load);
+        }
         out.functions.extend(file.functions);
         out.warnings.extend(file.warnings);
         out.references.extend(file.references);
@@ -469,6 +491,7 @@ pub(super) fn compile(
     out.project.applications = graph.specs.iter().map(|spec| spec.app.clone()).collect();
     out.project.applications.sort();
     out.project.application_specs = graph.specs;
+    out.project.release_apps = Some(runtime_apps);
     Ok(out)
 }
 

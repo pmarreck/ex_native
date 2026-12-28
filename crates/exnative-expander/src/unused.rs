@@ -277,7 +277,10 @@ mod tests {
         let e = Env::new("t.ex");
         let mut s = ExState::new();
         for version in 0..count {
-            let var = (format!("v{version:02}"), "nil".to_owned());
+            let var = (
+                format!("v{version:02}"),
+                crate::meta::VarContext::Atom("nil".into()),
+            );
             let meta = at(1, 1 + 4 * version);
             var_unused(
                 &var,
@@ -317,7 +320,10 @@ mod tests {
         let mut s = ExState::new();
         let nil = Term::atom("nil");
         var_unused(
-            &("name".to_owned(), "nil".to_owned()),
+            &(
+                "name".to_owned(),
+                crate::meta::VarContext::Atom("nil".into()),
+            ),
             &at(3, 7),
             &nil,
             0,
@@ -331,7 +337,10 @@ mod tests {
         let e = Env::new("t.ex");
         let mut s = ExState::new();
         var_unused(
-            &("nāme".to_owned(), "nil".to_owned()),
+            &(
+                "nāme".to_owned(),
+                crate::meta::VarContext::Atom("nil".into()),
+            ),
             &at(3, 7),
             &nil,
             0,

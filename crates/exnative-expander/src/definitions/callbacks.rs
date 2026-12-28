@@ -59,7 +59,7 @@ impl Callback {
             })?,
             None => Value::nil(),
         };
-        let env_val = macros::caller(head_meta, e, None);
+        let env_val = macros::caller(head_meta, e, None)?;
         let program = e
             .library
             .program()
@@ -141,7 +141,7 @@ impl Callback {
         if !macros::defines_macro(&payload, &self.name, 1) {
             return unsupported("a non-macro @before_compile callback");
         }
-        let Some(env) = macros::caller(at, e, None).to_term() else {
+        let Some(env) = macros::caller(at, e, None)?.to_term() else {
             return unsupported("an unrepresentable @before_compile environment");
         };
         e.tracker

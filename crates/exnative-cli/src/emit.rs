@@ -1406,7 +1406,42 @@ pub fn package(
     }
     if runtime_errors {
         emit_error_runtime(&mut rust, representation, unicode_atom_inspection);
-        emit_undefined_function_message(&mut rust, program, undefined_function);
+    }
+    let probes = program
+        .reachability
+        .capabilities
+        .contains_key("module-availability");
+    if runtime_errors || probes {
+        let modules: &[String] = if undefined_function || probes {
+            &program.available_modules
+        } else {
+            &[]
+        };
+        // A static slice of string slices needs a pointer relocation for
+        // every module, even on paths that never ask about a module.
+        // Use byte ranges into one string so startup cost stays constant.
+        let mut names = String::new();
+        let mut ranges = Vec::with_capacity(modules.len());
+        for name in modules {
+            let start = names.len();
+            names.push_str(name);
+            ranges.push((start, names.len()));
+        }
+        writeln!(rust, "const MODULE_NAMES: &str = {names:?};").unwrap();
+        writeln!(
+            rust,
+            "const MODULE_RANGES: &[(usize, usize)] = &{ranges:?};"
+        )
+        .unwrap();
+        rust.push_str(
+            r#"fn module_available(module: &str) -> bool {
+    MODULE_RANGES.binary_search_by(|&(start, end)| MODULE_NAMES[start..end].cmp(module)).is_ok()
+}
+"#,
+        );
+    }
+    if runtime_errors {
+        emit_undefined_function_message(&mut rust, program);
         // A root-only entry retains its error values on the caller thread.
         let send = if actor_context { "+ Send" } else { "" };
         rust.push_str(&include_str!("runtime/exception_report.rs").replace("/*exn:send*/", send));
@@ -12939,15 +12974,8 @@ fn missing_key_error(
 
 /// The UndefinedFunctionError message, which says whether the missing
 /// function's module is available. A module counts as available when a BEAM
-/// node running the project could load it; the table lists those modules only
-/// when the program can raise the error.
-fn emit_undefined_function_message(rust: &mut String, program: &Program, needed: bool) {
-    let modules: &[String] = if needed {
-        &program.available_modules
-    } else {
-        &[]
-    };
-    writeln!(rust, "const AVAILABLE_MODULES: &[&str] = &{modules:?};").unwrap();
+/// node running the project could load it. Share that inventory with Code.
+fn emit_undefined_function_message(rust: &mut String, program: &Program) {
     let exports = program.undefined_exports.as_deref().unwrap_or_default();
     writeln!(
         rust,
@@ -12963,7 +12991,7 @@ fn emit_undefined_function_message(rust: &mut String, program: &Program, needed:
         "nil" if function == "nil" || arity == "nil" => "undefined function".into(),
         "nil" if module == "nil" => format!("function {formatted} is undefined"),
         "undefined local" if module == "nil" => return format!("function {function}/{arity} is undefined (there is no such import)"),
-        "nil" if AVAILABLE_MODULES.binary_search(&module).is_ok() => return private(),
+        "nil" if module_available(module) => return private(),
         "function not exported" => return private(),
         "nil" | "module could not be loaded" => format!("function {formatted} is undefined (module {} is not available)", inspect_atom(module)),
         reason => format!("function {formatted} is undefined ({reason})"),

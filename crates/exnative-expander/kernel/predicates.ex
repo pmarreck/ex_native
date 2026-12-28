@@ -79,12 +79,12 @@ defmacro binding(), do: bindings(__CALLER__, nil)
 defmacro binding(context), do: bindings(__CALLER__, context)
 
 defp bindings(env, requested) do
-  keys = :maps.get(:exnative_visible_variables, env)
+  keys = Macro.Env.vars(env)
   read_bindings(keys, requested, context(env))
 end
 
 defp read_bindings([], _requested, _position), do: []
-defp read_bindings([{name, requested} | rest], requested, position) do
+defp read_bindings([{name, requested} | rest], requested, position) when :erlang.is_atom(requested) do
   variable = {name, [generated: true], requested}
   reference = case position do
     :match -> {:^, [], [variable]}

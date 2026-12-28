@@ -294,6 +294,28 @@ if [[ $mode == rust ]]; then capture_parser_source ansi ansi.ex; fi
 compare_program ansi.ex AnsiSequences.main sequences
 test "$(grep -c '^:function_clause$' "$out/sequences")" = 6
 
+for target in native actor; do
+  query="$sources/project/module-queries.ex"
+  compare_program "$query" ModuleQueries.main "queries-$target" "$target"
+  if [[ $mode == rust ]]; then
+    # Neither a negative test nor a different signature or branch gives
+    # permission to call the callback on this receiver.
+    for change in \
+      's/true <- function_exported?/false <- function_exported?/' \
+      's/false -> :skipped/false -> adapter.validate_dependency()/' \
+      's/:validate_dependency, 0/:other, 0/' \
+      's/:validate_dependency, 0/:validate_dependency, 1/'; do
+      # parser corpus: captured module-queries
+      sed "$change" "$query" >unchecked.ex
+      capture_parser_source module-queries unchecked.ex
+      rc=0
+      exn check unchecked.ex "--$target" --entry ModuleQueries.main/0 >stdout 2>stderr || rc=$?
+      test "$rc" = 1
+      grep -F 'call to validate_dependency/0 needs a statically resolved module' stderr
+    done
+  fi
+done
+
 compare_program "$sources/project/logger-formatter-default-construction/fixture.ex" \
   NativeLoggerDefaultFormatter.main defaults
 compare_program "$sources/project/logger-template-rendering/fixture.ex" \

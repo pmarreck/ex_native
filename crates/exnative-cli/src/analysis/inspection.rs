@@ -236,7 +236,8 @@ impl Analyzer<'_> {
         label: &TypedExpr,
         rendered: TypedExpr,
     ) -> Result<TypedExpr, Diagnostic> {
-        let label = options::copy_option_literal(label).expect("inspection label is a literal");
+        let label =
+            super::literal::copy_option_literal(label).expect("inspection label is a literal");
         let span = label.span.clone();
         let (ty, kind) = if self.shapes.is_list_domain(label.ty) {
             (label.ty, label.kind)

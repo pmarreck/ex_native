@@ -83,8 +83,9 @@ fn expand_local_call_inner(
     }
     if args.len() == 1
         && let Some(kind) = meta::get(meta, "ambiguous_op")
+        && let Some(context) = meta::atom(kind)
         && s.read
-            .contains_key(&(name.to_owned(), exnative_syntax::diff::elixir_like(kind)))
+            .contains_key(&(name.to_owned(), meta::VarContext::Atom(context.into())))
     {
         let message = quoted::to_string(&args[0]).map(|arg| {
             format!(

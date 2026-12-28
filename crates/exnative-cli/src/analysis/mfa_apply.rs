@@ -349,8 +349,12 @@ impl Analyzer<'_> {
             candidates.push(("erlang".into(), bif));
         }
         self.configured_receiver(&module, &candidates)?;
+        // Use the same receiver domain as function_exported/3. A caller
+        // with an identically named callback need not become recursive
+        // just because a different module implements that callback.
         let candidates = candidates
             .into_iter()
+            .filter(|(atom, _)| self.shapes.can_be_atom(module.ty, atom))
             .map(|(atom, target)| {
                 let adapter = self.resolve_call(&target, true, span)?;
                 Ok((atom, target, adapter))

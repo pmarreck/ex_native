@@ -28,7 +28,7 @@ use crate::warnings::Warnings;
 use crate::{Diagnostic, Expanded, unsupported};
 
 /// A variable: its name and its context (`meta::var_context`).
-pub type Var = (String, String);
+pub type Var = (String, crate::meta::VarContext);
 
 /// Variables and the version each was last given.
 pub type Vars = BTreeMap<Var, i64>;
@@ -382,7 +382,7 @@ mod tests {
     use super::*;
 
     fn var(name: &str) -> Var {
-        (name.to_owned(), "nil".to_owned())
+        (name.to_owned(), crate::meta::VarContext::Atom("nil".into()))
     }
 
     #[test]

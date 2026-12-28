@@ -1,5 +1,5 @@
 fn missing_module_hint(module: &str, function: &str, arity: usize) -> Option<String> {
-    if AVAILABLE_MODULES.binary_search(&module).is_ok() {
+    if module_available(module) {
         return None;
     }
     // The inventory is sorted by the original atom and contains public

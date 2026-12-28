@@ -69,13 +69,16 @@ impl Analyzer<'_> {
         plan: &super::GenServerStartPlan,
         replies: &mut Vec<(RequestKind, Type)>,
     ) {
-        if !self.servers.raw_calls.is_empty() {
-            for callback in &plan.callbacks {
-                if self.servers.raw_calls.contains(&callback.request) {
-                    let mut results = Vec::new();
-                    self.server_reply_layouts(callback, &mut results);
-                    replies.extend(results.into_iter().map(|ty| (callback.request.kind, ty)));
-                }
+        // Every reachable reply needs a wire representation. A client
+        // analyzed before this server's start may only know the layouts
+        // returned by earlier servers.
+        for callback in &plan.callbacks {
+            if callback.request.kind == RequestKind::Call
+                || self.servers.raw_calls.contains(&callback.request)
+            {
+                let mut results = Vec::new();
+                self.server_reply_layouts(callback, &mut results);
+                replies.extend(results.into_iter().map(|ty| (callback.request.kind, ty)));
             }
         }
     }

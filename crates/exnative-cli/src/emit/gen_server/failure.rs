@@ -119,5 +119,5 @@ pub(super) fn emit(
         missing
     };
     let self_call = atom("\"calling_self\"");
-    write!(rust, "let _calling_self = matches!(&_failed, gen_server::Call::CallingSelf); let _reason = match _failed {{ gen_server::Call::Exit(reason) => {reported}, gen_server::Call::InvalidTimeout => Err(RuntimeError::InvalidTimeout)?, gen_server::Call::Timeout => {timed_out}, gen_server::Call::Missing => {missing}, gen_server::Call::CallingSelf => {self_call}, gen_server::Call::Reply(_) => unreachable!() }}; let _server_failure = {exit}; ").unwrap();
+    write!(rust, "let _calling_self = matches!(&_failed, gen_server::Call::CallingSelf); let _reason = match _failed {{ gen_server::Call::Exit(reason) => {reported}, gen_server::Call::InvalidTimeout => Err(RuntimeError::InvalidTimeout)?, gen_server::Call::Timeout => {timed_out}, gen_server::Call::Missing => {missing}, gen_server::Call::CallingSelf => {self_call}, gen_server::Call::Reply(_) | gen_server::Call::UnexpectedReply => unreachable!() }}; let _server_failure = {exit}; ").unwrap();
 }

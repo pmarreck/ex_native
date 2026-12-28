@@ -210,7 +210,34 @@ impl Analyzer<'_> {
                 let fields = plan.bindings.iter().map(|(version, (subject, _))| {
                     (*version, subject.index, subject.steps.as_slice())
                 });
-                self.with_pair_fields(
+                // A successful literal true match licenses the same
+                // receiver, function and arity for the remaining steps.
+                // Restore the previous facts before this generator's
+                // failure arm, including when lowering returns an error.
+                let granted = super::export_capture::checked(rhs, &value).filter(|proof| {
+                    super::pattern_atom(pattern) == Some("true")
+                        && self
+                            .stack
+                            .last_mut()
+                            .is_some_and(|frame| frame.exports.insert(proof.clone()))
+                });
+                // A PID bound directly by a successful start cannot be
+                // one of the servers started later in the continuation.
+                let started = if matches!(value.kind, ExprKind::GenServerStart(_))
+                    && let crate::wire::PatternNode::Tuple { items } = &pattern.node
+                    && let [tag, pid] = items.as_slice()
+                    && super::pattern_atom(tag) == Some("ok")
+                    && let crate::wire::PatternNode::Variable { version: Some(id) } = pid.node
+                    && self
+                        .stack
+                        .last_mut()
+                        .is_some_and(|frame| frame.started_servers.insert(id))
+                {
+                    Some(id)
+                } else {
+                    None
+                };
+                let continuation = self.with_pair_fields(
                     fields,
                     &plan.checks,
                     &value,
@@ -227,7 +254,22 @@ impl Analyzer<'_> {
                             })
                         })
                     },
-                )?
+                );
+                if let Some(id) = started {
+                    self.stack
+                        .last_mut()
+                        .expect("active function")
+                        .started_servers
+                        .remove(&id);
+                }
+                if let Some(proof) = granted {
+                    self.stack
+                        .last_mut()
+                        .expect("active function")
+                        .exports
+                        .remove(&proof);
+                }
+                continuation?
             };
             clauses.push(plan.clause(guards, next));
         } else {

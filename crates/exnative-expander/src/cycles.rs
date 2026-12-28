@@ -154,7 +154,9 @@ fn recursive(
     vars.sort();
     // `meta::var_context` writes the context of a variable no macro
     // defined as `:nil`.
-    if vars.iter().any(|(_, context)| context != ":nil") {
+    if vars.iter().any(
+        |(_, context)| !matches!(context, crate::meta::VarContext::Atom(name) if name == "nil"),
+    ) {
         return unsupported("a cycle of variables a macro defined");
     }
     let names: Vec<String> = vars.iter().map(|(name, _)| format!("\"{name}\"")).collect();
@@ -173,7 +175,7 @@ mod tests {
     use super::*;
 
     fn var(name: &str) -> Var {
-        (name.to_owned(), ":nil".to_owned())
+        (name.to_owned(), crate::meta::VarContext::Atom("nil".into()))
     }
 
     fn write(names: &[&str]) -> Vars {

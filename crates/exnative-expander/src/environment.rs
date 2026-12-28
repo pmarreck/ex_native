@@ -28,16 +28,23 @@ fn imports(entries: &Imports) -> Term {
     )
 }
 
-fn vars(s: &ExState) -> Expanded<Term> {
+pub(super) fn variable_keys(s: &ExState) -> Expanded<Vec<(Term, i64)>> {
     let mut pairs = Vec::new();
     for ((name, context), version) in &s.read {
-        let Some(context) = context.strip_prefix(':') else {
-            return unsupported("a hygienic counter in __ENV__.versioned_vars");
+        let context = match context {
+            meta::VarContext::Counter(n) => Term::int(*n),
+            meta::VarContext::Atom(name) => Term::atom(name),
+            meta::VarContext::ModuleCounter(module, n) => {
+                Term::tuple(vec![Term::atom(module), Term::int(*n)])
+            }
+            meta::VarContext::Other(_) => {
+                return unsupported("unknown context in __ENV__.versioned_vars");
+            }
         };
-        let key = Term::tuple(vec![Term::atom(name), Term::atom(context)]);
-        pairs.push(Term::tuple(vec![key, Term::int(*version)]));
+        let key = Term::tuple(vec![Term::atom(name), context]);
+        pairs.push((key, *version));
     }
-    Ok(map(pairs))
+    Ok(pairs)
 }
 
 fn map(pairs: Vec<Term>) -> Term {
@@ -84,7 +91,10 @@ pub(crate) fn field(name: &str, meta: &Term, s: &ExState, e: &Env) -> Expanded<T
         "macros" => imports(&e.macros),
         "module" => Term::atom(e.module.as_deref().unwrap_or("nil")),
         "requires" => modules(&e.requires),
-        "versioned_vars" => vars(s)?,
+        "versioned_vars" => map(variable_keys(s)?
+            .into_iter()
+            .map(|(key, version)| Term::tuple(vec![key, Term::int(version)]))
+            .collect()),
         _ => return unsupported(format!("unknown __ENV__ field {name}")),
     })
 }

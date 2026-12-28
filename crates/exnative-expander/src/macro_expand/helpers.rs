@@ -215,7 +215,6 @@ pub(super) fn macro_env_call(
     args: &[Value],
     expected_caller: &Value,
     base: &Env,
-    visible_vars: &[(String, String)],
 ) -> Option<exnative_eval::Evaluated<Value>> {
     match (function, args) {
         ("in_guard?", [Value::Map(env)]) => {
@@ -230,20 +229,19 @@ pub(super) fn macro_env_call(
                 matches!(context, Value::Atom(name) if name == "match"),
             )))
         }
-        ("has_var?", [caller, Value::Tuple(pair)]) if pair.len() == 2 => {
+        ("has_var?", [caller @ Value::Map(env), key @ Value::Tuple(pair)]) if pair.len() == 2 => {
             let _ = caller_env(caller, expected_caller, base)?;
-            let (Value::Atom(name), Value::Atom(ctx)) = (&pair[0], &pair[1]) else {
-                return Some(Ok(Value::boolean(false)));
+            let Value::Map(vars) = get(env, &Value::atom("versioned_vars"))? else {
+                return None;
             };
-            let found = visible_vars.iter().any(|(v, c)| v == name && c == ctx);
-            Some(Ok(Value::boolean(found)))
+            Some(Ok(Value::boolean(get(vars, key).is_some())))
         }
-        ("vars", [caller]) => {
+        ("vars", [caller @ Value::Map(env)]) => {
             let _ = caller_env(caller, expected_caller, base)?;
-            let entries = visible_vars
-                .iter()
-                .map(|(v, c)| Value::tuple(vec![Value::atom(v), Value::atom(c)]))
-                .collect();
+            let Value::Map(vars) = get(env, &Value::atom("versioned_vars"))? else {
+                return None;
+            };
+            let entries = vars.iter().map(|(key, _)| key.clone()).collect();
             Some(Ok(Value::list(entries)))
         }
         ("required?", [caller, Value::Atom(module)]) => {

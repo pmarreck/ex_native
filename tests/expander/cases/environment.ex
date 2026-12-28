@@ -17,3 +17,25 @@ end
 defmodule ExpanderCase.OtherEnvironment do
   def modules, do: __ENV__.context_modules
 end
+
+defmodule ExpanderCase.EnvironmentMacro do
+  defmacro caller_snapshot do
+    keys = Macro.Env.vars(__CALLER__)
+    found = Enum.all?(keys, fn key -> Macro.Env.has_var?(__CALLER__, key) end)
+    Macro.escape({keys, found, __CALLER__.versioned_vars})
+  end
+
+  defmacro snapshot do
+    quote do
+      tmp = 12
+      {tmp, __ENV__.versioned_vars, ExpanderCase.EnvironmentMacro.caller_snapshot(), binding()}
+    end
+  end
+end
+
+defmodule ExpanderCase.HygienicEnvironment do
+  require ExpanderCase.EnvironmentMacro
+  def run(tmp) do
+    {tmp, ExpanderCase.EnvironmentMacro.snapshot(), ExpanderCase.EnvironmentMacro.snapshot()}
+  end
+end

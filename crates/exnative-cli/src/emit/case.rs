@@ -1470,6 +1470,11 @@ fn emit_match_check<'a>(
     representation: Representation<'_>,
 ) {
     match check {
+        MatchCheck::AvailableModule(value) => {
+            rust.push_str("module_available(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push(')');
+        }
         MatchCheck::Predicate(check) => {
             rust.push('(');
             expression(check, indices, rust, line, mappings, representation);

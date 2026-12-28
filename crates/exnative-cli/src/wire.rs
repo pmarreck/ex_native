@@ -97,6 +97,10 @@ pub struct Project {
     pub runtime_settings: Option<std::collections::BTreeSet<(String, String)>>,
     #[cfg(feature = "independent")]
     pub standalone: bool,
+    /// Runtime dependencies of the Mix root. Build tools remain available
+    /// during expansion but are absent from the embedded release.
+    #[cfg(feature = "independent")]
+    pub release_apps: Option<std::collections::BTreeSet<String>>,
     pub applications: Vec<String>,
     pub application_specs: Vec<ApplicationSpec>,
     pub application_env: Vec<ApplicationEnv>,

@@ -1789,6 +1789,7 @@
           ./tests/project/erlangdep
           ./tests/project/environment-lifecycle
           ./tests/project/actor-caught-stacktrace
+          ./tests/project/module-queries.ex
           ./tests/project/application-concurrent
           ./tests/project/logger-app-disabled-default
           ./tests/project/string-atom-seeds/fixture.ex
@@ -10451,6 +10452,8 @@
           exit 1
         fi
         elixir ${./tests/expander/modules.exs} > modules_table.rs
+        elixir ${./tests/expander/release-modules.exs} > release-modules.tsv
+        diff -u ${./crates/exnative-cli/src/analysis/release-modules.tsv} release-modules.tsv
         if ! cmp -s modules_table.rs ${./crates/exnative-expander/src/modules_table.rs}; then
           diff -u ${./crates/exnative-expander/src/modules_table.rs} modules_table.rs >&2 || true
           echo "expander comparison: crates/exnative-expander/src/modules_table.rs is not what tests/expander/modules.exs prints" >&2

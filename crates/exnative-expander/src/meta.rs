@@ -68,11 +68,38 @@ pub fn line(meta: &Term) -> i64 {
     }
 }
 
-/// The context of a variable, as `elixir_utils:var_context/2`: the counter in
-/// its metadata, which macro hygiene sets, or else its context atom. Written
-/// as text, so that variables are keys of ordered maps.
-pub fn var_context(meta: &Term, kind: &Term) -> String {
-    elixir_like(get(meta, "counter").unwrap_or(kind))
+/// Keep the actual key of Macro.Env.versioned_vars. Order the supported
+/// kinds as Erlang terms, including counters assigned by the caller.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VarContext {
+    Counter(i64),
+    Atom(String),
+    ModuleCounter(String, i64),
+    Other(String),
+}
+
+impl VarContext {
+    pub fn atom_name(&self) -> Option<&str> {
+        match self {
+            Self::Atom(name) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+/// Macro hygiene sets the counter, otherwise use the variable's context.
+pub fn var_context(meta: &Term, kind: &Term) -> VarContext {
+    match get(meta, "counter").unwrap_or(kind) {
+        Term::Atom(name) => VarContext::Atom(name.clone()),
+        Term::Integer(Integer::Small(n)) => VarContext::Counter(*n),
+        term @ Term::Tuple(pair) => match pair.as_slice() {
+            [Term::Atom(module), Term::Integer(Integer::Small(n))] => {
+                VarContext::ModuleCounter(module.clone(), *n)
+            }
+            _ => VarContext::Other(elixir_like(term)),
+        },
+        other => VarContext::Other(elixir_like(other)),
+    }
 }
 
 /// Whether a term is an integer or a float.
