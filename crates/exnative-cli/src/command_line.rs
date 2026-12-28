@@ -35,7 +35,9 @@ Options:
                            used, then the measured default.
   --entry Module.function/0 Override @entry, top-level statements, or public main/0
   --diagnostics human|json   Diagnostic format (default human)
-  --warnings-as-errors      Fail when the program has a compile-time warning
+  --warnings-as-errors      Fail on project warnings
+  --dependency-warnings-as-errors
+                            Fail on dependency warnings
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library
   --fast                   Optimize for speed and use mimalloc
@@ -65,8 +67,8 @@ Usage:
 Give the WASI module access to the source and output directory. The compiler
 expands source directly in Rust. The host links and runs applications.
 Use --entry to choose an entry point explicitly,
---diagnostics json for JSON diagnostics and --warnings-as-errors to fail
-on a compile-time warning.";
+--diagnostics json for JSON diagnostics, --warnings-as-errors to fail on
+project warnings and --dependency-warnings-as-errors for dependencies.";
 
 /// The usage lines of one command, taken from the help text so that they
 /// cannot fall out of step with it, or None for a name the help text does
@@ -161,6 +163,7 @@ pub(crate) struct Options {
     pub(crate) preference: runtime_alternatives::Preference,
     /// Whether a compile-time warning fails the command, as in Elixir.
     pub(crate) warnings_as_errors: bool,
+    pub(crate) dependency_warnings_as_errors: bool,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
@@ -193,6 +196,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut save = None;
     let mut preference = None;
     let mut warnings_as_errors = false;
+    let mut dependency_warnings_as_errors = false;
     let mut remaining = args.iter().map(String::as_str);
     while let Some(argument) = remaining.next() {
         let mut read_value = || {
@@ -215,6 +219,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
                 save = config::command::Destination::of_option(argument);
             }
             "--warnings-as-errors" if !warnings_as_errors => warnings_as_errors = true,
+            "--dependency-warnings-as-errors" if !dependency_warnings_as_errors => {
+                dependency_warnings_as_errors = true;
+            }
             "--diagnostics" if diagnostics.is_none() => {
                 let format = read_value()?;
                 if !matches!(format, "human" | "json") {
@@ -347,6 +354,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
         preference: runtime_alternatives::resolve_from_environment(preference)
             .map_err(invocation)?,
         warnings_as_errors,
+        dependency_warnings_as_errors,
     })
 }
 

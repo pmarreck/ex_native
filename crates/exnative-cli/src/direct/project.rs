@@ -380,6 +380,15 @@ pub(super) fn compile(
         warnings: std::mem::take(&mut graph.warnings),
         ..Default::default()
     };
+    // A dependency's version requirement can warn before any of its
+    // modules are compiled. Its manifest may have no helper module.
+    for (app, path) in &graph.paths {
+        if app != &root {
+            out.project
+                .dependency_sources
+                .insert(utf8(&path.join("mix.exs"))?.to_owned());
+        }
+    }
     let settings = configuration::apply(
         &graph.config_path,
         &profile,
@@ -483,6 +492,8 @@ pub(super) fn compile(
             for f in &mut file.functions {
                 f.entry_source = Some(source_path.to_owned());
             }
+        } else {
+            out.project.dependency_sources.insert(unit.file.clone());
         }
         out.project.static_atoms.extend(file.project.static_atoms);
         if runtime_apps.contains(&unit.app) {

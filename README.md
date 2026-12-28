@@ -164,7 +164,10 @@ builds including WASI reject this extension.
 Arithmetic on a value the compiler cannot prove is a number, such as a
 closure argument that may be nil, compiles with a warning and raises
 `ArithmeticError` at run time if the value is not a number, as in Elixir.
-`--warnings-as-errors` makes a warning fail the command.
+`--warnings-as-errors` fails the command on project warnings.
+Use `--dependency-warnings-as-errors` for warnings in Mix dependencies.
+Use both flags to fail on either source. Explicit legacy frontend frames
+lack source ownership information, so their warnings count as project warnings.
 
 ### Uncaught exceptions
 

@@ -80,6 +80,9 @@ pub const LOAD_CHECK: &str = "__exnative_load_check__";
 /// A Mix project's applications and the environment a release starts with.
 #[derive(Default)]
 pub struct Project {
+    /// Source paths from non-root Mix applications. A dependency can be
+    /// inside the root directory or elsewhere, including a path dependency.
+    pub dependency_sources: std::collections::BTreeSet<String>,
     /// Modules with a private startup check, in project load order.
     pub on_load: Vec<String>,
     #[cfg(feature = "independent")]

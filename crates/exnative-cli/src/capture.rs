@@ -74,6 +74,7 @@ pub(crate) struct Captured {
     pub script_entry: Option<wire::ScriptEntry>,
     pub project: wire::Project,
     pub frontend_warnings: usize,
+    pub dependency_warnings: usize,
     #[cfg(feature = "independent")]
     pub references: Vec<direct::References>,
 }
@@ -107,8 +108,20 @@ pub(crate) fn capture(
             references,
             warnings,
         } = direct::compile(source, target == Target::Actor).map_err(|failure| (1, failure.0))?;
-        let frontend_warnings = warnings.iter().filter(|d| d.severity == "warning").count();
+        let mut frontend_warnings = 0;
+        let mut dependency_warnings = 0;
         for diagnostic in warnings {
+            if diagnostic.severity == "warning" {
+                if diagnostic
+                    .span
+                    .as_ref()
+                    .is_some_and(|s| project.dependency_sources.contains(&s.file))
+                {
+                    dependency_warnings += 1;
+                } else {
+                    frontend_warnings += 1;
+                }
+            }
             warn(diagnostic.source_excerpt(source, json));
         }
         return Ok(Captured {
@@ -116,6 +129,7 @@ pub(crate) fn capture(
             script_entry,
             project,
             frontend_warnings,
+            dependency_warnings,
             references,
         });
     }
@@ -267,6 +281,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 diagnostic.source_excerpt(source, json).print(json);
             }
             let project = wire::Project {
+                dependency_sources: Default::default(),
                 #[cfg(feature = "independent")]
                 source_modules: Default::default(),
                 #[cfg(feature = "independent")]
@@ -297,6 +312,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 script_entry: script_entry.map(|entry| *entry),
                 project,
                 frontend_warnings: warnings,
+                dependency_warnings: 0,
                 #[cfg(feature = "independent")]
                 references: Vec::new(),
             })

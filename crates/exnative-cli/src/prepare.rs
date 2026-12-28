@@ -40,8 +40,17 @@ pub(crate) fn analyze(
     // Warnings about the program's own source, after the frontend's; captured
     // library code is compiled without them, as Elixir's precompiled library is.
     let mut warnings = captured.frontend_warnings;
+    let mut dependency_warnings = captured.dependency_warnings;
+    let dependencies = &project.dependency_sources;
     for warning in analysis::arithmetic_warnings(&program) {
         if warning
+            .span
+            .as_ref()
+            .is_some_and(|s| dependencies.contains(&s.file))
+        {
+            warn(warning.source_excerpt(&options.source, json));
+            dependency_warnings += 1;
+        } else if warning
             .span
             .as_ref()
             .is_some_and(|span| diagnostic::in_source(&options.source, span))
@@ -58,6 +67,18 @@ pub(crate) fn analyze(
                 "EXN-WARNINGS",
                 format!(
                     "compilation failed: the program has {warnings} warning{plural}, which --warnings-as-errors makes errors"
+                ),
+            ),
+        ));
+    }
+    if options.dependency_warnings_as_errors && dependency_warnings > 0 {
+        let plural = if dependency_warnings == 1 { "" } else { "s" };
+        return Err((
+            1,
+            Diagnostic::error(
+                "EXN-WARNINGS",
+                format!(
+                    "compilation failed: --dependency-warnings-as-errors rejected {dependency_warnings} dependency warning{plural}"
                 ),
             ),
         ));

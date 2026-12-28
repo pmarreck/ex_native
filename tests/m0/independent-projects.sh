@@ -86,6 +86,15 @@ project_error 'invalid Elixir version requirement'
 require_version '!= 1.0.0'
 exn check project --native >stdout 2>stderr
 grep -F '!= inside Version requirements is deprecated' stderr
+exn check project --native --dependency-warnings-as-errors >stdout 2>stderr
+grep -F '!= inside Version requirements is deprecated' stderr
+for flags in '' '--dependency-warnings-as-errors'; do
+  status=0
+  exn check project --native --warnings-as-errors ${flags:+"$flags"} >stdout 2>stderr || status=$?
+  test "$status" = 1
+  grep -F '!= inside Version requirements is deprecated' stderr
+  grep -F 'EXN-WARNINGS' stderr | grep -F 'the program has 1 warning'
+done
 cp literal.exs project/mix.exs
 cp project/packages/helper/mix.exs helper-original.exs
 # parser corpus: captured dependency-requirement
@@ -94,11 +103,15 @@ capture_parser_source dependency-requirement dependency-range.exs
 cp dependency-range.exs project/packages/helper/mix.exs
 exn check project --native >stdout 2>stderr
 grep -F ':project_helper requires Elixir ~> 99.0' stderr
-if exn check project --native --warnings-as-errors >stdout 2>stderr; then
-  echo 'accepted an incompatible dependency with warnings as errors' >&2
-  exit 1
-fi
-grep -F 'EXN-WARNINGS' stderr
+exn check project --native --warnings-as-errors >stdout 2>stderr
+grep -F ':project_helper requires Elixir ~> 99.0' stderr
+for flags in '' '--warnings-as-errors'; do
+  status=0
+  exn check project --native --dependency-warnings-as-errors ${flags:+"$flags"} >stdout 2>stderr || status=$?
+  test "$status" = 1
+  grep -F ':project_helper requires Elixir ~> 99.0' stderr
+  grep -F 'EXN-WARNINGS' stderr | grep -F '1 dependency warning'
+done
 # parser corpus: captured dependency-requirement
 sed 's/version: /elixir: "invalid", version: /' helper-original.exs >bad-range.exs
 capture_parser_source dependency-requirement bad-range.exs
