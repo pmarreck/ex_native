@@ -290,7 +290,44 @@ pub(crate) fn set(module: &str, e: &Env, name: &str, value: &Term, line: i64) ->
 }
 
 impl Attributes {
+    pub(crate) fn on_load(&self) -> Option<&str> {
+        let (Term::Tuple(pair), _) = self.set.get("on_load")? else {
+            return None;
+        };
+        pair.first().and_then(meta::atom)
+    }
+
     pub(crate) fn apply_set(&mut self, name: &str, term: Term, line: i64) -> Expanded<()> {
+        if name == "on_load" {
+            let location = Term::keywords(vec![("line", Term::int(line))]);
+            if self.set.contains_key(name) || self.registered.contains(name) {
+                return crate::macro_error(
+                    &location,
+                    "ArgumentError",
+                    "the @on_load attribute can only be set once per module",
+                );
+            }
+            let callback = match &term {
+                Term::Atom(_) => Term::tuple(vec![term, Term::int(0)]),
+                Term::Tuple(pair)
+                    if matches!(
+                        pair.as_slice(),
+                        [Term::Atom(_), Term::Integer(Integer::Small(0))]
+                    ) =>
+                {
+                    term
+                }
+                _ => {
+                    return crate::macro_error(
+                        &location,
+                        "ArgumentError",
+                        "@on_load expects an atom or an {atom, 0} tuple",
+                    );
+                }
+            };
+            self.implicit(name, callback);
+            return Ok(());
+        }
         let name = if name == "behavior" {
             "behaviour"
         } else {

@@ -399,6 +399,7 @@ run_parallel_job read-order bash -euo pipefail "$sources/m0/independent-read-ord
 run_parallel_job fetch-callbacks bash -euo pipefail "$sources/m0/independent-fetch-callbacks.sh"
 run_parallel_job fetch-snapshots-defaults run_two_scripts "$sources/m0/independent-fetch-snapshots.sh" "$sources/m0/independent-fetch-defaults.sh"
 run_parallel_job runtime-fetch bash -euo pipefail "$sources/m0/independent-runtime-fetch.sh"
+run_parallel_job on-load bash -euo pipefail "$sources/m0/independent-on-load.sh"
 run_parallel_job callback-message bash -euo pipefail "$sources/m0/independent-callback-message.sh"
 run_parallel_job config-map-rows bash -euo pipefail "$sources/m0/independent-config-map-rows.sh"
 run_parallel_job config-pair-rows bash -euo pipefail "$sources/m0/independent-config-pair-rows.sh"

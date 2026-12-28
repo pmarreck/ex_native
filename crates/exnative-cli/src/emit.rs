@@ -1974,6 +1974,23 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             let prelude = indices[prelude];
             body = format!("async {{ exn_{prelude}({context}){await_prelude}?; {body} }}.await");
         }
+        if !program.on_load.is_empty() {
+            let mut boot = String::new();
+            for check in &program.on_load {
+                let wait = if program.suspending.contains(check) {
+                    ".await"
+                } else {
+                    ""
+                };
+                let index = indices[check];
+                if representation.actor_context {
+                    write!(boot, "actor.run_load_hook(|actor| async move {{ exn_{index}(&actor){wait} }}).await??; ").unwrap();
+                } else {
+                    write!(boot, "exn_{index}(){wait}?; ").unwrap();
+                }
+            }
+            body = format!("async {{ {boot}{body} }}.await");
+        }
         if representation.hibernation {
             body = format!("hibernate::run(&actor, async {{ ({body}).map(|_| ()) }}).await");
         }
@@ -1999,12 +2016,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             format!("{run}?")
         }
-    } else if let Some(prelude) = &program.prelude {
-        // config/runtime.exs runs before the entry, as under `mix run`.
-        let prelude = indices[prelude];
-        format!("exn_{prelude}().and_then(|_| exn_{entry}())")
     } else {
-        format!("exn_{entry}()")
+        let mut body = format!("exn_{entry}()");
+        for prelude in program.on_load.iter().chain(&program.prelude).rev() {
+            let prelude = indices[prelude];
+            body = format!("exn_{prelude}().and_then(|_| {body})");
+        }
+        body
     };
     let mut startup = String::new();
     if capabilities.contains_key("time") {

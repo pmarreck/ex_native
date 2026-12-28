@@ -82,6 +82,7 @@ impl<'a> Proof<'a> {
             }
         }
         if !relevant.is_disjoint(escaped)
+            || program.on_load.iter().any(|id| relevant.contains(id))
             || program
                 .prelude
                 .as_ref()

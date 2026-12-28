@@ -279,6 +279,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 runtime_settings: None,
                 #[cfg(feature = "independent")]
                 standalone: false,
+                on_load: vec![],
                 applications,
                 application_specs,
                 application_env,

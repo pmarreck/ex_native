@@ -146,6 +146,7 @@ pub(crate) fn at<'a>(args: &'a [Term], e: &Env) -> Expanded<At<'a>> {
                 | "behavior"
                 | "derive"
                 | "before_compile"
+                | "on_load"
                 | "on_definition"
                 | "after_verify"
         )
@@ -313,7 +314,14 @@ mod tests {
         ));
         assert!(at(&[call("doc", Term::atom("nil"))], &e).is_err());
         assert!(at(&[call("typedoc", Term::atom("nil"))], &e).is_err());
-        assert!(at(&[call("on_load", Term::list(vec![Term::atom("init")]))], &e).is_err());
+        assert!(matches!(
+            at(&[call("on_load", Term::list(vec![Term::atom("init")]))], &e),
+            Ok(At::Set {
+                name: "on_load",
+                ..
+            })
+        ));
+        assert!(!ordinary_attribute("on_load"));
         let mut in_function = module_env();
         in_function.function = Some(("f".into(), 0));
         let set = [call("x", Term::list(vec![Term::int(1)]))];

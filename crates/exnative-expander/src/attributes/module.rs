@@ -413,6 +413,9 @@ impl Attributes {
             ("__put_attribute__", [value, Value::Int(line), _]) => {
                 self.put_macro_attribute(name, value, *line)
             }
+            ("put_attribute", [value]) if name == "on_load" => {
+                self.put_macro_attribute(name, value, 0)
+            }
             ("put_attribute", [value]) => self.put_value(name, value),
             ("delete_attribute", []) => self.delete(name),
             ("register_attribute", [options]) => self.register(name, options),
@@ -450,6 +453,12 @@ impl Attributes {
         match self.apply_set(name, term, line) {
             Ok(()) => Ok(Value::atom("ok")),
             Err(crate::Stop::Unsupported(why)) => unsupported(why),
+            Err(crate::Stop::Raised(exception)) if name == "on_load" => unsupported(
+                exception
+                    .detail
+                    .and_then(|detail| detail.message)
+                    .unwrap_or(exception.module),
+            ),
             Err(other) => unsupported(format!("setting @{name}: {other:?}")),
         }
     }
@@ -506,9 +515,14 @@ impl Attributes {
         let mut pairs = Vec::new();
         // Built-in persisted attributes precede registered ones. Keep
         // external resources in declaration order, including repeats.
-        for name in ["behaviour", "external_resource"]
+        for name in ["behaviour", "external_resource", "on_load"]
             .into_iter()
-            .chain(self.persisted.iter().map(String::as_str))
+            .chain(
+                self.persisted
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|&key| key != "on_load"),
+            )
         {
             if let Some(values) = self.accumulated.get(name) {
                 pairs.extend(

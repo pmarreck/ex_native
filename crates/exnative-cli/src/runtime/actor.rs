@@ -1378,6 +1378,37 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         self.spawn_task(#[cfg(feature = "actor-location")] initial, entry, SpawnMode::Linked(message), None)
     }
 
+    /// A module loader has its own mailbox, dictionary and process lifetime.
+    /// Wait for cleanup as well as its result before loading another module.
+    pub async fn run_load_hook<F, T, E>(
+        &self,
+        entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
+    ) -> io::Result<Result<T, E>>
+    where
+        F: Future<Output = Result<T, E>> + Send,
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        let (deliver, result) = oneshot::channel();
+        let (_, finished) = self.spawn_confirmed(
+            move |child| async move {
+                let signals = Arc::clone(&child.signals);
+                let value = entry(child).await;
+                // A successful loader exits with :ok. Linked processes
+                // must observe that reason instead of a normal return.
+                let reason = if value.is_ok() { "ok" } else { "error" };
+                let _ = signals.source_exit.set(R::atom(reason));
+                let _ = deliver.send(value);
+            },
+            None,
+        )?;
+        let reason = finished.await.map_err(|_| io::Error::other("module loader lost"))?;
+        if !matches!(reason.atom_name(), Some("ok" | "error")) {
+            return Err(io::Error::other(format!("module loader exited: {}", reason.diagnostic())));
+        }
+        result.await.map_err(|_| io::Error::other("module loader returned no result"))
+    }
+
     pub(super) fn spawn_confirmed<F, T>(
         &self,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,

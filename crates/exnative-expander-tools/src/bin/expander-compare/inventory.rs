@@ -33,9 +33,12 @@ type Diagnostic = (String, String);
 /// The error reasons the expander gives for more than one of Elixir's
 /// modules, with those modules: `undefined_function` for elixir_expand's
 /// local call outside a function (calls.rs) and for the type checker's
-/// local call that nothing defines (undefined.rs).
-const SHARED_ERRORS: &[(&str, &[&str])] =
-    &[("undefined_function", &["Module.Types", "elixir_expand"])];
+/// local call that nothing defines (undefined.rs), and a missing
+/// module load callback (definitions/payload.rs).
+const SHARED_ERRORS: &[(&str, &[&str])] = &[(
+    "undefined_function",
+    &["Module.Types", "elixir_expand", "elixir_module"],
+)];
 
 /// What the check found, for the summary line.
 #[derive(Default)]

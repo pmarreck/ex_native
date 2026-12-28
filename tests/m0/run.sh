@@ -238,6 +238,19 @@ jq -Rs 'split("\n")[:-1]' "$stdout" >lifecycle.json || exit
 run 0 elixir -r "$root/frontend/capture.exs" "$fixtures/frontend-test.exs"
 frontend=$(sed -n 's/^Result: \([0-9][0-9]*\) passed$/\1/p' "$stdout")
 if [[ ! $frontend =~ ^[0-9]+$ ]] || ((frontend < 2)); then die 'frontend tests did not pass'; fi
+# Capturing BEAM metadata cannot replace an executable startup check.
+cat >capture-loader.ex <<'EX'
+defmodule CaptureLoader do
+  @on_load :init
+  def init, do: :ok
+  def main, do: :ok
+end
+EX
+run 0 elixir -r "$root/frontend/bindings.exs" -r "$root/frontend/capture.exs" \
+  -r "$root/frontend/closures.exs" -r "$root/frontend/enumerable_delegates.exs" \
+  -r "$root/frontend/exchange.exs" "$root/frontend/main.exs" capture-loader.ex capture-loader.frame
+grep -aFq '"status":"source_error"' capture-loader.frame || die 'capture dropped a module load callback'
+grep -aFq '@on_load in CaptureLoader requires the independent frontend' capture-loader.frame || die 'missing callback diagnostic'
 tail_probes
 package_probes
 

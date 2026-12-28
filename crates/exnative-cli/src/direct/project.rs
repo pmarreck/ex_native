@@ -455,6 +455,7 @@ pub(super) fn compile(
             }
         }
         out.project.static_atoms.extend(file.project.static_atoms);
+        out.project.on_load.extend(file.project.on_load);
         out.functions.extend(file.functions);
         out.warnings.extend(file.warnings);
         out.references.extend(file.references);

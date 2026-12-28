@@ -32,6 +32,7 @@ defmodule ExNative.Frontend.Exchange do
       else
         Capture.compile(File.read!(source_path), source_path)
       end
+    result = require_supported_startup(result)
     diagnostics = Enum.map(diagnostics, &diagnostic(&1, source_path))
     diagnostics = macro_note(result) ++ diagnostics
 
@@ -81,6 +82,18 @@ defmodule ExNative.Frontend.Exchange do
 
     File.write!(output, [<<"EXNF", 2::16>> | sections], [:exclusive])
   end
+
+  # Loading bytes during capture cannot replace running the hook in the
+  # executable. Only the independent frontend emits boot checks.
+  defp require_supported_startup({:ok, %{modules: modules}} = result) do
+    case Enum.find(modules, fn {_, info} -> Keyword.has_key?(Map.get(info, :attributes, []), :on_load) end) do
+      {module, _} ->
+        {:error, ArgumentError.exception("@on_load in #{inspect(module)} requires the independent frontend")}
+      nil -> result
+    end
+  end
+
+  defp require_supported_startup(result), do: result
 
   # Runtime interning can observe existing atoms even when their definitions
   # are unreachable from the native entry. An embedded BEAM release knows every

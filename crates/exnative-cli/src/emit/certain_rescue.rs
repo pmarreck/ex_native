@@ -37,6 +37,7 @@ impl Handlers {
             return handlers;
         }
         let roots = std::iter::once(&program.entry)
+            .chain(&program.on_load)
             .chain(&program.prelude)
             .chain(&program.message_functions);
         let covered = settle(roots, |id: &FunctionId, inside, calls| {

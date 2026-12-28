@@ -1751,6 +1751,7 @@
           ./tests/m0/independent-fetch-snapshots.sh
           ./tests/m0/independent-fetch-defaults.sh
           ./tests/m0/independent-runtime-fetch.sh
+          ./tests/m0/independent-on-load.sh
           ./tests/m0/independent-read-order.sh
           ./tests/m0/independent-callback-message.sh
           ./tests/m0/independent-config-mailbox.sh

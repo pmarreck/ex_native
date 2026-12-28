@@ -17,10 +17,9 @@ impl Analyzer<'_> {
     }
 
     pub(in crate::analysis) fn in_loader(&self) -> bool {
-        self.stack.first().is_some_and(|frame| {
-            Some(&frame.source.module) == self.project.runtime_loader.as_ref()
-                && frame.source.name == "load"
-        })
+        self.stack
+            .first()
+            .is_some_and(|frame| self.project.startup_function(&frame.source))
     }
 
     // A root atom may overwrite an initial atom that is never called.

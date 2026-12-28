@@ -3247,6 +3247,7 @@ pub struct Program {
     pub entry: FunctionId,
     /// Runs before the entry: the config/runtime.exs loader.
     pub prelude: Option<FunctionId>,
+    pub on_load: Vec<FunctionId>,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
     /// The text of a struct's own inspector in an error message, by layout.
     pub message_inspections: BTreeMap<usize, TypedExpr>,
@@ -6100,6 +6101,11 @@ pub fn analyze(
         target,
         entry,
         prelude,
+        on_load: project
+            .on_load
+            .iter()
+            .map(|module| FunctionId::new(module, crate::wire::LOAD_CHECK, 0))
+            .collect(),
         functions: analyzer.lowered,
         message_inspections,
         message_functions,
@@ -6417,6 +6423,11 @@ fn lower_functions<'a>(
         analyzer.visit(entry, &[], span)?;
         // config/runtime.exs runs before the entry.
         let mut roots = vec![entry.clone()];
+        for module in &project.on_load {
+            let hook = FunctionId::new(module, crate::wire::LOAD_CHECK, 0);
+            analyzer.visit(&hook, &[], span)?;
+            roots.push(hook);
+        }
         if let Some(loader) = &project.runtime_loader {
             let loader = FunctionId::new(loader, "load", 0);
             analyzer.visit(&loader, &[], span)?;
@@ -6912,16 +6923,25 @@ struct Callable {
     literal_captures: BTreeMap<usize, String>,
 }
 
-/// Argument layouts, literal selectors, configuration reads and Registry result types.
+/// Argument layouts, literal selectors, configuration reads, Registry result
+/// types and whether execution precedes the runtime configuration writes.
 /// A literal can specialize an instance without being a module receiver.
 type InstanceKey = (
     Vec<TypeKey>,
     Vec<(usize, String)>,
     app_env::ReadParameters,
     BTreeMap<u32, Option<TypeKey>>,
+    bool,
 );
 
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
+
+impl crate::wire::Project {
+    fn startup_function(&self, root: &FunctionId) -> bool {
+        (root.name == "load" && Some(&root.module) == self.runtime_loader.as_ref())
+            || (root.name == crate::wire::LOAD_CHECK && self.on_load.contains(&root.module))
+    }
+}
 
 struct Analyzer<'a> {
     target: Target,
@@ -7205,11 +7225,16 @@ impl Analyzer<'_> {
             .collect();
         let read_parameters = self.read_parameters(function, inputs);
         let projections = self.registry_parameters(function, inputs);
+        // A helper called both at boot and after runtime.exs can dispatch
+        // through different adapters with identical argument layouts.
+        // Include the root itself so recursion stays in the same instance.
+        let root = self.stack.first().map_or(id, |frame| &frame.source);
         let key = (
             args.iter().map(|ty| ty.canonical_key()).collect(),
             literals.clone(),
             read_parameters.clone(),
             projections.clone(),
+            self.project.startup_function(root),
         );
         let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {

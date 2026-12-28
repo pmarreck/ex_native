@@ -20,6 +20,7 @@ mod handlers;
 mod helpers;
 mod library;
 mod map_paths;
+mod on_load;
 use expressions::expression;
 mod patterns;
 mod project;
@@ -224,6 +225,7 @@ fn translate(
 ) -> Result<Compilation, Failure> {
     refs.argument_sites = flow.argument_sites();
     let mut functions = Vec::new();
+    let mut on_load = vec![];
     let (mut modules, warnings) = match result {
         Expansion::Modules {
             modules, warnings, ..
@@ -409,6 +411,19 @@ fn translate(
             refs.finish_origins();
             functions.push(function);
         }
+        if let Some((_, attrs)) = info.iter().find(|(key, _)| atom(key) == Some("attributes"))
+            && let Some(callback) = get(attrs, "on_load")
+        {
+            let [Term::Atom(name), arity] = tuple(callback) else {
+                return Err("invalid @on_load callback".into());
+            };
+            if number(arity) != Some(0) || helper {
+                return Err("unsupported @on_load callback".into());
+            }
+            let check = on_load::check(&module.name, name, &functions[first_function..])?;
+            on_load.push(refs.exports.module_id(&module.name).into_owned());
+            functions.push(check);
+        }
         diagnostics.append(&mut refs.call_warnings);
         float_calls.warnings(&functions[first_function..], &mut diagnostics);
         functions.append(&mut refs.lifted);
@@ -429,6 +444,7 @@ fn translate(
     }
     Ok(Compilation {
         project: crate::wire::Project {
+            on_load,
             static_atoms: refs.literal_atoms.into_iter().collect(),
             ..Default::default()
         },

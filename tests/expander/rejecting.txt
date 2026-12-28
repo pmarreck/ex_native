@@ -3,6 +3,7 @@ expander/rejects/__info__/def.ex
 expander/rejects/as_in_multi_alias_call/module-body.ex
 expander/rejects/bad_kind/function.ex
 expander/rejects/bad_kind/macro.ex
+expander/rejects/bad_macro/on-load.ex
 expander/rejects/bad_or_missing_clauses/case-without-arrows.ex
 expander/rejects/bad_unit_argument/variable.ex
 expander/rejects/bittype_float_size/eight.ex
@@ -122,6 +123,8 @@ expander/rejects/raises/if-keys.ex
 expander/rejects/raises/macro-runtime.ex
 expander/rejects/raises/missing-behaviour.ex
 expander/rejects/raises/module-named-nil.ex
+expander/rejects/raises/on-load-duplicate.ex
+expander/rejects/raises/on-load-pair.ex
 expander/rejects/raises/overridable.ex
 expander/rejects/raises/pop-in-empty.ex
 expander/rejects/raises/pop-in-field.ex
@@ -154,6 +157,7 @@ expander/rejects/undefined_function/cached.ex
 expander/rejects/undefined_function/constructs.ex
 expander/rejects/undefined_function/gen-server.ex
 expander/rejects/undefined_function/local.ex
+expander/rejects/undefined_function/on-load.ex
 expander/rejects/undefined_function/order.ex
 expander/rejects/undefined_function/private.ex
 expander/rejects/undefined_function/reach.ex

@@ -32,6 +32,7 @@ m0	instructions	1062364711	-	elixir --version
 m0	instructions	1421860084	-	elixir -e      IO.puts(String.trim(File.read!(Path.join([t...(320 bytes)
 m0	instructions	2190290200	-	elixir source/examples/root-lifecycle.exs
 m0	instructions	6407029097	-	elixir -r source/frontend/capture.exs source/tests/m0/frontend-test.exs
+m0	instructions	16771233194	-	elixir -r source/frontend/bindings.exs -r source/frontend/capture.exs -r source/frontend/closures.exs -r source/frontend/enumerable_delegates.exs -r source/fron...(241 bytes)
 m0	instructions	333407314	-	rustc --edition=2024 --target x86_64-unknown-linux-musl -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes source/tests/m0/tail.rs -C opt-level=...(232 bytes)
 m0	instructions	630036186	-	WORK/tail-debug become 10000001
 m0	instructions	865036366	-	WORK/tail-debug dispatcher 10000001

@@ -75,9 +75,13 @@ pub struct OkPacket {
     pub frontend_directory: Option<String>,
 }
 
+pub const LOAD_CHECK: &str = "__exnative_load_check__";
+
 /// A Mix project's applications and the environment a release starts with.
 #[derive(Default)]
 pub struct Project {
+    /// Modules with a private startup check, in project load order.
+    pub on_load: Vec<String>,
     #[cfg(feature = "independent")]
     pub tuple_sites: TupleSites,
     /// Exact source declarations, including empty modules shadowing the library.

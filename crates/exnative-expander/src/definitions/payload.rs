@@ -76,12 +76,44 @@ pub(super) fn payload(
             definition.clauses.as_slice(),
         )
     });
+    let hook = e
+        .attributes
+        .borrow()
+        .on_load()
+        .map(|name| (name.to_owned(), 0));
+    if let Some(key) = &hook {
+        let location = Term::keywords(vec![("line", Term::int(crate::meta::line(meta)))]);
+        match definitions.get(key) {
+            Some(def) if matches!(def.kind.as_str(), "def" | "defp") => {}
+            Some(_) => {
+                let message = format!(
+                    "macro {}/0 given to @on_load (only functions are supported)",
+                    key.0
+                );
+                module_error(&location, e, worded("bad_macro", message))?;
+                return Ok(Term::atom("nil"));
+            }
+            None => {
+                let message = format!("undefined function {}/0 given to @on_load", key.0);
+                module_error(&location, e, worded("undefined_function", message))?;
+                return Ok(Term::atom("nil"));
+            }
+        }
+        e.used_private.borrow_mut().insert(key.clone());
+    }
     undefined::check(module, checked, &e.used_private.borrow(), e)?;
-    let unreachable = unreachable(definitions.iter().map(|((name, arity), definition)| {
+    let unreachable = unreachable(definitions.iter().map(|(key, definition)| {
+        let (name, arity) = key;
+        // A private loader is also a root, including its private callees.
+        // Keep its actual visibility in the definitions and exports.
         (
             name.as_str(),
             *arity,
-            definition.kind.as_str(),
+            if hook.as_ref() == Some(key) {
+                "def"
+            } else {
+                definition.kind.as_str()
+            },
             definition.clauses.as_slice(),
         )
     }));
