@@ -295,6 +295,11 @@ impl Project {
         env.library = library.clone();
         env.queries = self.queries.clone();
         env.settings = self.settings.clone();
+        env.compiling_app = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.package_for(source.file))
+            .map(|(name, _)| Rc::from(name));
         for (name, module) in &self.modules {
             if module.file != source.file {
                 Rc::make_mut(&mut env.loaded).insert(name.clone(), Some(module.exports.clone()));

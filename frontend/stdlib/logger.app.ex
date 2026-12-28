@@ -69,8 +69,20 @@ defmodule Logger.App do
 
   defp install_handler(false), do: :ok
   defp install_handler([]) do
-    options = Application.get_env(:logger, :default_formatter, [])
+    {level, options} =
+      case Application.get_env(:logger, :console) do
+        legacy when is_list(legacy) ->
+          {level, fallback} = Keyword.pop(legacy, :level, :all)
+          case Application.fetch_env(:logger, :default_formatter) do
+            {:ok, formatter} -> {level, formatter}
+            :error ->
+              :ok = Application.put_env(:logger, :default_formatter, fallback)
+              {level, fallback}
+          end
+        _ -> {:all, Application.get_env(:logger, :default_formatter, [])}
+      end
     config = %{
+      level: level,
       module: :logger_std_h,
       filters: [remote_gl: {&:logger_filters.remote_gl/2, :stop}],
       filter_default: :log,

@@ -159,6 +159,89 @@ EX
   diff -u expected actual
 done
 
+# The legacy console setting supplies the formatter only when no modern
+# formatter was configured. Logger tags are separate from Erlang metadata.
+mkdir -p metadata/lib metadata/config
+cp formatter/mix.exs metadata/
+cat >metadata/lib/gen.ex <<'EX'
+defmodule Tools.Gen do
+  defmacro __using__(_) do
+    quote location: :keep do
+      require Logger
+      def generated do
+        Logger.info("kept")
+      end
+    end
+  end
+end
+EX
+cat >metadata/lib/tool.ex <<'EX'
+defmodule Tools do
+  use Tools.Gen
+  require Logger
+  def main do
+    {:ok, _} = Application.ensure_all_started(:tools)
+    settings = Application.fetch_env!(:logger, :default_formatter)
+    false = Keyword.has_key?(settings, :level)
+    true = Keyword.has_key?(settings, :format)
+    Logger.debug("hidden by console level")
+    generated()
+    Logger.info("plain")
+    Logger.info("nil", domain: nil)
+    Logger.info("atom", domain: :request)
+    Logger.info("explicit", domain: [:request], application: :mine)
+    Logger.info("file", domain: [:request], file: "manual")
+    Logger.info(fn -> {"lazy", domain: [:inner]} end, domain: [:request])
+    :ok = Logger.put_module_level(Tools, :error)
+    Logger.info("hidden by module level")
+    Logger.bare_log(:info, evaluated())
+    true = Process.get(:evaluated)
+    :ok = Logger.delete_module_level(Tools)
+    Logger.metadata(domain: [:background], file: "process", application: :x)
+    Logger.info("process")
+    :logger.info("erl")
+    Logger.flush()
+  end
+  defp evaluated do
+    Process.put(:evaluated, true)
+    "bare"
+  end
+end
+EX
+cat >metadata/config/runtime.exs <<'EX'
+import Config
+config :logger, :console, level: :info, format: "x $message\n"
+EX
+for kind in legacy modern; do
+  if [[ $kind == legacy ]]; then
+    printf 'x %s\n' kept plain nil atom explicit file lazy bare process erl >expected
+  else
+    cat >metadata/config/runtime.exs <<'EX'
+import Config
+config :logger, :console, level: :info, format: "x $message\n"
+config :logger, :default_formatter,
+  format: "$message $metadata\n", metadata: [:file, :domain, :application]
+EX
+    printf '%s \n' 'kept file=lib/gen.ex domain=elixir application=tools' \
+      'plain file=lib/tool.ex domain=elixir application=tools' \
+      'nil file=lib/tool.ex domain=elixir application=tools' \
+      'atom file=lib/tool.ex domain=elixir application=tools' \
+      'explicit file=lib/tool.ex domain=elixir.request application=mine' \
+      'file file=manual domain=elixir.request application=tools' \
+      'lazy file=lib/tool.ex domain=elixir.inner application=tools' \
+      'bare domain=elixir' 'process file=process domain=elixir application=tools' \
+      'erl file=process domain=background application=x' >expected
+  fi
+  exn emit-rust metadata --actor --entry Tools.main/0 --out-dir "$kind"
+  build_independent_program "$kind"
+  env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$kind/target/debug/exnative-application" >actual 2>stderr || {
+    cat actual stderr >&2
+    exit 1
+  }
+  test ! -s stderr
+  diff -u expected actual
+done
+
 cat >tools/config/config.exs <<'EX'
 import Config
 config :runtime_tools, :ttb_autostart_module, :custom_provider

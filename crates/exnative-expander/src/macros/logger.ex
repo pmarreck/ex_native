@@ -15,11 +15,9 @@ defmodule Logger do
   defmacro log(level, message_or_fun), do: do_log(level, message_or_fun, [], __CALLER__)
   defmacro log(level, message_or_fun, metadata), do: do_log(level, message_or_fun, metadata, __CALLER__)
 
-  defmacro bare_log(level, message_or_fun), do: do_log(level, message_or_fun, [], __CALLER__)
-  defmacro bare_log(level, message_or_fun, metadata), do: do_log(level, message_or_fun, metadata, __CALLER__)
-
   defp do_log(level, message_or_fun, metadata, caller) do
     location = location(caller)
+    metadata = with_application(caller, metadata)
 
     quote do
       level = unquote(level)
@@ -39,15 +37,18 @@ defmodule Logger do
     end
   end
 
-  defp location(%{module: module, function: {name, arity}, file: file, line: line}) do
+  defp with_application(%{logger_app: nil}, metadata), do: metadata
+  defp with_application(%{logger_app: app}, metadata) do
+    quote do
+      Map.merge(%{application: unquote(app)}, Map.new(unquote(metadata)))
+    end
+  end
+
+  defp location(%{module: module, function: {name, arity}, logger_file: file, line: line}) do
     quote do
       %{file: unquote(file), line: unquote(line), mfa: {unquote(module), unquote(name), unquote(arity)}}
     end
   end
 
-  defp location(%{file: file, line: line}) do
-    quote do
-      %{file: unquote(file), line: unquote(line)}
-    end
-  end
+  defp location(_), do: quote(do: %{})
 end

@@ -58,6 +58,11 @@ impl Settings {
             .map(|(_, app, ver)| (app.as_str(), ver.as_str()))
     }
 
+    pub(crate) fn package_relative<'a>(&self, file: &'a str) -> Option<&'a str> {
+        let (root, _, _) = self.package(file)?;
+        std::path::Path::new(file).strip_prefix(root).ok()?.to_str()
+    }
+
     /// Mix compiles each dependency in its own directory. A relative
     /// resource belongs to the package containing the source being compiled.
     pub(crate) fn resource<'a>(&self, file: &str, path: &'a str) -> std::borrow::Cow<'a, str> {

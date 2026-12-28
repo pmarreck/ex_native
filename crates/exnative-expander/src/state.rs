@@ -191,6 +191,9 @@ pub struct Env {
     pub(crate) cwd: Option<std::rc::Rc<std::path::Path>>,
     /// Relative to the Mix application compiling the current source.
     pub relative_file: Rc<str>,
+    /// The package compiling this module, even when a definition keeps
+    /// its macro provider's source location.
+    pub(crate) compiling_app: Option<Rc<str>>,
     pub line: i64,
     /// Remember unquote in a definition before evaluating its template.
     pub(crate) definition_has_unquote: bool,
@@ -321,6 +324,7 @@ impl Env {
             file: Rc::clone(&file),
             cwd: None,
             relative_file: file,
+            compiling_app: None,
             line: 1,
             definition_has_unquote: false,
             function: None,

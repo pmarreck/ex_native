@@ -57,10 +57,13 @@ defmodule ExNative.Std.Logger do
         reset_metadata(entries)
 
       current when is_map(current) ->
+        # Keep the key set visible to the compiler. The last value for a
+        # key wins here, including a nil that removes an existing entry.
+        writes = to_meta_map(entries)
         merged =
-          Enum.reduce(entries, current, fn
+          Enum.reduce(:maps.to_list(writes), Map.merge(current, writes), fn
             {key, nil}, acc -> Map.delete(acc, key)
-            {key, value}, acc -> Map.put(acc, key, value)
+            _, acc -> acc
           end)
 
         :logger.set_process_metadata(merged)
@@ -70,17 +73,28 @@ defmodule ExNative.Std.Logger do
   def reset_metadata, do: reset_metadata([])
 
   def reset_metadata(entries) do
-    metadata =
-      for {key, value} <- entries, value !== nil, into: %{} do
-        {key, value}
-      end
-
-    :logger.set_process_metadata(metadata)
+    # With no previous metadata nil entries are ignored before duplicate
+    # keys are resolved. This differs from updating a process above.
+    pairs = Enum.filter(entries, fn
+      {_, value} -> value !== nil
+      _ -> false
+    end)
+    :logger.set_process_metadata(:maps.from_list(pairs))
   end
 
   def level do
     %{level: level} = :logger.get_primary_config()
     level
+  end
+
+  # bare_log is a function. Call arguments are evaluated eagerly, but
+  # invoke a supplied zero-arity message function only for admitted events.
+  def bare_log(level, message), do: bare_log(level, message, [])
+  def bare_log(level, message, metadata) do
+    case :logger.compare_levels(level, level()) do
+      :lt -> :ok
+      _ -> __do_log__(level, message, metadata, %{})
+    end
   end
 
   def __do_log__(level, message_or_fun, metadata, location) do
@@ -90,16 +104,19 @@ defmodule ExNative.Std.Logger do
       fun when is_function(fun, 0) ->
         case fun.() do
           {msg, extra} ->
-            :logger.macro_log(location, level, msg, Map.merge(meta, to_meta_map(extra)))
+            :logger.macro_log(location, level, msg, domain(Map.merge(meta, to_meta_map(extra))))
 
           msg ->
-            :logger.macro_log(location, level, msg, meta)
+            :logger.macro_log(location, level, msg, domain(meta))
         end
 
       msg ->
-        :logger.macro_log(location, level, msg, meta)
+        :logger.macro_log(location, level, msg, domain(meta))
     end
   end
+
+  defp domain(%{domain: path} = meta) when is_list(path), do: Map.put(meta, :domain, [:elixir | path])
+  defp domain(meta), do: Map.put(meta, :domain, [:elixir])
 
   defp to_meta_map(map) when is_map(map), do: map
   defp to_meta_map(list) when is_list(list), do: :maps.from_list(list)

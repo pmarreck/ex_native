@@ -22,6 +22,13 @@ defmodule NativeLoggerProcessMetadata do
     IO.inspect({:from_absent, Logger.metadata() === [label: :from_map]})
     IO.inspect({:invalid, invalid_set([]), invalid_update(:invalid)})
     IO.inspect({:unchanged, Logger.metadata() === [label: :from_map]})
+    :ok = :logger.unset_process_metadata()
+    :ok = Logger.metadata(a: 1, a: nil)
+    IO.inspect({:first, Logger.metadata()})
+    :ok = Logger.metadata(a: 1, a: nil)
+    IO.inspect({:updated_twice, Logger.metadata()})
+    :ok = Logger.reset_metadata(a: 2, a: nil)
+    IO.inspect({:reset_twice, Logger.metadata()})
     IO.puts("completed")
   end
 

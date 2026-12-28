@@ -278,7 +278,9 @@ pub(crate) fn run_quoted(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let caller = caller_snapshot(call_meta, e, state)?;
+    let logger = receiver == "Elixir.Logger"
+        && builtins::provider(receiver).is_some_and(|m| std::ptr::eq(m.as_ref(), payload));
+    let caller = caller_snapshot(call_meta, e, state, logger)?;
     let host = crate::macro_expand::host(e, caller.clone());
     let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
@@ -341,13 +343,14 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
 /// Snapshot the environment at the call site, before the macro can
 /// introduce new imports or bindings.
 pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Expanded<Value> {
-    Ok((*caller_snapshot(call_meta, e, state)?).clone())
+    Ok((*caller_snapshot(call_meta, e, state, false)?).clone())
 }
 
 fn caller_snapshot(
     call_meta: &Term,
     e: &Env,
     state: Option<&ExState>,
+    logger: bool,
 ) -> Expanded<exnative_eval::program::CallerEnv> {
     let context = match e.context {
         Context::None => Value::nil(),
@@ -372,6 +375,25 @@ fn caller_snapshot(
         (Value::atom("line"), Value::Int(meta::line(call_meta))),
         (Value::atom("module"), module),
     ];
+    // Supply the package-relative charlist only to the bundled Logger.
+    // A user's __CALLER__.file is still the original binary path.
+    if logger {
+        fields.push((
+            Value::atom("logger_file"),
+            Value::list(
+                e.relative_file
+                    .chars()
+                    .map(|c| Value::Int(c as i64))
+                    .collect(),
+            ),
+        ));
+        fields.push((
+            Value::atom("logger_app"),
+            e.compiling_app
+                .as_deref()
+                .map_or_else(Value::nil, Value::atom),
+        ));
+    }
     // A nested macro sees the same hygienic keys as __ENV__. A binding
     // read selects just one atom context from this map.
     let mut variables = Vec::new();

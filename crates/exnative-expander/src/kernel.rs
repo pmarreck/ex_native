@@ -240,8 +240,6 @@ pub const LOGGER_FUNCTIONS: &[(&str, usize)] = &[
 pub const LOGGER_MACROS: &[(&str, usize)] = &[
     ("alert", 1),
     ("alert", 2),
-    ("bare_log", 2),
-    ("bare_log", 3),
     ("critical", 1),
     ("critical", 2),
     ("debug", 1),

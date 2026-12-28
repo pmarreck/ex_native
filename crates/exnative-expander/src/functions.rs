@@ -210,7 +210,20 @@ pub(crate) fn store_definition(
             .map(|(item, path, _)| (item.clone(), location::source_file(path, e.cwd.as_deref()))),
     };
     let mut fun_env = e.clone();
-    if let Some((item, path)) = source {
+    if let Some((mut item, path)) = source {
+        // Keep the original path in __ENV__.file. The frame and Logger
+        // must agree on the display path, including a kept quote or @file.
+        if let Some(relative) = e.settings.as_ref().and_then(|s| s.package_relative(&path))
+            && let Term::Tuple(pair) = &mut item
+        {
+            pair[0] = Term::binary(relative);
+        }
+        if let Term::Tuple(pair) = &item
+            && let Term::Binary(file) = &pair[0]
+            && let Ok(relative) = std::str::from_utf8(file)
+        {
+            fun_env.relative_file = relative.into();
+        }
         def_meta.push(Term::tuple(vec![Term::atom("file"), item]));
         fun_env.file = path.into();
     }
