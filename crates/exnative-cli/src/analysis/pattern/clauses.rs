@@ -325,9 +325,19 @@ impl Analyzer<'_> {
             });
             if matches!(failure, MatchFailure::TryCatch) {
                 self.caught_bindings
-                    .bind_class(&clause.patterns[0], &subjects[0]);
+                    .bind_catch(&clause.patterns, &subjects[0]);
             }
-            let body = self.expression(&clause.body, caller, &scope);
+            // A case arm can rename a caught reason just like a match.
+            // Keep aliases local to the arm and the current handler.
+            let body = if matches!(failure, MatchFailure::SourceCase)
+                && self.caught_stack_depth == Some(self.stack.len())
+            {
+                self.trace_binding(&clause.patterns[0], &subjects[0], |analyzer| {
+                    analyzer.expression(&clause.body, caller, &scope)
+                })
+            } else {
+                self.expression(&clause.body, caller, &scope)
+            };
             if let Some(proof) = granted {
                 self.stack
                     .last_mut()

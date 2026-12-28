@@ -304,7 +304,9 @@ impl Handled {
             match reason {
                 CatchReason::Transfer(TransferKind::Throw) => self.throw = true,
                 CatchReason::Transfer(TransferKind::Exit) => self.exit = true,
-                CatchReason::Error(_) => self.error = true,
+                // Only forwarding the caught reason exposes the original
+                // payload layout. A replacement contributes its own type.
+                CatchReason::Error(layout) => self.error |= !layout.forwards,
             }
         }
         self

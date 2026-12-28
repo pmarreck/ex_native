@@ -180,6 +180,27 @@ pub(super) fn raised(
     )
 }
 
+/// Forward an atom error with its original report when erlang.raise/3
+/// keeps both the reason and the caught stack. The caller has already
+/// evaluated the new reason, which can have effects or itself raise.
+pub(super) fn forward_atom_error(rust: &mut String, ty: Type, representation: Representation<'_>) {
+    if ty.is_atom() {
+        rust.push_str(
+            "; if _try_error.raw_atom_reason() == Some(_reason) { return Err(_try_error); }",
+        );
+    } else if let Some(Shape::Union(members)) = representation.shapes.get(ty)
+        && members.iter().any(|member| member.is_atom())
+    {
+        let atom = atom_of("&_reason", ty, representation);
+        write!(
+            rust,
+            "; if matches!({atom}, Some(_atom) if _try_error.raw_atom_reason() == Some(_atom)) \
+             {{ return Err(_try_error); }}"
+        )
+        .unwrap();
+    }
+}
+
 /// `Option<&'static str>`: the value's name when it is an atom.
 fn atom_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match representation.shapes.layout(ty) {

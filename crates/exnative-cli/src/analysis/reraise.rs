@@ -9,6 +9,8 @@ use super::{
 pub enum RaiseOrigin {
     Call(FunctionId),
     Caught,
+    /// The error reason is the unmodified binding of this catch clause.
+    Forwarded,
 }
 
 impl ExprKind {
@@ -23,7 +25,7 @@ impl ExprKind {
             self,
             Self::Transfer(_, _, Some(RaiseOrigin::Caught))
                 | Self::ErlangRaise {
-                    origin: Some(RaiseOrigin::Caught),
+                    origin: Some(RaiseOrigin::Caught | RaiseOrigin::Forwarded),
                     ..
                 }
                 | Self::RaiseException {
@@ -38,19 +40,26 @@ impl ExprKind {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default)]
 pub(super) struct CaughtBindings {
     #[cfg(feature = "independent")]
     pub(super) assertion: Option<u32>,
     class: Option<(u32, &'static str)>,
+    reasons: Vec<u32>,
+    pub(super) forwards: bool,
     stack: Option<u32>,
 }
 
 impl CaughtBindings {
-    pub(super) fn bind_class(&mut self, pattern: &Pattern, class: &TypedExpr) {
+    pub(super) fn bind_catch(&mut self, patterns: &[Pattern], class: &TypedExpr) {
+        self.class = None;
+        self.reasons.clear();
+        if matches!(&class.kind, ExprKind::Atom(tag) if tag == "error") {
+            self.bind_reason(&patterns[1]);
+        }
         if let PatternNode::Variable {
             version: Some(version),
-        } = pattern.node
+        } = patterns[0].node
             && let ExprKind::Atom(atom) = &class.kind
         {
             let tag = match atom.as_str() {
@@ -61,6 +70,23 @@ impl CaughtBindings {
             };
             self.class = Some((version, tag));
         }
+    }
+
+    // Only variables naming the complete reason qualify. A variable
+    // inside a tuple pattern names just one component.
+    fn bind_reason(&mut self, pattern: &Pattern) {
+        match &pattern.node {
+            PatternNode::Variable { version: Some(id) } => self.reasons.push(*id),
+            PatternNode::Alias { left, right } => {
+                self.bind_reason(left);
+                self.bind_reason(right);
+            }
+            _ => {}
+        }
+    }
+
+    fn is_reason(&self, value: &TypedExpr) -> bool {
+        matches!(value.kind, ExprKind::Variable(id) if self.reasons.contains(&id))
     }
 
     fn is_stack(&self, value: &TypedExpr) -> bool {
@@ -79,7 +105,11 @@ impl Analyzer<'_> {
         value: &TypedExpr,
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let saved = self.caught_bindings;
+        let stack = self.caught_bindings.stack;
+        let reasons = self.caught_bindings.reasons.len();
+        if self.caught_bindings.is_reason(value) {
+            self.caught_bindings.bind_reason(pattern);
+        }
         if let PatternNode::Variable {
             version: Some(version),
         } = pattern.node
@@ -88,7 +118,8 @@ impl Analyzer<'_> {
             self.caught_bindings.stack = Some(version);
         }
         let result = body(self);
-        self.caught_bindings = saved;
+        self.caught_bindings.stack = stack;
+        self.caught_bindings.reasons.truncate(reasons);
         result
     }
 
@@ -120,6 +151,19 @@ impl Analyzer<'_> {
         };
         let transfer = match tag {
             Some("error") => {
+                // A catch variable is immutable. Reuse its original exception
+                // and report, including non-atom reasons such as {:badmatch, v}.
+                if self.caught_bindings.is_reason(&reason) {
+                    self.caught_bindings.forwards = true;
+                    self.record_capability("erlang-error", "erlang.raise/3");
+                    return Ok((
+                        Type::ATOM,
+                        ExprKind::ErlangRaise {
+                            reason: Box::new(reason),
+                            origin: Some(RaiseOrigin::Forwarded),
+                        },
+                    ));
+                }
                 // A struct raised again must still reach rescue as its original
                 // exception class. Only replace the cause on the caught stack.
                 let reason = if matches!(

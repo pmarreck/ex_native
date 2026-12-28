@@ -7653,6 +7653,9 @@ fn expression<'a>(
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
             case::operand(reason, indices, rust, line, mappings, representation);
+            if matches!(origin, Some(crate::analysis::RaiseOrigin::Caught)) {
+                exception::forward_atom_error(rust, reason.ty, representation);
+            }
             let retained = representation
                 .exception_member(&reason.ty)
                 .ok()

@@ -390,6 +390,19 @@ BANNER
           "    $file:$line: anonymous fn/0 in RaiseInProcess.silent/0" |
           diff -u - "$name-silent/stderr"
       fi
+      if [[ $name == raised-again || $name == raised-again-actor ]]; then
+        # A cleanup wrapper must preserve the native top-level report too.
+        exn emit-rust "$file" "--$target" --entry RaisedAgain.uncaught/0 --out-dir "$name-forwarded"
+        build_independent_program "$name-forwarded"
+        rc=0
+        env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-forwarded/target/debug/exnative-application" \
+          >"$name-forwarded/stdout" 2>"$name-forwarded/stderr" || rc=$?
+        test "$rc" = 1
+        test ! -s "$name-forwarded/stdout"
+        grep -Fx '** (FunctionClauseError) no function clause matching in RaisedAgain.only/1' "$name-forwarded/stderr"
+        grep -Fx '    The following arguments were given to RaisedAgain.only/1:' "$name-forwarded/stderr"
+        grep -Fx '        "text"' "$name-forwarded/stderr"
+      fi
       if [[ $name == unmatched-calls-* ]]; then
         # An error that is certain to be rescued holds no report. Where a
         # `catch` can let it go, it does.
@@ -714,6 +727,11 @@ EX
           fi
           if [[ $name == raised-again-actor ]]; then
             test "$(grep -c '^\*\* (' "$run/stderr")" = 4
+            grep -Fx '** (FunctionClauseError) no function clause matching in RaisedAgain.only/1' "$run/stderr"
+            grep -F 'RaisedAgain.only("text")' "$run/stderr"
+            grep -Fx '** (ErlangError) Erlang error: {:refused, [1, 2]}' "$run/stderr"
+            grep -Fx '** (throw) :thrown' "$run/stderr"
+            grep -Fx '** (ErlangError) Erlang error: :number' "$run/stderr"
             : >"$out/$name.err"
           fi
           if [[ $name == regex-clause ]]; then

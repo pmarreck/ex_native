@@ -4745,6 +4745,7 @@ pub enum CatchReason {
 pub struct CatchErrorLayout {
     pub reason: Type,
     pub variants: Vec<(RawErrorKind, Type)>,
+    forwards: bool,
 }
 
 /// The exceptions, other than an ArgumentError, that native code raises for a
@@ -8781,13 +8782,21 @@ impl Analyzer<'_> {
             ));
         }
         if !errors.is_empty() && !effects.errors_handled() {
-            let layout = self.catch_error_layout(&effects, &body)?;
+            let mut layout = self.catch_error_layout(&effects, &body)?;
             let id = format!("{}.caught.error", body.id);
             let span = body.span.clone();
             let (ty, kind) = self.with_caught_stack(|analyzer| {
                 let subjects =
                     catch_subjects(&mut analyzer.shapes, &id, &span, "error", layout.reason);
-                analyzer.match_clauses(subjects, errors, caller, params, MatchFailure::TryCatch)
+                let result = analyzer.match_clauses(
+                    subjects,
+                    errors,
+                    caller,
+                    params,
+                    MatchFailure::TryCatch,
+                );
+                layout.forwards = analyzer.caught_bindings.forwards;
+                result
             })?;
             caught.push((
                 CatchReason::Error(layout),
@@ -9285,6 +9294,7 @@ impl Analyzer<'_> {
         Ok(CatchErrorLayout {
             reason: self.catch_input(effects, None, joined),
             variants: variants.into_values().collect(),
+            forwards: false,
         })
     }
 
@@ -15500,6 +15510,10 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 
 fn erlang_error_term(kind: &ExprKind) -> Option<Type> {
     match kind {
+        ExprKind::ErlangRaise {
+            origin: Some(RaiseOrigin::Forwarded),
+            ..
+        } => None,
         ExprKind::ErlangRaise { reason, .. } => Some(reason.ty),
         ExprKind::ErlangStringLength(call) => Some(call.error),
         ExprKind::JaroSimilarity { error, .. } | ExprKind::UnicodeTitlecase { error, .. } => {

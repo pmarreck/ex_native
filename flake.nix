@@ -8630,6 +8630,10 @@
             diff -u defaults.expected defaults.out
             ${reasons} > reasons.out 2> reports
             diff -u reasons.expected reasons.out
+            # Two of the seven identical calls forward the original stack,
+            # one with a literal reason and one with the caught reason.
+            test "$(grep -Fxc '** (FunctionClauseError) no function clause matching in RegexClause.only/2' reports)" = 10
+            test "$(grep -Fc 'RegexClause.only(~r/a/, :other)' reports)" = 7
             grep -F 'RegexClause.only({:held, [%{key: ~r/a/}]}, :other)' reports
             grep -F 'RegexClause.only({~r/a/, "a"}, :other)' reports
             ${exits} > exits.out 2> exit-reports

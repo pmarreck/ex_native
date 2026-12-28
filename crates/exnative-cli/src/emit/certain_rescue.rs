@@ -18,8 +18,8 @@ pub(super) struct Handlers {
     certain: HashSet<*const TypedExpr>,
     /// The expressions that read a stack in some part of them.
     stack_readers: HashSet<*const TypedExpr>,
-    /// Whether some handler raises an error again with its stack.
-    pub(super) raises_again: bool,
+    /// Expressions that may forward the caught error, including its report.
+    forwarders: HashSet<*const TypedExpr>,
 }
 
 impl Handlers {
@@ -30,10 +30,7 @@ impl Handlers {
     pub(super) fn collect(program: &Program) -> Self {
         let mut handlers = Self::default();
         for function in program.functions.values() {
-            read_stacks(&function.body, &mut handlers.stack_readers);
-            function.body.walk(&mut |expression| {
-                handlers.raises_again |= expression.kind.raises_caught_error();
-            });
+            read_stacks(&function.body, &mut handlers);
         }
         // These also call functions, outside of any body.
         if !program.application_lifecycle.is_empty() || !program.application_env.is_empty() {
@@ -82,6 +79,14 @@ impl Handlers {
 
     pub(super) fn reads_stack(&self, body: &TypedExpr) -> bool {
         self.stack_readers.contains(&std::ptr::from_ref(body))
+    }
+
+    pub(super) fn raises_again(&self) -> bool {
+        !self.forwarders.is_empty()
+    }
+
+    pub(super) fn forwards(&self, body: &TypedExpr) -> bool {
+        self.forwarders.contains(&std::ptr::from_ref(body))
     }
 
     /// Visits the expression and its parts, with whether each is inside of a
@@ -143,15 +148,23 @@ fn settle<Id: Copy + Ord>(
 
 /// Records the expressions that read a stack, or the error for it, in some
 /// part of them.
-fn read_stacks(expression: &TypedExpr, found: &mut HashSet<*const TypedExpr>) -> bool {
+fn read_stacks(expression: &TypedExpr, handlers: &mut Handlers) -> (bool, bool) {
     let mut reads = expression.kind.reads_caught_error();
+    let mut forwards = expression.kind.raises_caught_error();
     for child in expression.children() {
-        reads |= read_stacks(child, found);
+        let (child_reads, child_forwards) = read_stacks(child, handlers);
+        reads |= child_reads;
+        forwards |= child_forwards;
     }
     if reads {
-        found.insert(std::ptr::from_ref(expression));
+        handlers
+            .stack_readers
+            .insert(std::ptr::from_ref(expression));
     }
-    reads
+    if forwards {
+        handlers.forwarders.insert(std::ptr::from_ref(expression));
+    }
+    (reads, forwards)
 }
 
 /// Whether an error in a part of the expression leaves the expression as it

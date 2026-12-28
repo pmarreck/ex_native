@@ -94,7 +94,7 @@ pub(super) fn emit(
     // An unmatched call leaves its arguments in the frame when its error is
     // raised again with another reason.
     let mut origin_arguments = failures.source_arguments.clone();
-    if representation.handlers.raises_again
+    if representation.handlers.raises_again()
         && let Some(layout) = &failures.function_clause
     {
         origin_arguments.extend(layout.arguments.iter().map(|(&repr, &ty)| (repr, ty)));
@@ -171,6 +171,7 @@ pub(super) fn raised(
 ) -> String {
     use crate::analysis::RaiseOrigin;
     match origin {
+        Some(RaiseOrigin::Forwarded) => "_try_error".to_owned(),
         Some(RaiseOrigin::Caught) => format!(
             "{{ let RuntimeError::Source(failure) = _try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; RuntimeError::Source(Box::new(failure.raised_again({error}))) }}"
         ),
