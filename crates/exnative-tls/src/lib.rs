@@ -2,10 +2,12 @@
 #![forbid(unsafe_code)]
 
 mod certificate;
+mod owner;
 mod server;
 mod stream;
 mod verify;
 
+pub use owner::{Reservation, Socket, SocketOwner, SocketPool};
 use rustls::client::Resumption;
 use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::{CertificateDer, ServerName};

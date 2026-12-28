@@ -180,7 +180,11 @@ impl TlsStream {
     /// input. Dropping a socket with pending input can reset the connection
     /// before the peer receives our response. Bound both time and bytes.
     pub async fn close(self) -> io::Result<()> {
-        tokio::time::timeout(Duration::from_secs(5), self.finish())
+        self.close_with_limit(super::owner::DEFAULT_GRACE).await
+    }
+
+    pub(super) async fn close_with_limit(self, limit: Duration) -> io::Result<()> {
+        tokio::time::timeout(limit, self.finish())
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
     }
