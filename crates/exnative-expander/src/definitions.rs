@@ -127,7 +127,7 @@ pub fn expand_file_from(
         && let Ok(relative) = Path::new(file).strip_prefix(cwd)
         && let Some(path) = relative.to_str()
     {
-        path.clone_into(&mut env.relative_file);
+        env.relative_file = path.into();
     }
     expand_in(forms, env)
 }
@@ -342,7 +342,7 @@ fn top_level(
     };
     if triple(head).is_some_and(|(dot, _, _)| atom(dot) == Some(".")) {
         for (module, body, line) in top_eval::eval_remote(form, s, top)? {
-            top.context_modules.insert(0, module.clone());
+            std::rc::Rc::make_mut(&mut top.context_modules).insert(0, module.clone());
             let mut e = top.clone();
             e.line = line;
             e.counter = Rc::new(Cell::new(0));
@@ -461,7 +461,7 @@ fn top_level(
             // With only modules each compiles in its own top-level
             // environment. Otherwise the newest declaration comes first.
             if fast {
-                top.context_modules.clear();
+                top.context_modules = Default::default();
             }
             for mut declaration in declarations {
                 if !top.body_eval.bindings.borrow().is_empty() {
@@ -470,7 +470,8 @@ fn top_level(
                 // Protocol implementations are created when the body runs.
                 // Only defmodule adds a name to the lexical context.
                 if declaration.implementation.is_none() {
-                    top.context_modules.insert(0, declaration.module.clone());
+                    std::rc::Rc::make_mut(&mut top.context_modules)
+                        .insert(0, declaration.module.clone());
                 }
                 let mut e = top.clone();
                 e.line = meta::line(meta);

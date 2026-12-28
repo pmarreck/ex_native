@@ -1757,6 +1757,8 @@
           ./tests/m0/independent-fetch-defaults.sh
           ./tests/m0/independent-runtime-fetch.sh
           ./tests/m0/independent-on-load.sh
+          ./tests/m0/independent-runtime-tools.sh
+          ./tests/m0/runtime-tools.ex
           ./tests/m0/independent-read-order.sh
           ./tests/m0/independent-callback-message.sh
           ./tests/m0/independent-config-mailbox.sh
@@ -8278,6 +8280,7 @@
       independentValues = {
         collections = independentValue "collections" "TypedCollections.main/0" null;
         contracts = independentValue "contracts" "ContractValues.main/0" null;
+        module-contracts = independentValue "contracts" "ContractValues.module_main/0" null;
         sign-contracts = independentValue "contracts" "ContractValues.signed_main/0" bigintVendor;
         unchecked-sign = independentValue "contracts" "ContractValues.unchecked_sign/0" bigintVendor;
         no-return = independentValue "no-return" "NoReturnContracts.main/0" bigintVendor;
@@ -10457,6 +10460,25 @@
         elixir ${./tests/expander/modules.exs} > modules_table.rs
         elixir ${./tests/expander/release-modules.exs} > release-modules.tsv
         diff -u ${./crates/exnative-cli/src/analysis/release-modules.tsv} release-modules.tsv
+        elixir ${./tests/expander/release-resources.exs} > release-resources.tsv
+        diff -u ${./crates/exnative-cli/src/direct/project/release-resources.tsv} release-resources.tsv
+        elixir -r ${./tests/m0/runtime-tools.ex} -e '
+          Logger.configure(level: :error)
+          :ok = :application.load({:application, :tools,
+            [vsn: ~c"0.1.0", applications: [:kernel, :stdlib, :elixir, :runtime_tools]]})
+          :ok = Application.load(:runtime_tools)
+          Tools.main()
+          Tools.metadata()
+          :ok = :application.load({:application, :resources,
+            [vsn: ~c"0.1.0", applications: [:kernel, :stdlib, :elixir, :public_key, :eex, :xmerl, :unused_optional],
+             optional_applications: [:xmerl, :unused_optional]]})
+          for app <- [:public_key, :asn1, :crypto, :eex, :xmerl], do: :ok = Application.load(app)
+          Tools.resources()
+        ' > runtime-tools.out
+        printf '%s\n' '[:runtime_tools, :tools]' stopped \
+          'day=2026-01-01 time_of_day=12:34:56.123 local=2026-02-03 04:05:06 utc=2026-03-04 05:06:07Z done' \
+          '[:asn1, :crypto, :public_key, :eex, :xmerl, :resources]' > runtime-tools.expected
+        diff -u runtime-tools.expected runtime-tools.out
         if ! cmp -s modules_table.rs ${./crates/exnative-expander/src/modules_table.rs}; then
           diff -u ${./crates/exnative-expander/src/modules_table.rs} modules_table.rs >&2 || true
           echo "expander comparison: crates/exnative-expander/src/modules_table.rs is not what tests/expander/modules.exs prints" >&2

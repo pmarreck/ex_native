@@ -7211,6 +7211,13 @@ impl Analyzer<'_> {
             .is_some_and(|contract| contract.never_returns())
     }
 
+    fn in_module_load(&self) -> bool {
+        !self.startup_child
+            && self.stack.first().is_some_and(|frame| {
+                self.project.startup_phase(&frame.source) == StartupPhase::ModuleLoad
+            })
+    }
+
     fn visit(
         &mut self,
         id: &FunctionId,
@@ -7230,6 +7237,18 @@ impl Analyzer<'_> {
                 .check_arguments(id, inputs, call, &self.shapes)
                 .map_err(with_call_path)?;
         }
+        let active: Vec<Vec<TypeKey>> = self
+            .instances
+            .get(id)
+            .map(|instances| {
+                instances
+                    .iter()
+                    .filter(|(_, instance)| self.active.contains_key(*instance))
+                    .map(|((layouts, ..), _)| layouts.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut keyword_positions = Vec::new();
         let mut args: Vec<_> = inputs
             .iter()
             .enumerate()
@@ -7266,15 +7285,21 @@ impl Analyzer<'_> {
                 {
                     return address;
                 }
-                // A load callback can select a module from keyword options
-                // after merging them in a helper. Preserve the finite module
-                // choices in that instance's key across helper boundaries.
-                if self.stack.first().is_some_and(|frame| frame.source.name == crate::wire::LOAD_CHECK)
-                    && let Some(item) = self.shapes.list_element(argument.ty).flatten()
-                    && self.shapes.alternatives(&item).iter().any(|&entry|
-                        matches!(self.shapes.get(entry), Some(Shape::Tuple(pair))
-                            if matches!(pair.as_slice(), [Type::Atom(_), value] if self.shapes.exact_atoms(*value).is_some())))
+                // A load callback can merge keyword options in a helper,
+                // then transform individual pairs through a lifted mapper.
+                // Keep the finite choices in both functions' instance keys.
+                // Recursive state machines also pass atom pairs. Widen
+                // changing parameters instead of generating a body per state.
+                if self.in_module_load()
+                    && self.shapes.has_keyword_atoms(argument.ty)
+                    && (self.shapes.is_list_domain(argument.ty)
+                        || active.iter().all(|layouts| {
+                            let previous = layouts[index].ty();
+                            previous.canonical_key() == argument.ty.canonical_key()
+                                || !self.shapes.same_repr(previous, argument.ty)
+                        }))
                 {
+                    keyword_positions.push(index);
                     return argument.ty;
                 }
                 self.call_parameter(id, argument.ty)
@@ -7283,17 +7308,6 @@ impl Analyzer<'_> {
         // A recursive call that extends an improper-list argument would make a
         // new instance at every depth. Widen the argument to the improper list
         // of its items, as returns are widened; the call converts its value.
-        let active: Vec<Vec<TypeKey>> = self
-            .instances
-            .get(id)
-            .map(|instances| {
-                instances
-                    .iter()
-                    .filter(|(_, instance)| self.active.contains_key(*instance))
-                    .map(|((layouts, ..), _)| layouts.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
         for (position, arg) in args.iter_mut().enumerate() {
             if extends_argument(&self.shapes, *arg, &active, position) {
                 *arg = widen_improper_return(&mut self.shapes, *arg);
@@ -7317,7 +7331,7 @@ impl Analyzer<'_> {
         // through different adapters with identical argument layouts.
         // Include the root itself so recursion stays in the same instance.
         let root = self.stack.first().map_or(id, |frame| &frame.source);
-        let key = (
+        let mut key = (
             args.iter().map(|ty| ty.canonical_key()).collect(),
             literals.clone(),
             read_parameters.clone(),
@@ -7328,6 +7342,33 @@ impl Analyzer<'_> {
                 self.project.startup_phase(root)
             },
         );
+        // Two calls at each level of a nonrecursive chain can double
+        // the set of possible atom combinations. Share the ordinary
+        // parameter layouts after sixteen refinements of a signature.
+        // A different Rust layout needs a different body anyway.
+        const LOAD_SPECIALIZATIONS: usize = 16;
+        if !keyword_positions.is_empty()
+            && let Some(instances) = self.instances.get(id)
+            && instances.len() >= LOAD_SPECIALIZATIONS
+            && !instances.contains_key(&key)
+            && instances
+                .keys()
+                .filter(|(layouts, _, _, _, phase)| {
+                    *phase == StartupPhase::ModuleLoad
+                        && layouts
+                            .iter()
+                            .zip(&args)
+                            .all(|(old, &arg)| self.shapes.same_repr(old.ty(), arg))
+                })
+                .take(LOAD_SPECIALIZATIONS)
+                .count()
+                == LOAD_SPECIALIZATIONS
+        {
+            for index in keyword_positions {
+                args[index] = self.call_parameter(id, args[index]);
+                key.0[index] = args[index].canonical_key();
+            }
+        }
         let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
@@ -8305,7 +8346,16 @@ impl Analyzer<'_> {
                 #[cfg(feature = "independent")]
                 self.check_configured_operand(&target)?;
                 if let Some(module) = self.known_dispatch_atom(&target) {
-                    if self.receiver_conflict(&module, name, args.len()) {
+                    if self.receiver_conflict(&module, name, args.len())
+                        || self.absent_variable_receiver(&target, &module)
+                            && FunctionId::new(
+                                self.project.module_id(&module).as_ref(),
+                                name,
+                                args.len(),
+                            )
+                            .adapter()
+                            .is_none()
+                    {
                         let arguments = self.collection_items(args, caller, params)?;
                         let operands = std::iter::once(target).chain(arguments).collect();
                         self.dispatch_external_call(operands, 1, name, vec![], &expr.span)?
@@ -15029,11 +15079,7 @@ impl Analyzer<'_> {
         // can prove which modules the key can name.
         let fallback = if let Some(value) = &default {
             value.ty
-        } else if !self.startup_child
-            && self.stack.first().is_some_and(|frame| {
-                self.project.startup_phase(&frame.source) == StartupPhase::ModuleLoad
-            })
-        {
+        } else if self.in_module_load() {
             self.shapes.atom("nil")
         } else {
             Type::ATOM
@@ -15041,7 +15087,7 @@ impl Analyzer<'_> {
         let mut values = vec![fallback];
         if let Some(element) = element {
             let entries = self.shapes.alternatives(&element);
-            if self.shapes.has_tuple_tags(element)
+            if (self.shapes.has_tuple_tags(element) || self.in_module_load())
                 && let Some(keys) = self.read_key_choices(&key)
                 && !keys.is_empty()
             {
@@ -15049,8 +15095,16 @@ impl Analyzer<'_> {
                     entries
                         .iter()
                         .map(|&entry| {
-                            keys.iter()
-                                .any(|key| self.shapes.may_have_tuple_tag(element, entry, key))
+                            let names = match self.shapes.get(entry) {
+                                Some(Shape::Tuple(pair)) if self.in_module_load() => {
+                                    pair.first().and_then(|&tag| self.shapes.exact_atoms(tag))
+                                }
+                                _ => None,
+                            };
+                            keys.iter().any(|key| {
+                                names.is_none_or(|names| names.contains(key))
+                                    && self.shapes.may_have_tuple_tag(element, entry, key)
+                            })
                         })
                         .collect::<Box<[bool]>>(),
                 );

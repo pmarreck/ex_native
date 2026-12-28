@@ -527,6 +527,12 @@ defmodule ExNative.Std.DateTime do
   end
 end
 
+defmodule ExNative.Std.String.Chars.DateTime do
+  @moduledoc false
+
+  def to_string(value), do: DateTime.to_string(value)
+end
+
 defmodule ExNative.Native.CalendarConversion do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}

@@ -250,7 +250,7 @@ pub(super) fn nested_module(
     let child = format!("{module}.{part}");
     let child_meta = crate::kernel_macros::defmodule(alias, e);
     e.counter.set(e.counter.get() + 1);
-    e.context_modules.insert(0, child.clone());
+    std::rc::Rc::make_mut(&mut e.context_modules).insert(0, child.clone());
     let key = format!("Elixir.{part}");
     e.aliases.retain(|(name, _)| *name != key);
     e.aliases.push((key, child.clone()));

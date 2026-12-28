@@ -4931,6 +4931,8 @@ values	instructions	2387366151	2390127169	elixir -r values/sequence.ex -e Native
 values	instructions	90736	111226	exnative-application-0.0.0 -1267650600228229401496703205376
 values	instructions	2255216611	2254664760	elixir -r values/contracts.ex -e ContractValues.main() --
 values	instructions	45015	49430	exnative-application-0.0.0
+values	instructions	2276310233	2279762330	elixir -r values/contracts.ex -e ContractValues.module_main() --
+values	instructions	60236	61212	exnative-application-0.0.0
 values	instructions	2747857395	2747857976	exn check values/contracts.ex --native --entry ContractValues.bad_argument/0 --diagnostics json
 values	instructions	2747878612	2747875748	exn check values/contracts.ex --native --entry ContractValues.bad_result/0 --diagnostics json
 values	instructions	2747900454	2747886604	exn check values/contracts.ex --native --entry ContractValues.bad_nested/0 --diagnostics json
@@ -4938,6 +4940,8 @@ values	instructions	2747831833	2747828109	exn check values/contracts.ex --native
 values	instructions	2747849892	2747851801	exn check values/contracts.ex --native --entry ContractValues.overload_entry/0 --diagnostics json
 values	instructions	2747908943	2747907258	exn check values/contracts.ex --native --entry ContractValues.bad_map/0 --diagnostics json
 values	instructions	2747907347	2747907150	exn check values/contracts.ex --native --entry ContractValues.unresolved/0 --diagnostics json
+values	instructions	2867887774	2867882886	exn check values/contracts.ex --native --entry ContractValues.bad_module/0 --diagnostics json
+values	instructions	2867849356	2867856068	exn check values/contracts.ex --native --entry ContractValues.bad_module_result/0 --diagnostics json
 values	instructions	2255279925	2255456985	elixir -r values/contracts.ex -e ContractValues.signed_main() --
 values	instructions	52435	52474	exnative-application-0.0.0
 values	instructions	2255281786	2256453759	elixir -r values/contracts.ex -e ContractValues.signed_main() -- 17

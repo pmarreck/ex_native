@@ -24,12 +24,10 @@ defmodule GenServer do
       def handle_cast(_, _), do: unquote(cast_error)
     end
 
-    quote do
-      @behaviour GenServer
-      @before_compile GenServer
+    child = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 911 do
       def child_spec(arg), do: unquote(spec(opts))
-      unquote(call)
-      unquote(cast)
+    end
+    info = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 944 do
       def handle_info(message, state) do
         name = unquote(identity)
         report = %{label: {GenServer, :no_handle_info},
@@ -38,8 +36,23 @@ defmodule GenServer do
                                  report_cb: &GenServer.format_report/1})
         {:noreply, state}
       end
+    end
+    terminate = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 989 do
       def terminate(_, _), do: :ok
+    end
+    change = quote file: "/build/source/lib/elixir/lib/gen_server.ex", line: 994 do
       def code_change(_, state, _), do: {:ok, state}
+    end
+
+    quote do
+      @behaviour GenServer
+      @before_compile GenServer
+      unquote(child)
+      unquote(call)
+      unquote(cast)
+      unquote(info)
+      unquote(terminate)
+      unquote(change)
       defoverridable child_spec: 1, handle_call: 3, handle_cast: 2, handle_info: 2, terminate: 2, code_change: 3
     end
   end

@@ -82,13 +82,17 @@ pub(super) fn link(
     }
     // Application.start/2 is called by the controller, even when no
     // source expression names the callback module as a receiver.
-    for start in out
-        .project
-        .application_specs
-        .iter()
-        .filter_map(|s| s.start.as_ref())
-    {
-        pending.modules.insert(format!("Elixir.{}", start.module));
+    for spec in &out.project.application_specs {
+        let Some(start) = &spec.start else { continue };
+        // OTP resources list Erlang callback modules under the original
+        // atom. Mix callbacks otherwise use an Elixir module name.
+        pending
+            .modules
+            .insert(if spec.modules.contains(&start.module) {
+                start.module.clone()
+            } else {
+                format!("Elixir.{}", start.module)
+            });
     }
     pending.request(&out.references);
     let mut linked = BTreeSet::new();

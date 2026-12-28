@@ -43,6 +43,7 @@ sources! {
     Task => "task",
     ServerReport => "gen_server_report",
     Supervisor => "supervisor",
+    RuntimeTools => "runtime_tools",
     Registry => "registry",
     RegistryStartup => "registry_startup",
     RegistryLock => "registry_lock",

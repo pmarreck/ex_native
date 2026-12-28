@@ -296,10 +296,19 @@ impl Graph {
             "elixir".to_owned(),
         ];
         let mut optional = vec![];
-        let extra = manifest.application.extra;
-        for name in &extra {
-            if !included.contains(name) && !applications.contains(name) {
-                applications.push(name.clone());
+        // Mix preserves the first position, but a required declaration
+        // wins over an optional one regardless of their order.
+        for (name, is_optional) in manifest.application.extra {
+            if included.contains(&name) {
+                continue;
+            }
+            if !applications.contains(&name) {
+                if is_optional {
+                    optional.push(name.clone());
+                }
+                applications.push(name);
+            } else if !is_optional {
+                optional.retain(|app| app != &name);
             }
         }
         for dep in manifest.deps {
@@ -347,29 +356,24 @@ pub(super) fn compile(
     let mut graph = Graph::default();
     let profile = manifest::Profile::root(lib);
     let root = graph.load(path, None, &profile)?;
+    resources::add_bundled(&mut graph, utf8(&path.join("mix.exs"))?)?;
     // Keep application metadata intact. Only selected optional apps
     // participate in startup, even when selected by a later sibling.
+    let available = graph
+        .specs
+        .iter()
+        .map(|spec| spec.app.clone())
+        .collect::<BTreeSet<_>>();
     for spec in &mut graph.specs {
         if let Some(optional) = graph.optional.get(&spec.app) {
             spec.dependencies
-                .retain(|name| !optional.contains(name) || graph.paths.contains_key(name));
+                .retain(|name| !optional.contains(name) || available.contains(name));
         }
     }
     let mut out = Compilation {
         warnings: std::mem::take(&mut graph.warnings),
         ..Default::default()
     };
-    if !graph.paths.contains_key("logger")
-        && graph
-            .specs
-            .iter()
-            .any(|spec| spec.dependencies.iter().any(|app| app == "logger"))
-    {
-        graph.specs.push(resources::logger(
-            &mut graph.defaults,
-            utf8(&path.join("mix.exs"))?.into(),
-        )?);
-    }
     let settings = configuration::apply(
         &graph.config_path,
         &profile,

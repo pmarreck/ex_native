@@ -55,7 +55,7 @@ pub(crate) fn expand_local_call(
     e: Env,
 ) -> Expanded<Out> {
     if is_module_def_in_code(name, meta, args.len(), &e) {
-        crate::definitions::fragments::expand_in_code(name, meta, args, s, e)
+        crate::definitions::fragments::expand_in_code(name, meta, args, s, e, false)
     } else {
         expand_local_call_inner(name, meta, args, s, e)
     }
@@ -184,6 +184,21 @@ pub(crate) fn expand_dot_call(
             let (left, sl, el) = expand(left, sl, e)?;
             match atom(&left) {
                 Some(receiver) => {
+                    // A macro can return a list of quoted blocks, each
+                    // containing a qualified declaration. These are
+                    // expressions, outside the module's top-level collector.
+                    // A resolved Kernel call is independent of local imports.
+                    if receiver == "Elixir.Kernel"
+                        && el.module.is_some()
+                        && el.function.is_none()
+                        && el.context == Context::None
+                        && crate::kernel_macros::defines_function(right)
+                        && matches!(args.len(), 1 | 2)
+                    {
+                        return crate::definitions::fragments::expand_in_code(
+                            right, meta, args, s, el, true,
+                        );
+                    }
                     if receiver == "Elixir.Application"
                         && el.settings.is_some()
                         && el.function.is_none()

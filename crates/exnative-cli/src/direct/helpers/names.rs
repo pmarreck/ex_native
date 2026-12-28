@@ -12,6 +12,8 @@ pub(in crate::direct) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.DynamicSupervisor" => "Elixir.DynamicSupervisor",
         "Elixir.ExNative.Std.GenServer" => "Elixir.GenServer",
         "Elixir.ExNative.Std.Erlang.GenServer" => "gen_server",
+        "Elixir.ExNative.Std.Erlang.RuntimeTools" => "runtime_tools",
+        "Elixir.ExNative.Std.Erlang.TtbAutostart" => "ttb_autostart",
         "Elixir.ExNative.Std.Erlang.Global" => "global",
         "Elixir.ExNative.Std.FunctionClauseError" => "Elixir.FunctionClauseError",
         "Elixir.ExNative.Std.Erlang.Logger" => "logger",
@@ -28,6 +30,10 @@ pub(in crate::direct) fn public_name(module: &str) -> Option<&str> {
             "Elixir.Calendar.UTCOnlyTimeZoneDatabase"
         }
         "Elixir.ExNative.Std.Date" => "Elixir.Date",
+        "Elixir.ExNative.Std.String.Chars.Date" => "Elixir.String.Chars.Date",
+        "Elixir.ExNative.Std.String.Chars.Time" => "Elixir.String.Chars.Time",
+        "Elixir.ExNative.Std.String.Chars.NaiveDateTime" => "Elixir.String.Chars.NaiveDateTime",
+        "Elixir.ExNative.Std.String.Chars.DateTime" => "Elixir.String.Chars.DateTime",
         "Elixir.ExNative.Std.Time" => "Elixir.Time",
         "Elixir.ExNative.Std.NaiveDateTime" => "Elixir.NaiveDateTime",
         "Elixir.ExNative.Std.DateTime" => "Elixir.DateTime",
@@ -85,6 +91,7 @@ pub(in crate::direct) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.RegistryStartup" => RegistryStartup,
         "Elixir.ExNative.Native.RegistryLockServer" => RegistryLock,
         "logger" | "Elixir.ExNative.Native.LoggerHandlerController" => Logger,
+        "runtime_tools" | "ttb_autostart" => RuntimeTools,
         "Elixir.Logger" => LoggerApi,
         "Elixir.ExNative.Native.LoggerFilters" | "Elixir.ExNative.Native.LoggerConfig" => {
             LoggerConfig
@@ -108,12 +115,17 @@ pub(in crate::direct) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.LoggerFormatterMetadata" => FormatterMetadata,
         "Elixir.FunctionClauseError" => FunctionClause,
         "Elixir.Calendar"
+        | "Elixir.String.Chars.DateTime"
         | "Elixir.DateTime"
         | "Elixir.Calendar.UTCOnlyTimeZoneDatabase"
         | "Elixir.ExNative.Native.CalendarConversion" => Calendar,
-        "Elixir.Date" | "Elixir.ExNative.Native.CalendarDateInspect" => Date,
-        "Elixir.Time" => Time,
-        "Elixir.NaiveDateTime" | "Elixir.ExNative.Native.CalendarNaiveInspect" => Naive,
+        "Elixir.Date"
+        | "Elixir.String.Chars.Date"
+        | "Elixir.ExNative.Native.CalendarDateInspect" => Date,
+        "Elixir.Time" | "Elixir.String.Chars.Time" => Time,
+        "Elixir.NaiveDateTime"
+        | "Elixir.String.Chars.NaiveDateTime"
+        | "Elixir.ExNative.Native.CalendarNaiveInspect" => Naive,
         "Elixir.Calendar.ISO" | "Elixir.ExNative.Native.CalendarISOFormat" => Iso,
         "Elixir.ExNative.Native.CalendarISOText" => IsoText,
         "Elixir.ExNative.Native.CalendarISOShift" => IsoShift,

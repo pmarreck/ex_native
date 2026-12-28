@@ -150,6 +150,7 @@ tests/m0/independent-use.ex
 tests/m0/independent-values.ex
 tests/m0/independent.ex
 tests/m0/lexical.ex
+tests/m0/runtime-tools.ex
 tests/m1/cross-target.ex
 tests/m1/fixtures/actor.ex
 tests/m1/fixtures/calls.ex

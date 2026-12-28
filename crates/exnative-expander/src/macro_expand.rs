@@ -6,6 +6,7 @@ mod helpers;
 
 use std::rc::Rc;
 
+use exnative_eval::program::CallerEnv;
 use exnative_eval::{Evaluated, Host, Value};
 use exnative_syntax::term::Term;
 
@@ -21,16 +22,16 @@ pub(crate) use helpers::{code_string_to_quoted, is_body_macro, unwrap_kernel_def
 #[derive(Debug)]
 struct Expansion {
     env: Env,
-    caller: Value,
+    caller: CallerEnv,
     counters: std::cell::RefCell<Vec<Vec<i64>>>,
 }
 
-pub(crate) fn host(env: &Env, caller: &Value) -> Rc<dyn Host> {
+pub(crate) fn host(env: &Env, caller: impl Into<CallerEnv>) -> Rc<dyn Host> {
     let mut env = env.clone();
     env.macro_expand_depth += 1;
     Rc::new(Expansion {
         env,
-        caller: caller.clone(),
+        caller: caller.into(),
         counters: std::cell::RefCell::new(Vec::new()),
     })
 }
@@ -393,7 +394,7 @@ mod tests {
         let mut env = Env::new("nofile");
         let args = [Value::Int(1), Value::nil()];
         let call = |env: &Env, caller| {
-            host(env, &caller)
+            host(env, caller)
                 .call("Elixir.Macro", "expand", &args)
                 .unwrap()
         };
@@ -433,7 +434,7 @@ mod tests {
             (Value::atom("line"), Value::Int(1)),
             (Value::atom("module"), Value::atom("Elixir.Other")),
         ]);
-        let h = host(&env, &base_caller);
+        let h = host(&env, base_caller.clone());
         assert!(matches!(
             h.call("Elixir.Macro", "expand", &[Value::Int(1), updated]),
             Some(Ok(Value::Int(1)))

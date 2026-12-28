@@ -66,6 +66,134 @@ pub(super) fn modules(spec: &mut ApplicationSpec, file: String) -> Result<(), St
     Ok(())
 }
 
+// Follow required and included applications to a fixed point. A resource
+// found on disk always owns its name. Merely knowing a module's name
+// from the release inventory does not supply an application callback.
+pub(super) fn add_bundled(graph: &mut super::Graph, file: &str) -> Result<(), String> {
+    let mut known = graph
+        .paths
+        .keys()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut index = 0;
+    while index < graph.specs.len() {
+        let spec = &graph.specs[index];
+        let requested = spec
+            .dependencies
+            .iter()
+            .chain(&spec.included)
+            .filter(|app| known.insert((*app).clone()))
+            .cloned()
+            .collect::<Vec<_>>();
+        for name in requested {
+            if name == "logger" {
+                graph.specs.push(logger(&mut graph.defaults, file.into())?);
+            } else if let Some(row) = include_str!("release-resources.tsv")
+                .lines()
+                .find(|row| row.split_once('\t').is_some_and(|(app, _)| app == name))
+            {
+                graph.specs.push(resource(row, file, &mut graph.defaults)?);
+            }
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+fn resource(
+    row: &str,
+    file: &str,
+    env: &mut Vec<super::ApplicationEnv>,
+) -> Result<ApplicationSpec, String> {
+    let fields: [&str; 6] = row
+        .split('\t')
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| "invalid bundled application resource")?;
+    let [app, version, description, deps, registered, names] = fields;
+    let span = Span {
+        file: file.into(),
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let atoms_in = |names: &str| {
+        names
+            .split_terminator(',')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let dependencies = atoms_in(deps);
+    let modules = atoms_in(names);
+    let callback = (app == "runtime_tools").then(|| (app.to_owned(), Term::list(vec![])));
+    let mut metadata = metadata(app, version, &dependencies, &[], &[], &callback, &span)?;
+    for (key, term) in [
+        ("description", charlist(description)),
+        ("registered", atoms(&atoms_in(registered))),
+        ("modules", atoms(&modules)),
+    ] {
+        metadata.insert(key.into(), field(app, key, &term, &span)?);
+    }
+    let start = if let Some((module, argument)) = callback {
+        Some(crate::wire::ApplicationStart {
+            module,
+            argument: field(app, "argument", &argument, &span)?,
+        })
+    } else {
+        None
+    };
+    let defaults = if app == "crypto" {
+        resource_defaults(
+            app,
+            &span,
+            env,
+            [
+                ("fips_mode", Term::atom("false")),
+                ("rand_cache_size", Term::int(896)),
+            ],
+        )?
+    } else {
+        BTreeMap::new()
+    };
+    Ok(ApplicationSpec {
+        app: app.into(),
+        dependencies,
+        modules,
+        included: vec![],
+        start,
+        metadata,
+        defaults,
+        persisted: BTreeMap::new(),
+    })
+}
+
+fn resource_defaults(
+    app: &str,
+    span: &Span,
+    env: &mut Vec<super::ApplicationEnv>,
+    values: impl IntoIterator<Item = (&'static str, Term)>,
+) -> Result<BTreeMap<String, Expr>, String> {
+    let mut defaults = BTreeMap::new();
+    for (key, value) in values {
+        defaults.insert(
+            key.to_owned(),
+            field(app, &format!("defaults.{key}"), &value, span)?,
+        );
+        env.push(super::ApplicationEnv {
+            app: app.into(),
+            key: key.into(),
+            value: expression(
+                &value,
+                format!("application_env.{app}.{key}"),
+                span,
+                &mut Lowering::default(),
+            )?,
+        });
+    }
+    Ok(defaults)
+}
+
 // The public Logger resource describes module ownership. The linked code
 // comes from ExNative’s own library and the native helper registry.
 pub(super) fn logger(
@@ -121,25 +249,7 @@ pub(super) fn logger(
     ] {
         properties.insert(key.into(), field("logger", key, &term, &span)?);
     }
-    // Defaults from Logger's public application resource in Elixir 1.20.5.
-    // Keep them distinct from the project's persistent configuration.
-    let mut defaults = BTreeMap::new();
-    for (key, value) in logger_defaults() {
-        defaults.insert(
-            key.to_owned(),
-            field("logger", &format!("defaults.{key}"), &value, &span)?,
-        );
-        env.push(super::ApplicationEnv {
-            app: "logger".into(),
-            key: key.into(),
-            value: expression(
-                &value,
-                format!("application_env.logger.{key}"),
-                &span,
-                &mut Lowering::default(),
-            )?,
-        });
-    }
+    let defaults = resource_defaults("logger", &span, env, logger_defaults())?;
     Ok(ApplicationSpec {
         app: "logger".to_owned(),
         dependencies,

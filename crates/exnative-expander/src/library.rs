@@ -123,7 +123,7 @@ impl Library {
         loader: Loader,
     ) -> Expanded<Expansion> {
         let mut top = Env::new(file);
-        relative_file.clone_into(&mut top.relative_file);
+        top.relative_file = relative_file.into();
         top.loader = Some(loader);
         top.library = self.clone();
         expand_in(forms, top)

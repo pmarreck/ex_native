@@ -63,3 +63,44 @@ defmodule WrappedDefault do
   @before_compile WrapCall
   def main, do: call(:conn, :opts)
 end
+
+defmodule ExpanderCase.GeneratedBlocks do
+  defmacro __before_compile__(_env) do
+    kind = :defp
+    blocks =
+      for {name, n} <- [first: 11, second: 31] do
+        quote do
+          Kernel.unquote(kind)(unquote(name)(value)) do
+            value + unquote(n)
+          end
+          def generated(unquote(n)), do: unquote(name)(0)
+        end
+      end
+
+    quote do
+      unquote(blocks)
+      def total, do: generated(11) + generated(31)
+    end
+  end
+end
+
+defmodule ExpanderCase.GeneratedClient do
+  import Kernel, except: [defp: 2]
+  @before_compile ExpanderCase.GeneratedBlocks
+end
+
+defmodule ExpanderCase.DefinitionResults do
+  items = [
+    Kernel.def(add(x, y \\ 2) when is_integer(x), do: x + y),
+    def(plain, do: :ok),
+    Kernel.defmacro(identity(x), do: x)
+  ]
+  @items items
+
+  for n <- [1, 2] do
+    def left(unquote(n)), do: unquote(n)
+    def right(unquote(n)), do: unquote(n)
+  end
+
+  def results, do: @items
+end

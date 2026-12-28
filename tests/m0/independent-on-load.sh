@@ -1,5 +1,59 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+# Pairs in a recursive helper can be states, not keyword options.
+# Count emitted bodies directly, independently of compiler speed.
+for states in 20 40; do
+  {
+    echo 'defmodule BootStates do'
+    echo '  @on_load :init'
+    echo '  def init, do: walk({:state, :s1})'
+    for ((i=1; i<states; i++)); do
+      printf '  def walk({:state, :s%d}), do: walk({:state, :s%d})\n' "$i" "$((i+1))"
+    done
+    printf '  def walk({:state, :s%d}), do: :ok\n' "$states"
+    echo '  def main, do: :ok'
+    echo 'end'
+  # parser corpus: captured boot-states
+  } >"states-$states.ex"
+  capture_parser_source boot-states "states-$states.ex"
+  exn emit-rust "states-$states.ex" --native --entry BootStates.main/0 --out-dir "states-$states"
+  bodies=$(jq -e '[.functions | keys[] | select(startswith("BootStates.walk"))] | length' \
+    "states-$states/reachability.json")
+  test "$bodies" -gt 0
+  test "$bodies" -le 2
+  if [[ $states == 20 ]]; then
+    first_count=$bodies
+  else
+    test "$bodies" = "$first_count"
+  fi
+done
+
+# Acyclic helpers can also double their distinct argument sets at each
+# level. Count the final function's bodies, including the shared fallback.
+{
+  echo 'defmodule BootBranches do'
+  echo '  @on_load :init'
+  echo '  def init do'
+  echo '    step1({:key, :initial})'
+  echo '    :ok'
+  echo '  end'
+  for ((i=1; i<=8; i++)); do
+    printf '  def step%d({k, v}) do\n' "$i"
+    printf '    step%d({k, v})\n' "$((i+1))"
+    printf '    step%d({k, if(System.get_env("BOOT%d"), do: v, else: :choice%d)})\n' "$((i+1))" "$i" "$i"
+    echo '  end'
+  done
+  echo '  def step9({_, v}), do: IO.puts(Atom.to_string(v))'
+  echo '  def main, do: :ok'
+  echo 'end'
+# parser corpus: captured boot-states
+} >branches.ex
+capture_parser_source boot-states branches.ex
+exn emit-rust branches.ex --native --entry BootBranches.main/0 --out-dir branches
+jq -e '[.functions | keys[] | select(startswith("BootBranches.step9"))]
+  | length > 0 and length <= 17' branches/reachability.json
+
 # Embedded releases validate with the build settings, even when no entry
 # reaches the module. Runtime configuration only affects subsequent calls.
 mkdir -p package/{lib,config,tool/lib}
@@ -27,12 +81,14 @@ cat > package/config/config.exs <<'EX'
 import Config
 config :hook_app, :adapter, BuildAdapter
 config :hook_app, Mailer, adapter: BuildAdapter
+config :hook_app, Mixed, adapter: BuildAdapter, port: 465, relay: "local", token: {:system, "MAIL_KEY"}
 EX
 cat > package/config/runtime.exs <<'EX'
 import Config
 config :hook_app, :seen, Configured.build_adapter?()
 config :hook_app, :adapter, RuntimeAdapter
 config :hook_app, Mailer, adapter: RuntimeAdapter, key: System.get_env("MAIL_KEY")
+config :hook_app, Later, adapter: RuntimeAdapter, key: System.get_env("MAIL_KEY")
 EX
 cat > package/lib/app.ex <<'EX'
 defmodule BuildAdapter do
@@ -46,6 +102,13 @@ end
 defmodule MailerConfig do
   def parse(app, mailer, base, overrides) do
     base |> Keyword.merge(Application.get_env(app, mailer, [])) |> Keyword.merge(overrides)
+  end
+
+  def interpolate(config) do
+    Enum.map(config, fn
+      {key, {:system, variable}} -> {key, System.get_env(variable)}
+      {key, value} -> {key, value}
+    end)
   end
 
   def validate(adapter) do
@@ -66,6 +129,18 @@ defmodule Mailer do
   @on_load :validate_dependency
   def validate_dependency do
     config = MailerConfig.parse(:hook_app, __MODULE__, [otp_app: :hook_app], [])
+    # A mapper and its enclosing helper must preserve adapter choices.
+    # The same pair layout below needs a different dispatch target.
+    mapped = MailerConfig.interpolate(config)
+    :ok = MailerConfig.validate(Keyword.get(mapped, :adapter))
+    other = MailerConfig.interpolate([adapter: RuntimeAdapter])
+    :abort = MailerConfig.validate(Keyword.get(other, :adapter))
+    mixed = MailerConfig.parse(:hook_app, Mixed, [otp_app: :hook_app], []) |> MailerConfig.interpolate()
+    BuildAdapter = Keyword.get(mixed, :adapter)
+    :ok = MailerConfig.validate(Keyword.get(mixed, :adapter))
+    later = MailerConfig.parse(:hook_app, Later, [otp_app: :hook_app], []) |> MailerConfig.interpolate()
+    nil = Keyword.get(later, :adapter)
+    :ok = MailerConfig.validate(Keyword.get(later, :adapter))
     MailerConfig.validate(Keyword.get(config, :adapter))
   end
 end

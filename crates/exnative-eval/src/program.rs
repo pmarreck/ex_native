@@ -78,8 +78,34 @@ pub struct Program {
 /// Keep that callback scoped to the call, even for a cached program.
 #[derive(Debug)]
 struct Caller {
-    env: Value,
+    env: CallerEnv,
     host: Option<Rc<dyn Host>>,
+}
+
+type CallerSnapshot = std::cell::LazyCell<Value, Box<dyn FnOnce() -> Value>>;
+
+/// A macro and its expansion host see the same snapshot. Most macros
+/// never inspect it, so leave large lexical tables unmaterialized.
+#[derive(Clone, Debug)]
+pub struct CallerEnv(Rc<CallerSnapshot>);
+
+impl CallerEnv {
+    pub fn new(build: impl FnOnce() -> Value + 'static) -> Self {
+        Self(Rc::new(CallerSnapshot::new(Box::new(build))))
+    }
+}
+
+impl From<Value> for CallerEnv {
+    fn from(value: Value) -> Self {
+        Self::new(move || value)
+    }
+}
+
+impl std::ops::Deref for CallerEnv {
+    type Target = Value;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 /// What the code around the evaluator answers: the calls a module's body
@@ -267,7 +293,7 @@ impl Program {
         module: &str,
         name: &str,
         args: Vec<Value>,
-        caller: Value,
+        caller: impl Into<CallerEnv>,
         host: Option<Rc<dyn Host>>,
     ) -> Evaluated<Value> {
         let macro_clauses = self
@@ -286,7 +312,10 @@ impl Program {
             return unsupported(format!("calls nested more than {MAX_DEPTH} deep"));
         }
         self.depth.set(depth + 1);
-        let outer = self.caller.replace(Some(Caller { env: caller, host }));
+        let outer = self.caller.replace(Some(Caller {
+            env: caller.into(),
+            host,
+        }));
         let result = self.run_clauses(module, name, definition, &args, |frame, term| {
             frame.expr(term)
         });
@@ -333,7 +362,7 @@ impl Program {
     /// `__CALLER__`, in the body of a macro that runs.
     pub(crate) fn caller(&self) -> Evaluated<Value> {
         match &*self.caller.borrow() {
-            Some(caller) => Ok(caller.env.clone()),
+            Some(caller) => Ok((*caller.env).clone()),
             None => unsupported("__CALLER__ outside a macro that runs"),
         }
     }

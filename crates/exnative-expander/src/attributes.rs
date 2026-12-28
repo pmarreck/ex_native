@@ -412,7 +412,7 @@ pub(crate) fn host(module: &str, e: &Env) -> Rc<dyn exnative_eval::Host> {
         loader: e.loader.clone(),
         host: e.host.clone(),
         name: module.to_owned(),
-        file: e.file.clone(),
+        file: e.file.to_string(),
         attributes: Rc::clone(&e.attributes),
         defined: Rc::clone(&e.defined),
         body_eval: Rc::clone(&e.body_eval),

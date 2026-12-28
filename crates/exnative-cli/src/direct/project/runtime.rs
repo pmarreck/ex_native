@@ -298,9 +298,12 @@ pub(super) fn prepare(graph: &mut Graph, root: &str, out: &mut Compilation) -> R
     out.project.runtime_writes = refs.boot.clone();
     out.references.push(refs);
     out.project.runtime_settings = Some(script.values.keys().cloned().collect());
-    script
-        .values
-        .retain(|(app, _), _| graph.paths.contains_key(app) || app == "elixir");
+    // Bundled resources have application specifications but no Mix
+    // project path. Their runtime writes use the same loader as the root.
+    script.values.retain(|(app, _), _| {
+        matches!(app.as_str(), "kernel" | "stdlib" | "elixir")
+            || graph.specs.iter().any(|spec| &spec.app == app)
+    });
     // Only emit private helpers used by this script. A single write
     // per setting never has two pending updates to combine.
     let combine = if script.combines { COMBINE } else { "" };

@@ -121,4 +121,16 @@ defmodule ContractValues do
     IO.puts(positive(value) * 2)
     IO.puts(positive(abs(-1)))
   end
+
+  @spec modules([module | {atom, module()}]) :: [module() | {atom(), module()}]
+  defp modules(items), do: items
+
+  def module_main do
+    IO.inspect(modules([String, :not_loaded, {:otp, :lists}]))
+  end
+
+  def bad_module, do: modules([{:otp, "lists"}])
+
+  @spec bad_module_result() :: module()
+  def bad_module_result, do: 7
 end

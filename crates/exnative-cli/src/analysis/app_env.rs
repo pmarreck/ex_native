@@ -225,18 +225,17 @@ impl Analyzer<'_> {
         // Keep the actual read (and eager default). Withdraw this proof
         // on reanalysis if any application code also writes the cell.
         #[cfg(feature = "independent")]
-        let (layout, value) = if !mutation
-            && always_set
-            && !self.startup_child
-            && self.stack.first().is_some_and(|frame| {
-                self.project.startup_phase(&frame.source) == super::StartupPhase::ModuleLoad
-            })
+        let fixed_at_load = !mutation
+            && self.in_module_load()
             && self
                 .project
                 .mutable_settings
                 .as_ref()
                 .is_some_and(|settings| !settings.contains_key(&(app.clone(), key.clone())))
-            && !self.env.cells[cell].written_by_application
+            && !self.env.cells[cell].written_by_application;
+        #[cfg(feature = "independent")]
+        let (layout, value) = if fixed_at_load
+            && always_set
             && let Some(initial) = self.env.cells[cell].initial.as_ref()
             && matches!(initial.kind, ExprKind::List { .. })
             && let Some(literal) = super::literal::copy_option_literal(initial)
@@ -289,6 +288,20 @@ impl Analyzer<'_> {
                         args.next().expect("resolved default")
                     }
                     _ => nil(),
+                };
+                // A later runtime.exs assignment cannot introduce an
+                // adapter into the load callback's empty option list.
+                #[cfg(feature = "independent")]
+                let stored = if fixed_at_load
+                    && !configured
+                    && matches!(self.shapes.list_element(default.ty), Some(None))
+                    && !self.env_lifecycle.contains(&app)
+                    && !self.env.lifecycle.contains(&app)
+                {
+                    self.env.cells[cell].keyword_read = true;
+                    false
+                } else {
+                    stored
                 };
                 let ty = match (stored, always_set) {
                     (_, true) => layout,

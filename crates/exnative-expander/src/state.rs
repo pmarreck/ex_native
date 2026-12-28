@@ -186,12 +186,14 @@ pub(crate) struct BodyEval {
 pub struct Env {
     /// The module being defined, as its atom's text.
     pub module: Option<String>,
-    pub file: String,
+    pub file: Rc<str>,
     /// Explicit compilation root for relative kept files in quoted code.
     pub(crate) cwd: Option<std::rc::Rc<std::path::Path>>,
     /// Relative to the Mix application compiling the current source.
-    pub relative_file: String,
+    pub relative_file: Rc<str>,
     pub line: i64,
+    /// Remember unquote in a definition before evaluating its template.
+    pub(crate) definition_has_unquote: bool,
     /// The function being defined, as a name and an arity.
     pub function: Option<(String, usize)>,
     pub context: Context,
@@ -200,7 +202,7 @@ pub struct Env {
     pub(crate) macro_expand_depth: usize,
     /// The modules required, sorted: Elixir's default, Application and
     /// Kernel, and those `require` adds.
-    pub requires: Vec<String>,
+    pub requires: Rc<Vec<String>>,
     /// The aliases `alias` and `require ..., as:` define, each the module
     /// an alias's atom stands for, in Elixir's order.
     pub aliases: Vec<(String, String)>,
@@ -227,7 +229,7 @@ pub struct Env {
     pub imported: Rc<RefCell<BTreeMap<(String, usize), String>>>,
     /// The modules the top level defined so far, `context_modules`, each
     /// added as its `defmodule` expands.
-    pub context_modules: Vec<String>,
+    pub context_modules: Rc<Vec<String>>,
     /// The module's counter, `elixir_module:next_counter/1`'s, which every
     /// macro expansion and every capture's argument advances, shared by
     /// every environment of the module.
@@ -311,16 +313,23 @@ impl std::fmt::Debug for ExtraHost {
 impl Env {
     /// `elixir_env:new/0`, at line 1 of `file`.
     pub fn new(file: &str) -> Self {
+        // Cloned lexical snapshots usually share both file names. A
+        // kept quote or a new source unit can replace either independently.
+        let file: Rc<str> = file.into();
         Self {
             module: None,
-            file: file.to_owned(),
+            file: Rc::clone(&file),
             cwd: None,
-            relative_file: file.to_owned(),
+            relative_file: file,
             line: 1,
+            definition_has_unquote: false,
             function: None,
             context: Context::None,
             macro_expand_depth: 0,
-            requires: vec!["Elixir.Application".to_owned(), "Elixir.Kernel".to_owned()],
+            requires: Rc::new(vec![
+                "Elixir.Application".to_owned(),
+                "Elixir.Kernel".to_owned(),
+            ]),
             aliases: Vec::new(),
             macro_aliases: Vec::new(),
             loaded: Rc::new(BTreeMap::new()),
@@ -330,7 +339,7 @@ impl Env {
             functions: kernel_imports(KERNEL_FUNCTIONS),
             macros: kernel_imports(KERNEL_MACROS),
             imported: Rc::new(RefCell::new(BTreeMap::new())),
-            context_modules: Vec::new(),
+            context_modules: Rc::default(),
             counter: Rc::new(Cell::new(0)),
             attributes: Rc::new(RefCell::new(Attributes::default())),
             body_eval: Rc::default(),

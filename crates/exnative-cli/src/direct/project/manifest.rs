@@ -312,25 +312,23 @@ fn defaults(options: &Term) -> Option<Vec<(String, Term)>> {
 pub(super) struct Application {
     pub defaults: Vec<(String, Term)>,
     pub start: Option<(String, Term)>,
-    pub extra: Vec<String>,
+    pub extra: Vec<(String, bool)>,
     pub included: Vec<String>,
 }
 
-fn names(options: &Term, key: &str) -> Option<Vec<String>> {
-    let Some(items) = get(options, key) else {
+fn extra_applications(options: &Term) -> Option<Vec<(String, bool)>> {
+    let Some(items) = get(options, "extra_applications") else {
         return Some(vec![]);
     };
     let mut out = Vec::new();
     for item in list(items)? {
         if let Some(name) = atom(item) {
-            out.push(name.to_owned());
+            out.push((name.to_owned(), false));
         } else if let [name, mode] = tuple(item)
             && let Some(app) = atom(name)
             && matches!(atom(mode), Some("optional" | "required"))
         {
-            if atom(mode) == Some("required") {
-                out.push(app.to_owned());
-            }
+            out.push((app.to_owned(), atom(mode) == Some("optional")));
         } else {
             return None;
         }
@@ -362,8 +360,14 @@ fn application(options: &Term) -> Option<Application> {
     Some(Application {
         defaults: defaults(options)?,
         start,
-        extra: names(options, "extra_applications")?,
-        included: names(options, "included_applications")?,
+        extra: extra_applications(options)?,
+        included: match get(options, "included_applications") {
+            None => vec![],
+            Some(items) => list(items)?
+                .iter()
+                .map(|item| atom(item).map(str::to_owned))
+                .collect::<Option<_>>()?,
+        },
     })
 }
 

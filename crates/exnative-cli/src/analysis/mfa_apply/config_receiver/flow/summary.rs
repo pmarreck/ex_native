@@ -9,6 +9,30 @@ pub(super) fn summaries<'a>(
     paths: &Paths,
     #[cfg(feature = "independent")] writer: Option<&Project>,
 ) -> BTreeMap<FunctionId, Summary<'a>> {
+    // Only trace_case introduces a receiver. Without such an operand
+    // no caller can inherit a receiver from another function, even in a
+    // recursive cycle. Write summaries serve other proofs as well.
+    #[cfg(feature = "independent")]
+    let reads = writer.is_none();
+    #[cfg(not(feature = "independent"))]
+    let reads = true;
+    if reads
+        && !functions.values().any(|function| {
+            let mut dispatch = false;
+            function.body.walk(&mut |expr| {
+                dispatch |= matches!(
+                    &expr.kind,
+                    super::ExprKind::Case {
+                        module_subject: Some(_),
+                        ..
+                    }
+                );
+            });
+            dispatch
+        })
+    {
+        return BTreeMap::new();
+    }
     #[cfg(feature = "independent")]
     let indexed = writer.is_some() && functions.keys().any(super::indexed::selector);
     let mut known = BTreeMap::new();
@@ -216,6 +240,13 @@ pub(super) fn summaries<'a>(
             }
             changed |= size != summary.returned.len() + summary.receivers.len();
             if changed && let Some(users) = callers.get(id) {
+                // A recursive list walk can discover just one more tail
+                // per visit. Finish its own read summary before visiting
+                // every caller again. The other readers stay queued and
+                // any later change in a dependency still wakes this one.
+                if reads && users.contains(id) {
+                    remaining.insert(id);
+                }
                 pending.extend(users.difference(&remaining).copied());
             }
         }

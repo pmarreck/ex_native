@@ -289,7 +289,7 @@ impl Project {
     ) -> Expanded<Expansion> {
         let mut env = Env::new(source.file);
         env.discovering = self.discovering;
-        source.relative.clone_into(&mut env.relative_file);
+        env.relative_file = source.relative.into();
         env.loader = Some(loader);
         env.host = self.host.clone();
         env.library = library.clone();

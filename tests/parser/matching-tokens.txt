@@ -651,6 +651,7 @@ frontend/native_helpers/regex_import.ex
 frontend/native_helpers/registry.ex
 frontend/native_helpers/registry_lock.ex
 frontend/native_helpers/registry_startup.ex
+frontend/native_helpers/runtime_tools.ex
 frontend/native_helpers/standard_binary_input.ex
 frontend/native_helpers/standard_input.ex
 frontend/native_helpers/standard_output.ex
@@ -2421,6 +2422,7 @@ tests/m0/frontend-test.exs
 tests/m0/hello.ex
 tests/m0/invalid.ex
 tests/m0/lexical.ex
+tests/m0/runtime-tools.ex
 tests/m1/cross-target.ex
 tests/m1/fixtures/actor.ex
 tests/m1/fixtures/calls.ex

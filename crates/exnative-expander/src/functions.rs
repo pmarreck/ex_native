@@ -34,6 +34,7 @@ pub(crate) struct Definition {
     max_defaults: usize,
     last_defaults: usize,
     last_has_body: bool,
+    check_clauses: bool,
 }
 
 impl Definition {
@@ -65,6 +66,7 @@ impl Definition {
             kind: kind.to_owned(),
             meta,
             last_has_body: !clauses.is_empty(),
+            check_clauses: false,
             clauses,
             max_defaults: 0,
             last_defaults: 0,
@@ -210,7 +212,7 @@ pub(crate) fn store_definition(
     let mut fun_env = e.clone();
     if let Some((item, path)) = source {
         def_meta.push(Term::tuple(vec![Term::atom("file"), item]));
-        fun_env.file = path;
+        fun_env.file = path.into();
     }
     if meta::is_true(name_meta, "generated") {
         def_meta.push(Term::tuple(vec![
@@ -227,6 +229,10 @@ pub(crate) fn store_definition(
         def_meta.push(Term::tuple(vec![Term::atom("context"), context.clone()]));
     }
     let def_meta = Term::list(def_meta);
+    // Quoted clauses do not interrupt the grouping of handwritten
+    // definitions. Elixir compares the flags on both adjacent clauses
+    // of this function, even when the first clause supplied its location.
+    let check_clauses = !e.definition_has_unquote && get(name_meta, "context").is_none();
     assert_valid_name(kind, &name, &args, &def_meta)?;
     let (args, defaults) = defaults::split(&args);
     let arity = args.len();
@@ -295,8 +301,11 @@ pub(crate) fn store_definition(
                 stored.meta =
                     meta::prepend(&stored.meta, "defaults", Term::int(defaults.len() as i64));
             }
-            let last = definitions.last.as_ref();
-            check_valid_clause(&def_meta, e, kind, (&name, arity), stored, last, &clauses);
+            if check_clauses && stored.check_clauses {
+                let last = definitions.last.as_ref();
+                check_valid_clause(&def_meta, e, kind, (&name, arity), stored, last, &clauses);
+            }
+            stored.check_clauses = check_clauses;
             stored.clauses.extend(clauses);
             stored.last_defaults = defaults.len();
             stored.last_has_body = has_body;
@@ -316,6 +325,7 @@ pub(crate) fn store_definition(
                     max_defaults: defaults.len(),
                     last_defaults: defaults.len(),
                     last_has_body: has_body,
+                    check_clauses,
                 },
             );
         }
@@ -327,7 +337,9 @@ pub(crate) fn store_definition(
             .push((name.clone(), arity, defaults.len()));
         defaults::store(kind, &name, arity, &def_meta, &defaults, e, definitions)?;
     }
-    definitions.last = Some((name, arity));
+    if check_clauses {
+        definitions.last = Some((name, arity));
+    }
     Ok(())
 }
 

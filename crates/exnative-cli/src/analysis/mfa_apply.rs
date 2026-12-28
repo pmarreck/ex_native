@@ -23,6 +23,27 @@ impl Analyzer<'_> {
         })
     }
 
+    // A variable can be known to name a missing module, including nil
+    // behind an export guard. Keep the call catchable if it executes.
+    // Unsupported functions on present modules still need diagnostics.
+    pub(super) fn absent_variable_receiver(&self, target: &TypedExpr, public: &str) -> bool {
+        cfg!(feature = "independent")
+            && matches!(target.kind, ExprKind::Variable(_))
+            && self
+                .project
+                .available_modules
+                .binary_search_by(|m| m.as_str().cmp(public))
+                .is_err()
+            && !matches!(
+                self.project.module_id(public).as_ref(),
+                "Code" | "Module" | "code"
+            )
+            && !self
+                .definitions
+                .values()
+                .any(|def| def.module_atom.as_ref().unwrap_or(&def.module) == public)
+    }
+
     pub(super) fn receiver_conflict(&self, atom: &str, name: &str, arity: usize) -> bool {
         let key = self.project.module_id(atom);
         let module = key.as_ref();
@@ -92,20 +113,7 @@ impl Analyzer<'_> {
         // precisely as a present one. Specializing the former must retain
         // apply/3's argument checks and catchable undef. Do not treat an
         // unsupported function in a known module as a missing module.
-        #[cfg(feature = "independent")]
-        let absent_receiver = matches!(module.kind, ExprKind::Variable(_))
-            && self
-                .project
-                .available_modules
-                .binary_search(&public_module)
-                .is_err()
-            && !matches!(module_name, "Code" | "Module" | "code")
-            && !self
-                .definitions
-                .values()
-                .any(|def| def.module_atom.as_ref().unwrap_or(&def.module) == &public_module);
-        #[cfg(not(feature = "independent"))]
-        let absent_receiver = false;
+        let absent_receiver = self.absent_variable_receiver(&module, &public_module);
         #[cfg(feature = "independent")]
         if absent_receiver {
             self.check_configured_operand(&module)?;

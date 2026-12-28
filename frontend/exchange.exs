@@ -1051,6 +1051,8 @@ defmodule ExNative.Frontend.Exchange do
             ],
     do: %{kind: Atom.to_string(name)}
 
+  defp spec_type({:type, _, :module, []}), do: %{kind: "atom"}
+
   defp spec_type({:type, _, name, []}) when name in [:any, :term, :dynamic],
     do: %{kind: "any"}
 

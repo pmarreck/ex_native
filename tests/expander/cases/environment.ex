@@ -19,6 +19,13 @@ defmodule ExpanderCase.OtherEnvironment do
 end
 
 defmodule ExpanderCase.EnvironmentMacro do
+  defmacro imports do
+    Macro.escape({__CALLER__.macros, __CALLER__.functions})
+  end
+
+  defmacro route(a, b), do: {a, b}
+  def route(a), do: a
+
   defmacro caller_snapshot do
     keys = Macro.Env.vars(__CALLER__)
     found = Enum.all?(keys, fn key -> Macro.Env.has_var?(__CALLER__, key) end)
@@ -35,6 +42,18 @@ end
 
 defmodule ExpanderCase.HygienicEnvironment do
   require ExpanderCase.EnvironmentMacro
+  def original, do: ExpanderCase.EnvironmentMacro.imports()
+
+  def filtered do
+    import ExpanderCase.EnvironmentMacro, only: [route: 2]
+    {route(1, 2), ExpanderCase.EnvironmentMacro.imports()}
+  end
+
+  def both do
+    import ExpanderCase.EnvironmentMacro, except: [snapshot: 0, caller_snapshot: 0]
+    {route(:ok), route(1, 2), imports()}
+  end
+
   def run(tmp) do
     {tmp, ExpanderCase.EnvironmentMacro.snapshot(), ExpanderCase.EnvironmentMacro.snapshot()}
   end

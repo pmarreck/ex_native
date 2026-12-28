@@ -7,6 +7,9 @@ expander/cases/attributes.ex Elixir.ExpanderCase.Attributes
 expander/cases/attributes.ex Elixir.ExpanderCase.AttributesCompile
 expander/cases/bad-map-size.ex Elixir.BadSize
 expander/cases/before-compile.ex Elixir.Client
+expander/cases/before-compile.ex Elixir.ExpanderCase.DefinitionResults
+expander/cases/before-compile.ex Elixir.ExpanderCase.GeneratedBlocks
+expander/cases/before-compile.ex Elixir.ExpanderCase.GeneratedClient
 expander/cases/before-compile.ex Elixir.Finalize
 expander/cases/before-compile.ex Elixir.FirstHook
 expander/cases/before-compile.ex Elixir.Ordered
@@ -73,6 +76,7 @@ expander/cases/imported-macros.ex Elixir.ExpanderCase.ImportedMacros.OnlyMacros
 expander/cases/imports.ex Elixir.ExpanderImports
 expander/cases/imports.ex Elixir.ExpanderImportsExcept
 expander/cases/imports.ex Elixir.ExpanderImportsHelpers
+expander/cases/imports.ex Elixir.ExpanderImportsQualified
 expander/cases/kernel-counters.ex Elixir.ExpanderCase.KernelCounters
 expander/cases/kernel-macros.ex Elixir.ExpanderCase.KernelMacros
 expander/cases/kernel-paths.ex Elixir.ExpanderCase.KernelPaths
@@ -275,6 +279,7 @@ m0/positions-saves.ex Elixir.MyApp.Saves
 m0/positions-writes.ex Elixir.MyApp.Writes
 m0/positions.ex Elixir.MyApp
 m0/positions.ex Elixir.MyApp.Handler
+m0/runtime-tools.ex Elixir.Tools
 m1/cross-target.ex Elixir.NativeCrossTarget
 m1/fixtures/actor.ex Elixir.ActorCase
 m1/fixtures/calls.ex Elixir.Bridge

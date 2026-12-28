@@ -125,7 +125,7 @@ pub fn import(meta: &Term, module: &str, opts: &[Term], info: &Info, mut e: Env)
         .requires
         .binary_search_by(|required| required.as_str().cmp(module))
     {
-        e.requires.insert(at, module.to_owned());
+        Rc::make_mut(&mut e.requires).insert(at, module.to_owned());
     }
     Ok(e)
 }

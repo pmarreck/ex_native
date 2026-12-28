@@ -161,7 +161,7 @@ fn expand_require(meta: &Term, reference: &Term, opts: &Term, s: ExState, e: Env
     // `elixir_aliases:require/5`: an ordered set, and the require traced,
     // a reference at compile time when a macro wrote it.
     if let Err(at) = e.requires.binary_search(&module) {
-        e.requires.insert(at, module.clone());
+        std::rc::Rc::make_mut(&mut e.requires).insert(at, module.clone());
     }
     if is_true(meta, "from_macro") {
         e.tracker

@@ -272,9 +272,10 @@ pub fn package(
     let mut rust = String::new();
     let actors = program.target == Target::Actor;
     if actors {
-        // Checking Send and Sync for nested exit reasons and boxed
-        // GenServer futures can exceed rustc's default trait query depth.
-        rust.push_str("#![recursion_limit = \"256\"]\n");
+        // Checking Send through GenServer's default report, Logger and
+        // its asynchronous device crosses more than 256 nested trait
+        // obligations. This is rustc's compile-time trait query depth.
+        rust.push_str("#![recursion_limit = \"512\"]\n");
     }
     let file_info = program.reachability.capabilities.contains_key("file-info");
     if file_info {

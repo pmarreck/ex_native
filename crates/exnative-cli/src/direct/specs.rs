@@ -177,7 +177,7 @@ impl Resolver<'_> {
                 };
                 match (name, list(parameters)) {
                     ("any" | "dynamic" | "term", Some([])) => SpecType::Any,
-                    ("atom", Some([])) => SpecType::Atom,
+                    ("atom" | "module", Some([])) => SpecType::Atom,
                     ("boolean", Some([])) => SpecType::Union {
                         members: ["true", "false"]
                             .map(|name| SpecType::LiteralAtom { name: name.into() })

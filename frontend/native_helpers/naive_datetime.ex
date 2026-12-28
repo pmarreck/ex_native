@@ -347,6 +347,12 @@ defmodule ExNative.Std.NaiveDateTime do
   end
 end
 
+defmodule ExNative.Std.String.Chars.NaiveDateTime do
+  @moduledoc false
+
+  def to_string(value), do: NaiveDateTime.to_string(value)
+end
+
 defmodule ExNative.Native.CalendarNaiveInspect do
   @moduledoc false
   @compile {:no_warn_undefined, ExNative.Native.CalendarConversion}

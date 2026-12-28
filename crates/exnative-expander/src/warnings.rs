@@ -242,7 +242,7 @@ pub(crate) fn file_warn(meta: &Term, e: &Env, reason: Reason, message: String) {
     let (file, line, column) = match meta_keep(meta) {
         Some((file, line)) => (file, line, None),
         None => (
-            e.file.clone(),
+            e.file.to_string(),
             meta::line(meta),
             small(meta::get(meta, "column")),
         ),

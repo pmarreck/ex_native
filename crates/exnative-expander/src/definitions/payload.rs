@@ -29,7 +29,7 @@ pub(super) fn payload(
     exception: Option<&super::exception::Exception>,
     mut specs: super::specs::Specs,
 ) -> Expanded<Term> {
-    let file = e.file.as_str();
+    let file = e.file.as_ref();
     // `elixir_def:fetch_definitions/2` sorts the definitions and collects
     // them in reverse. The map orders names by their bytes, as Erlang
     // orders atoms.
@@ -58,7 +58,6 @@ pub(super) fn payload(
             module_error(&definition.meta, e, worded("import_conflict", message))?;
         }
     }
-    let entries = entries(&definitions);
     // `compile_error_if_tainted/2`: a module that logged an error fails
     // here, before the type checker runs; `compile_module` rejects it for
     // its errors, so no payload is built.
@@ -133,6 +132,25 @@ pub(super) fn payload(
         return unsupported("explicit behaviour_info/1 alongside callback declarations");
     }
     let specs = specs.finish(&definitions, &unreachable)?;
+    // All borrowers are done. Move the expanded bodies into the final
+    // payload instead of recursively copying every clause and dropping
+    // the original trees. Mid-expansion macro snapshots still need copies.
+    #[cfg(test)]
+    SNAPSHOT_DEFINITIONS.set(SNAPSHOT_DEFINITIONS.get() + definitions.len());
+    let entries = definitions
+        .into_iter()
+        .rev()
+        .filter(|(_, definition)| !definition.clauses.is_empty())
+        .map(|((name, arity), definition)| {
+            entry(
+                name,
+                arity,
+                definition.kind,
+                definition.meta,
+                definition.clauses,
+            )
+        })
+        .collect();
     // `warn_unused_attributes/4`, once the module is compiled.
     e.attributes.borrow().warn_unused(e);
     let unreachable = unreachable
@@ -194,14 +212,24 @@ pub(crate) fn entries(definitions: &BTreeMap<(String, usize), Definition>) -> Ve
         .rev()
         .filter(|(_, definition)| !definition.clauses.is_empty())
         .map(|((name, arity), definition)| {
-            Term::tuple(vec![
-                Term::tuple(vec![Term::atom(name), Term::int(*arity as i64)]),
-                Term::atom(&definition.kind),
+            entry(
+                name.clone(),
+                *arity,
+                definition.kind.clone(),
                 definition.meta.clone(),
-                Term::list(definition.clauses.clone()),
-            ])
+                definition.clauses.clone(),
+            )
         })
         .collect()
+}
+
+fn entry(name: String, arity: usize, kind: String, meta: Term, clauses: Vec<Term>) -> Term {
+    Term::tuple(vec![
+        Term::tuple(vec![Term::Atom(name), Term::int(arity as i64)]),
+        Term::Atom(kind),
+        meta,
+        Term::list(clauses),
+    ])
 }
 
 // A generated module carries a tagged annotation. Its types and specs

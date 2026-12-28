@@ -139,6 +139,7 @@ done
 
 contracts=$fixtures/contracts.ex
 differential contracts contracts ContractValues.main $'contract\n1\n0\n'
+differential module-contracts contracts ContractValues.module_main $'[String, :not_loaded, {:otp, :lists}]\n'
 while IFS='|' read -r entry code line spec_line detail; do
     run 1 exn check "$contracts" --native --entry "ContractValues.$entry/0" --diagnostics json
     tail -n 1 "$stderr" | jq -e --arg code "$code" --argjson line "$line" \
@@ -155,6 +156,8 @@ unsupported|EXN-TYPESPEC|15|null|reference()
 overload_entry|EXN-TYPESPEC|26|null|overloaded @spec
 bad_map|EXN-TYPE-CONTRACT|38|32|%{optional(binary()) => [integer()]}
 unresolved|EXN-TYPE-UNRESOLVED|43|null|read/1
+bad_module|EXN-TYPE-CONTRACT|132|125|argument 1
+bad_module_result|EXN-TYPE-CONTRACT|135|134|return value
 CASES
 
 signed_prefix=$'0\n1\n-9223372036854775809\n'

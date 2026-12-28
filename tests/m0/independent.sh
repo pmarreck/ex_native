@@ -223,6 +223,7 @@ build_independent_program contracts
 contracts/target/debug/exnative-application >contracts.out
 printf 'contract\n1\n0\n' >expected
 diff -u expected contracts.out
+EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m2/values/contracts.ex" --native --entry ContractValues.module_main/0
 while IFS='|' read -r entry code line related; do
   if EXN_ALLOW_MISSING_ELSE=1 exn check "$sources/m2/values/contracts.ex" --native --entry "ContractValues.$entry/0" --diagnostics json >stdout 2>stderr; then
     echo "independent compiler accepted bad contract for $entry" >&2
@@ -239,6 +240,8 @@ unsupported|EXN-TYPESPEC|15|null
 overload_entry|EXN-TYPESPEC|26|null
 bad_map|EXN-TYPE-CONTRACT|38|32
 unresolved|EXN-TYPE-UNRESOLVED|43|null
+bad_module|EXN-TYPE-CONTRACT|132|125
+bad_module_result|EXN-TYPE-CONTRACT|135|134
 CONTRACTS
 
 exn emit-rust "$sources/m1/sdk-arm64-macro.ex" --native --out-dir greeting

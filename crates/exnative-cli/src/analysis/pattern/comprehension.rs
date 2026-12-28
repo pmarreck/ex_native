@@ -1,3 +1,4 @@
+mod keyword;
 mod maps;
 mod steps;
 
@@ -538,6 +539,17 @@ impl Analyzer<'_> {
                 let index = local("index", Type::Integer, ExprKind::Integer(position as i64));
                 let replacement = local("replacement", ty, call);
                 self.set_tuple_element(index, item("tuple", true), replacement, true)
+            } else if operation == Iteration::EnumMap
+                && self.in_module_load()
+                && let Some(Shape::Union(entries)) = self.shapes.get(element)
+                && self.shapes.has_keyword_atoms(element)
+                && entries.iter().all(|&ty| {
+                    matches!(self.shapes.get(ty),
+                    Some(Shape::Tuple(fields)) if matches!(fields.as_slice(), [Type::Atom(_), _]))
+                })
+                && let Ok(callable) = self.callable(receiver.ty, &receiver.span)
+            {
+                self.map_keyword_variants(&call_id, span, receiver, item("item", filter), callable)?
             } else {
                 self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?
             };

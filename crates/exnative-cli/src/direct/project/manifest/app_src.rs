@@ -41,6 +41,7 @@ fn parse_manifest(text: &str, label: &str) -> Result<Manifest, String> {
 
     let mut version = "0.0.0".to_owned();
     let mut application = Application::default();
+    let mut optional = std::collections::BTreeSet::new();
     for prop in props {
         let Term::Tuple(pair) = prop else { continue };
         let [Term::Atom(key), value] = pair.as_slice() else {
@@ -65,9 +66,20 @@ fn parse_manifest(text: &str, label: &str) -> Result<Manifest, String> {
                         if let Term::Atom(name) = item
                             && !OTP_CORE.contains(&name.as_str())
                         {
-                            application.extra.push(name.clone());
+                            application.extra.push((name.clone(), false));
                         }
                     }
+                }
+            }
+            "optional_applications" => {
+                let Term::List { items, tail: None } = value else {
+                    return Err(format!("{label}: expected optional application list"));
+                };
+                for item in items {
+                    let Term::Atom(name) = item else {
+                        return Err(format!("{label}: expected optional application atom"));
+                    };
+                    optional.insert(name);
                 }
             }
             "included_applications" => {
@@ -94,6 +106,10 @@ fn parse_manifest(text: &str, label: &str) -> Result<Manifest, String> {
         }
     }
 
+    // Properties in an Erlang application resource are unordered.
+    for (name, is_optional) in &mut application.extra {
+        *is_optional = optional.contains(&*name);
+    }
     Ok(Manifest {
         app: app.clone(),
         version,
@@ -354,7 +370,8 @@ mod tests {
                 [{description,"Metrics"},
                  {vsn,"1.3.0"},
                  {mod,{telemetry_poller_app,[]}},
-                 {applications,[kernel,stdlib,telemetry]},
+                 {applications,[kernel,stdlib,telemetry,xmerl]},
+                 {optional_applications,[xmerl]},
                  {doc,#{main => "readme"}},
                  {env,[]}]}.
 "#,
@@ -363,7 +380,10 @@ mod tests {
         .unwrap();
         assert_eq!(manifest.app, "telemetry_poller");
         assert_eq!(manifest.version, "1.3.0");
-        assert_eq!(manifest.application.extra, vec!["telemetry".to_owned()]);
+        assert_eq!(
+            manifest.application.extra,
+            vec![("telemetry".to_owned(), false), ("xmerl".to_owned(), true)]
+        );
         assert_eq!(
             manifest.application.start.as_ref().map(|(m, _)| m.as_str()),
             Some("telemetry_poller_app")

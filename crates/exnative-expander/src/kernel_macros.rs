@@ -69,9 +69,47 @@ fn kind(name: &str) -> Option<&'static str> {
 /// captures in the module's counter. The clauses are stored afterwards, in
 /// source order, from the environments returned here.
 pub(crate) fn capture_definition(name: &str, args: &Term, e: &Env) -> Env {
-    lexical::kernel_macro(name, list(args).map_or(0, <[Term]>::len), e);
+    capture_at(name, args, e, false)
+}
+
+pub(crate) fn capture_at(name: &str, args: &Term, e: &Env, qualified: bool) -> Env {
+    if qualified {
+        e.tracker
+            .borrow_mut()
+            .remote_dispatch("Elixir.Kernel", lexical::Mode::Compile);
+    } else {
+        lexical::kernel_macro(name, list(args).map_or(0, <[Term]>::len), e);
+    }
     e.counter.set(e.counter.get() + 1);
-    e.clone()
+    let mut captured = e.clone();
+    captured.definition_has_unquote = has_fragment(args);
+    captured
+}
+
+/// The result of evaluating a definition, including all default arguments.
+pub(crate) fn defined_function(form: &Term) -> Option<(&str, usize)> {
+    let (_, _, arguments) = triple(form)?;
+    let (head, _) = crate::clauses::extract_guards(list(arguments)?.first()?);
+    let (name, _, args) = triple(head)?;
+    let name = match name {
+        Term::Atom(name) => name,
+        other => {
+            let (tag, _, inner) = triple(other)?;
+            let [Term::Atom(name)] = list(inner)? else {
+                return None;
+            };
+            if atom(tag) != Some("unquote") {
+                return None;
+            }
+            name
+        }
+    };
+    let arity = if atom(args).is_some() {
+        0
+    } else {
+        list(args)?.len()
+    };
+    Some((name, arity))
 }
 
 /// The clause that a `def` or `defp` call asks its module to store.

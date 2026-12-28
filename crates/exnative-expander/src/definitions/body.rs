@@ -368,7 +368,9 @@ fn collect(
             pending.push(Pending::Form(result, depth + 1));
             continue;
         }
-        if let Some(unwrapped) = macro_expand::unwrap_kernel_def(form, &e) {
+        let unwrapped = macro_expand::unwrap_kernel_def(form, &e);
+        let qualified = unwrapped.is_some();
+        if let Some(unwrapped) = unwrapped {
             item = unwrapped;
         }
         let form = &item;
@@ -432,8 +434,8 @@ fn collect(
                 steps.push(nested(decl, form_meta, &e));
             }
             Some((Term::Atom(name), _, args)) if kernel_macros::defines_function(name) => {
-                let def_env = Box::new(kernel_macros::capture_definition(name, args, &e));
-                if kernel_macros::has_fragment(form) {
+                let def_env = Box::new(kernel_macros::capture_at(name, args, &e, qualified));
+                if def_env.definition_has_unquote {
                     let template = Term::list(vec![fragments::template(form)?]);
                     let (value, next_s, next_e) = expand(&template, s, e)?;
                     (s, e) = (next_s, next_e);

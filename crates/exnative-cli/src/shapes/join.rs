@@ -147,6 +147,19 @@ impl ShapeLayout {
 }
 
 impl Shapes {
+    pub(crate) fn has_keyword_atoms(&self, ty: Type) -> bool {
+        self.alternatives(&ty).iter().any(|&variant| {
+            let item = self.list_element(variant).flatten().unwrap_or(variant);
+            self.alternatives(&item).iter().any(|&entry| {
+                let Some(Shape::Tuple(pair)) = self.get(entry) else {
+                    return false;
+                };
+                matches!(pair.as_slice(), [key @ Type::Atom(_), value]
+                    if self.exact_atoms(*key).is_some() || self.exact_atoms(*value).is_some())
+            })
+        })
+    }
+
     /// One body serves all calls with the same storage and specialization
     /// evidence. Do not use the first call's atom set to analyze that body.
     pub(crate) fn parameter(&mut self, ty: Type) -> Type {

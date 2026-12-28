@@ -278,8 +278,8 @@ pub(crate) fn run_quoted(
     let Ok(values) = values else {
         return unsupported("a macro's argument the evaluator cannot hold");
     };
-    let caller = caller(call_meta, e, state)?;
-    let host = crate::macro_expand::host(e, &caller);
+    let caller = caller_snapshot(call_meta, e, state)?;
+    let host = crate::macro_expand::host(e, caller.clone());
     let result = match program.run_macro(receiver, name, values, caller, Some(host)) {
         Ok(result) => result,
         Err(stop) => return failures::failure(stop, receiver, name, args.len(), call_meta),
@@ -338,10 +338,17 @@ fn load(receiver: &str, payload: &Term, e: &Env) -> Expanded<Program> {
     Ok(program)
 }
 
-/// `__CALLER__`, the environment of the call a macro runs for: as much of
-/// `Macro.Env` as the macros here read, its context, file, function, line
-/// and module.
+/// Snapshot the environment at the call site, before the macro can
+/// introduce new imports or bindings.
 pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Expanded<Value> {
+    Ok((*caller_snapshot(call_meta, e, state)?).clone())
+}
+
+fn caller_snapshot(
+    call_meta: &Term,
+    e: &Env,
+    state: Option<&ExState>,
+) -> Expanded<exnative_eval::program::CallerEnv> {
     let context = match e.context {
         Context::None => Value::nil(),
         Context::Match => Value::atom("match"),
@@ -377,7 +384,21 @@ pub(crate) fn caller(call_meta: &Term, e: &Env, state: Option<&ExState>) -> Expa
         }
     }
     fields.push((Value::atom("versioned_vars"), Value::map(variables)));
-    Ok(Value::map(fields))
+    // Keep the ordered tables in scope at this call, including only/except
+    // filters. Later imports replace their Rc instead of changing the snapshot.
+    let imports = [
+        ("macros", e.macros.clone()),
+        ("functions", e.functions.clone()),
+    ];
+    Ok(exnative_eval::program::CallerEnv::new(move || {
+        for (name, entries) in imports {
+            let terms = crate::environment::imports(&entries);
+            let value = Value::from_term(&terms)
+                .expect("imports contain only lists, pairs, atoms and arities");
+            fields.push((Value::atom(name), value));
+        }
+        Value::map(fields)
+    }))
 }
 
 /// `stop_generated/1` for an argument.

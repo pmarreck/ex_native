@@ -11,7 +11,7 @@ fn modules(names: &[String]) -> Term {
     Term::list(names.iter().map(|name| Term::atom(name)).collect())
 }
 
-fn imports(entries: &Imports) -> Term {
+pub(super) fn imports(entries: &Imports) -> Term {
     Term::list(
         entries
             .iter()

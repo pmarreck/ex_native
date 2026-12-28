@@ -58,13 +58,14 @@ pub(crate) fn expand_in_code(
     args: &[Term],
     s: crate::state::ExState,
     e: Env,
+    qualified: bool,
 ) -> Expanded<crate::expand::Out> {
     let Some(module) = e.module.clone() else {
         return unsupported(format!("a call to the macro Kernel.{name}/{}", args.len()));
     };
     let args_term = Term::list(args.to_vec());
     let form = Term::call(Term::atom(name), meta.clone(), args_term.clone());
-    let def_env = kernel_macros::capture_definition(name, &args_term, &e);
+    let def_env = kernel_macros::capture_at(name, &args_term, &e, qualified);
     let env_id = {
         let mut defs = e.body_eval.generated_defs.borrow_mut();
         let id = defs.envs.len();

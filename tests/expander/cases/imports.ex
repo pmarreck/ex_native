@@ -57,3 +57,10 @@ defmodule ExpanderImportsExcept do
   def pair(x), do: {:local, x}
   def _underscored(x), do: {:local, x}
 end
+
+defmodule ExpanderImportsQualified do
+  import Kernel, only: [def: 2, defp: 2, +: 2]
+  [Kernel.defp(first(value), do: value + 1)]
+  Kernel.defp(second(value), do: first(value))
+  def result, do: second(41)
+end

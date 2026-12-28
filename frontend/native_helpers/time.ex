@@ -269,3 +269,9 @@ defmodule ExNative.Std.Time do
     :exnative_bif.calendar_time_to_day_fraction(calendar, hour, minute, second, microsecond)
   end
 end
+
+defmodule ExNative.Std.String.Chars.Time do
+  @moduledoc false
+
+  def to_string(value), do: Time.to_string(value)
+end

@@ -100,7 +100,7 @@ pub(crate) fn expand_quote(meta: &Term, args: &[Term], s: ExState, e: Env) -> Ex
     };
     let mut dynamic_line: Option<(Term, Term)> = None;
     let (file, line) = if get("location").and_then(atom) == Some("keep") {
-        (Some(e.file.clone()), Line::Keep)
+        (Some(e.file.to_string()), Line::Keep)
     } else {
         let file = match get("file") {
             None => None,

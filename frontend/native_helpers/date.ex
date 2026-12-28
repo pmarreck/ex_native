@@ -318,6 +318,12 @@ defmodule ExNative.Std.Date do
   end
 end
 
+defmodule ExNative.Std.String.Chars.Date do
+  @moduledoc false
+
+  def to_string(value), do: Date.to_string(value)
+end
+
 defmodule ExNative.Native.CalendarDateInspect do
   @moduledoc false
   @compile {:no_warn_undefined, ExNative.Native.CalendarConversion}

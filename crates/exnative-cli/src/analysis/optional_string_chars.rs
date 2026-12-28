@@ -11,26 +11,31 @@ impl Analyzer<'_> {
             Some(Shape::Union(members)) => {
                 return self.chars_variants(value, members.clone(), CharsMode::IfDefined);
             }
-            Some(Shape::Struct { module, .. })
-                if module.strip_prefix("Elixir.").unwrap_or(module) == "Regex"
-                    && !self.definitions.contains_key(&FunctionId::new(
-                        "String.Chars.Regex",
-                        "to_string",
-                        1,
-                    )) => {}
-            Some(Shape::Map(key_value, fields))
-                if key_value.is_some()
-                    || fields
-                        .as_ref()
-                        .is_some_and(|fields| fields.contains_key("__struct__")) =>
-            {
+            Some(Shape::Struct { module, .. }) => {
+                // Missing implementations are ordinary omitted fields. A
+                // known implementation that failed to link is still an error.
+                let name = module.strip_prefix("Elixir.").unwrap_or(module);
+                let implementation = format!("String.Chars.{name}");
+                if self
+                    .definitions
+                    .contains_key(&FunctionId::new(&implementation, "to_string", 1))
+                    || self
+                        .project
+                        .available_modules
+                        .contains(&format!("Elixir.{implementation}"))
+                {
+                    return self.string_chars(value);
+                }
+            }
+            // Like a comprehension, distinguish a plain map from a
+            // possible struct before dropping its protocol callback.
+            Some(Shape::Map(..)) if !self.source_is_plain_map(&value) => {
                 return Err(self.reject(
                     "EXN-PROTOCOL",
                     "optional String.Chars dispatch requires a statically known struct tag",
                     &value.span,
                 ));
             }
-            Some(Shape::Struct { .. }) => return self.string_chars(value),
             _ if matches!(
                 value.ty,
                 Type::Atom(_) | Type::Integer | Type::Float | Type::Binary | Type::Bitstring
