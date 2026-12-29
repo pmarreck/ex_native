@@ -192,6 +192,12 @@ inside "$runner" "$exn" build text.ex --native --fast --out text
 static_elf "$scratch/work/text"
 expect $'true\n1.25\n' "$runner" ./text café🍊
 
+printf '%s\n' 'Building WASI offline and comparing it with the ARM64 application'
+inside "$runner" "$exn" build text.ex --native --release --platform wasm32-wasip1 --out text.wasm
+wasmtime run "$scratch/work/text.wasm" café🍊 > "$scratch/wasi.out"
+printf 'true\n1.25\n' | diff -u - "$scratch/wasi.out"
+if grep -aqF /nix/store/ "$scratch/work/text.wasm"; then fail 'store path in WASI application'; fi
+
 printf '%s\n' 'Building and running shared PCRE2 machine code'
 inside "$runner" "$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 \
     --warnings-as-errors --workers 4 --release --out jit

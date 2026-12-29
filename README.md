@@ -133,6 +133,7 @@ uses a compact Rust standard library. `--fast` optimizes for execution speed
 and uses mimalloc, with a possible increase in executable size.
 Linux applications link musl by default. The Linux AMD64 `--dynamic` option
 uses the host's glibc loader and enables shared-library FFI.
+Both Linux SDKs can also build WASI applications with `--platform wasm32-wasip1`.
 
 Ordinary regexes use PCRE2 bytecode. On Linux AMD64, Linux ARM64 and
 macOS ARM64, use `ExNative.Regex` in compiled Elixir to generate machine

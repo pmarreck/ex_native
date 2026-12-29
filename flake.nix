@@ -7982,8 +7982,12 @@
         smallSysroot = arm64SmallSysroot;
         fastAllocator = arm64FastAllocator;
         compiler = arm64Compiler;
+        wasi = sdkWasi;
         layout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
-          sdkLayoutContent // { native = sdkLayoutContent.native // { triple = arm64Target; }; }
+          sdkLayoutContent // {
+            native = sdkLayoutContent.native // { triple = arm64Target; };
+            wasi = sdkWasiTarget;
+          }
         ));
         rust = import ./nix/sdk-rust.nix {
           inherit pkgs rustSpec;
@@ -8018,7 +8022,7 @@
       '';
       sdkLinuxArm64HostCheck = pkgs.writeShellApplication {
         name = "exnative-sdk-linux-arm64-host-check";
-        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.gnused ];
+        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.gnused pkgs.wasmtime ];
         text = ''
           export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
           export EXN_COMPILER_NOTICES=${compilerNotices}
