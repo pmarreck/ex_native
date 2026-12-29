@@ -44,7 +44,7 @@ Options:
   --workers N              Worker threads for actor build (default) or run (override)
   --link-static FILE       Link a static archive for reached C declarations
   --dynamic               Enable the glibc shared-library loader for build or run
-  --platform PLATFORM     Build or check wasm32-wasip1, mswin-amd64, or mswin-arm64
+  --platform PLATFORM     Build, check or emit for wasm32-wasip1, mswin-amd64, or mswin-arm64
   --help, --about           Usage and build identity
 
 Actor worker settings can also be set with EXN_WORKER_THREADS.
@@ -246,7 +246,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
                 }
                 link_target = Some(LinkTarget::Dynamic);
             }
-            "--platform" if matches!(action, Action::Build | Action::Check) => {
+            "--platform" if matches!(action, Action::Build | Action::Check | Action::Emit) => {
                 if link_target.is_some() {
                     return Err(invocation(
                         "--platform cannot be combined with --dynamic or another --platform",

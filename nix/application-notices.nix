@@ -2,6 +2,7 @@
   pkgs, rust, elixir, erlang, regexPcre2, fastAllocator, vendors,
   platformLabel ? "Linux AMD64",
   includeGlibc ? true,
+  jitGcc ? null,
 }:
 let
   unicodeLicense = pkgs.fetchurl {
@@ -22,6 +23,14 @@ pkgs.runCommand "exnative-application-notices" {
   cp -L ${rust}/share/doc/rust/licenses/*.txt "$out/rust/licenses/"
 
   mkdir -p "$out/musl" "$out/pcre2"
+  ${pkgs.lib.optionalString (jitGcc != null) ''
+    mkdir -p "$out/gcc-runtime"
+    for notice in COPYING3 COPYING.RUNTIME; do
+      tar -xOf ${jitGcc.src} gcc-${jitGcc.version}/"$notice" > "$out/gcc-runtime/$notice"
+      test -s "$out/gcc-runtime/$notice"
+    done
+    printf '%s\n' 'GCC ${jitGcc.version} instruction cache support for PCRE2 JIT' > "$out/gcc-runtime/README"
+  ''}
   tar -xOf ${pkgs.musl.src} musl-${pkgs.musl.version}/COPYRIGHT > "$out/musl/COPYRIGHT"
   ${pkgs.lib.optionalString includeGlibc ''
     mkdir -p "$out/glibc"

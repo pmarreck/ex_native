@@ -59,6 +59,22 @@ pub(crate) fn analyze(
             warnings += 1;
         }
     }
+    if program.uses_regex_jit() {
+        let fallback = match options.link_target {
+            LinkTarget::Cross(CrossTarget::Wasi) => Some("wasm32-wasip1"),
+            LinkTarget::Cross(_) => None, // No PCRE2 archive on these targets.
+            target => sdk
+                .and_then(|sdk| sdk.regex_fallback_target(target))
+                .or_else(|| cfg!(target_family = "wasm").then_some("wasm32-wasip1")),
+        };
+        if let Some(target) = fallback {
+            let (warning, local, dependency) = regex_fallback(&mut program, target, dependencies);
+            warn(warning.source_excerpt(&options.source, json));
+            // A single diagnostic can cover call sites from both origins.
+            warnings += usize::from(local);
+            dependency_warnings += usize::from(dependency);
+        }
+    }
     if options.warnings_as_errors && warnings > 0 {
         let plural = if warnings == 1 { "" } else { "s" };
         return Err((
@@ -108,19 +124,6 @@ pub(crate) fn analyze(
             return Err((1, Diagnostic::error("EXN-TARGET", message)));
         }
     }
-    if program.uses_regex_jit()
-        && (cfg!(target_family = "wasm")
-            || sdk.is_some()
-            || matches!(options.link_target, LinkTarget::Cross(_)))
-    {
-        return Err((
-            1,
-            Diagnostic::error(
-                "EXN-TARGET",
-                "ExNative.Regex requires a host build with PCRE2 JIT",
-            ),
-        ));
-    }
     if let LinkTarget::Cross(target) = options.link_target {
         if !(program.foreign.is_empty() && program.shared_foreign.is_empty()) {
             return Err((
@@ -155,4 +158,47 @@ pub(crate) fn analyze(
     }
     program.leave_out_unused_values();
     Ok(program)
+}
+
+fn regex_fallback(
+    program: &mut analysis::Program,
+    target: &str,
+    dependencies: &std::collections::BTreeSet<String>,
+) -> (Diagnostic, bool, bool) {
+    let capabilities = &mut program.reachability.capabilities;
+    let path = capabilities
+        .remove("regex-jit")
+        .expect("requested regex JIT");
+    capabilities.insert("regex-jit-fallback".to_owned(), path);
+    let mut warning = Diagnostic::error(
+        "EXN-REGEX-JIT",
+        format!(
+            "PCRE2 JIT is unavailable for {target}. ExNative.Regex will use bytecode with the interpreter's depth limit"
+        ),
+    );
+    warning.severity = "warning".into();
+    let mut sites = std::collections::BTreeMap::new();
+    for body in program
+        .functions
+        .values()
+        .map(|function| &function.body)
+        .chain(program.message_inspections.values())
+    {
+        body.walk(&mut |expr| {
+            if matches!(expr.kind, analysis::ExprKind::RegexJit(..)) {
+                let span = &expr.span;
+                sites.insert((&span.file, span.line, span.column), span);
+            }
+        });
+    }
+    let local = sites.is_empty() || sites.values().any(|s| !dependencies.contains(&s.file));
+    let dependency = sites.values().any(|s| dependencies.contains(&s.file));
+    let mut sites = sites.into_values();
+    if let Some(first) = sites.next() {
+        warning = warning.at(first);
+    }
+    for span in sites {
+        warning = warning.related_at(span, "also requests PCRE2 JIT here");
+    }
+    (warning, local, dependency)
 }

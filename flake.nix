@@ -206,6 +206,7 @@
         paths = [ bigintVendor graphemeVendor ];
       };
       cRuntime = import ./nix/c-runtime.nix { inherit pkgs; erlang = beam.erlang; };
+      jitRuntime = import ./nix/c-runtime.nix { inherit pkgs; erlang = beam.erlang; regexJit = true; };
       regexPcre2 = cRuntime.buildRegexPcre2 pkgs.pkgsMusl;
       dynamicRegexPcre2 = cRuntime.buildRegexPcre2 pkgs;
       # Keep the frontend's validation pin independent of OTP and of the
@@ -7536,6 +7537,45 @@
         guest emit-rust macro.ex --native --out-dir guest-package
         exn emit-rust macro.ex --native --out-dir host-package
         diff -qr host-package guest-package
+        # Two JIT requests yield one diagnostic with both locations.
+        # Run the fallback through both the host and the WASI compiler.
+        cat >fallback.ex <<'EX'
+        defmodule Fallback do
+          def main do
+            fast = ExNative.Regex.jit!(~r/^(a)$/)
+            {:ok, more} = ExNative.Regex.jit(~r/b/)
+            IO.inspect(ExNative.Regex.run(fast, "a"))
+            IO.inspect(ExNative.Regex.match?(more, "b"))
+          end
+        end
+        EX
+        for compiler in guest exn; do
+          "$compiler" emit-rust fallback.ex --native --platform wasm32-wasip1 --entry Fallback.main/0 \
+            --out-dir "$compiler-fallback" 2> "$compiler.err"
+          test "$(grep -cF 'warning[EXN-REGEX-JIT]' "$compiler.err")" = 1
+          grep -F 'fallback.ex:3:' "$compiler.err"
+          grep -F 'fallback.ex:4:' "$compiler.err"
+          grep -F 'wasm32-wasip1' "$compiler.err"
+        done
+        diff -qr guest-fallback exn-fallback
+        RUSTFLAGS="-Lnative=${wasiRuntime}/lib" cargo build --manifest-path guest-fallback/Cargo.toml \
+          --frozen --target wasm32-wasip1
+        wasmtime run -C cache=n guest-fallback/target/wasm32-wasip1/debug/exnative-application.wasm > actual
+        printf '%s\n' '["a", "a"]' 'true' | diff -u - actual
+        # Same expression and subject as the native ARM tests, without
+        # actor support. Interpreting it must reach the recursion limit.
+        cp ${./tests/m1/sdk-jit.ex} depth.ex
+        guest emit-rust depth.ex --native --platform wasm32-wasip1 --entry SdkJit.depth/0 \
+          --out-dir guest-depth 2> depth.err
+        grep -F 'warning[EXN-REGEX-JIT]' depth.err
+        RUSTFLAGS="-Lnative=${wasiRuntime}/lib" cargo build --manifest-path guest-depth/Cargo.toml \
+          --frozen --target wasm32-wasip1
+        printf -v repeated '%032768d' 0
+        status=0
+        wasmtime run -C cache=n guest-depth/target/wasm32-wasip1/debug/exnative-application.wasm \
+          "''${repeated//0/a}" > depth.out 2>&1 || status=$?
+        test "$status" = 1
+        grep -F 'match_limit_recursion' depth.out
         cargo build --manifest-path guest-package/Cargo.toml --frozen --release --target wasm32-wasip1
         cp guest-package/target/wasm32-wasip1/release/exnative-application.wasm "$out"
       '';
@@ -7594,6 +7634,11 @@
         vendor = sdkVendor;
         coreMath = coreMathSourceWith darwin;
         pcre2 = macosRegex.out;
+        jitPcre2 = ((import ./nix/c-runtime.nix {
+          pkgs = darwin;
+          erlang = macosBeam.erlang;
+          regexJit = true;
+        }).buildRegexPcre2 darwin).out;
         ryu = macosCRuntime.buildFloatShort darwin;
         notices = applicationNotices;
         rustflags = macosRustFlags;
@@ -7773,6 +7818,7 @@
           triple = target;
           rustflags = muslRustFlags;
           pcre2 = "pcre2/lib";
+          pcre2_jit = "jit-pcre2/lib";
           ryu = "ryu/lib";
           small_sysroot = "small-sysroot";
           fast_allocator = "fast-allocator/lib/libmimalloc.a";
@@ -7789,6 +7835,7 @@
         ln -s ${rust} "$sdk/rust"
         ln -s ${sdkVendor} "$sdk/vendor"
         ln -s ${regexPcre2.out} "$sdk/pcre2"
+        ln -s ${(jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out} "$sdk/jit-pcre2"
         ln -s ${floatShort} "$sdk/ryu"
         ln -s ${smallSysroot} "$sdk/small-sysroot"
         ln -s ${fastAllocator} "$sdk/fast-allocator"
@@ -7808,6 +7855,7 @@
             rustflags = [ "-Clinker-flavor=ld.lld" "-Ctarget-feature=-crt-static" ];
             linker = "rust/bin/exn-gnu-linker";
             pcre2 = "dynamic-pcre2/lib";
+            pcre2_jit = "dynamic-jit-pcre2/lib";
             ryu = "dynamic-ryu/lib";
           };
         }
@@ -7823,6 +7871,8 @@
         gnu = sdkGnu;
         wasi = sdkWasi;
         dynamicPcre2 = dynamicRegexPcre2.out;
+        dynamicJitPcre2 = (jitRuntime.buildRegexPcre2 pkgs).out;
+        jitPcre2 = (jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out;
         dynamicRyu = dynamicFloatShort;
         vendor = sdkVendor;
         coreMath = coreMathSource;
@@ -7846,6 +7896,7 @@
         mkdir "$out"
         cp -r ${./tests/project/simple} "$out/project"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
+        install -m644 ${./tests/m1/sdk-jit.ex} "$out/jit.ex"
         install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
         install -m644 ${./examples/http-loopback.ex} "$out/http.ex"
         install -m644 ${./tests/networking/passive-udp.ex} "$out/udp.ex"
@@ -7898,6 +7949,17 @@
       };
       crossMuslArm64 = pkgs.pkgsCross.aarch64-multiplatform-musl;
       arm64Pcre2 = cRuntime.buildRegexPcre2 crossMuslArm64;
+      # SLJIT emits a call to GCC's instruction-cache flush on AArch64.
+      # The self-contained Rust linker does not have libgcc on its path.
+      # Pull the flush and its dependencies from the target runtime.
+      arm64JitPcre2 = (jitRuntime.buildRegexPcre2 crossMuslArm64).overrideAttrs (old: {
+        postInstall = (old.postInstall or "") + ''
+          libgcc=$("$CC" -print-libgcc-file-name)
+          "$LD" -r -u __clear_cache -o exnative-clear-cache.o "$libgcc"
+          "$NM" --defined-only exnative-clear-cache.o | grep -E ' T __clear_cache$'
+          "$AR" rcs "$out/lib/libpcre2-8.a" exnative-clear-cache.o
+        '';
+      });
       arm64Ryu = cRuntime.buildFloatShort crossMuslArm64;
       arm64FastAllocator = crossMuslArm64.mimalloc.overrideAttrs (old: {
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" "-DMI_BUILD_SHARED=OFF" "-DMI_BUILD_TESTS=OFF" ];
@@ -7930,11 +7992,13 @@
         vendor = sdkVendor;
         coreMath = coreMathSource;
         pcre2 = arm64Pcre2.out;
+        jitPcre2 = arm64JitPcre2.out;
         ryu = arm64Ryu;
         notices = import ./nix/application-notices.nix {
           inherit pkgs rust elixir;
           erlang = beam.erlang;
           regexPcre2 = arm64Pcre2;
+          jitGcc = crossMuslArm64.stdenv.cc.cc;
           fastAllocator = arm64FastAllocator;
           vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor ];
           platformLabel = "Linux ARM64";
@@ -7947,6 +8011,7 @@
       } ''
         mkdir "$out"
         install -m644 ${./tests/m1/sdk-arm64-macro.ex} "$out/nif-macro.ex"
+        install -m644 ${./tests/m1/sdk-jit.ex} "$out/jit.ex"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
         install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
         install -m644 ${./examples/http-loopback.ex} "$out/http.ex"
@@ -8652,13 +8717,23 @@
           done
           touch "$out"
         '';
+      arm64JitSharing = pkgs.runCommand "exnative-arm64-jit-sharing" {
+        nativeBuildInputs = [ crossRust pkgs.qemu ];
+      } ''
+        cp ${./tests/m5/regex-sharing.rs} sharing.rs
+        cp ${./crates/exnative-cli/src/runtime/regex.rs} regex.rs
+        cp ${./crates/exnative-expander/src/regex/matching/pcre.rs} pcre.rs
+        cp ${./crates/exnative-expander/src/regex/matching/scan.rs} scan.rs
+        cp ${./crates/exnative-cli/src/runtime/regex_scan.rs} regex_scan.rs
+        cp ${./crates/exnative-cli/src/runtime/regex_jit.rs} regex_jit.rs
+        rustc --edition=2024 -O --cfg 'feature="regex-jit"' sharing.rs \
+          --target ${arm64Target} -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes \
+          -L native=${arm64JitPcre2.out}/lib -o arm64
+        qemu-aarch64 ./arm64
+        touch "$out"
+      '';
       regexJitCheck =
         let
-          jitRuntime = import ./nix/c-runtime.nix {
-            inherit pkgs;
-            erlang = beam.erlang;
-            regexJit = true;
-          };
           fixture = applicationWith bitFixtures "regex" "NativeRegexFixture.jit/0";
           interpreted = fixture { pcre2 = regexPcre2.out; };
           ordinaryActor = applicationTargetWith "actor" bitFixtures "regex" "NativeRegexFixture.ordinary_actor/0" {
@@ -8744,10 +8819,14 @@
             test "$status" = 1
             grep -F 'error[EXN-TYPE]' type.err
           done
+          test -f ${arm64JitSharing}
+          bash ${./tests/m5/regex-fallback.sh}
+          exn check boundaries.ex --native --entry Boundaries.valid/0 --platform wasm32-wasip1 2> target.err
+          grep -F 'PCRE2 JIT is unavailable for wasm32-wasip1' target.err
           status=0
-          exn check boundaries.ex --native --entry Boundaries.valid/0 --platform wasm32-wasip1 2> target.err || status=$?
+          exn check boundaries.ex --native --entry Boundaries.valid/0 --platform wasm32-wasip1 --warnings-as-errors 2> strict.err || status=$?
           test "$status" = 1
-          grep -F 'ExNative.Regex requires a host build with PCRE2 JIT' target.err
+          grep -F 'error[EXN-WARNINGS]' strict.err
           printf -v repeated '%032768d' 0
           args=('^a(b)c$' "''${repeated//0/a}")
           elixir -r ${bitFixtures}/regex.ex -e 'NativeRegexFixture.jit()' -- "''${args[@]}" > expected
@@ -11480,7 +11559,7 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
-        inherit raiseProfilesCheck regexJitCheck erlangSurveyCheck erlangManifestComparison erlangActorComparison;
+        inherit raiseProfilesCheck regexJitCheck arm64JitSharing erlangSurveyCheck erlangManifestComparison erlangActorComparison;
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"
         '';

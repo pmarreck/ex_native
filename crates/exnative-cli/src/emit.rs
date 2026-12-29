@@ -1550,6 +1550,8 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
         ));
         if program.uses_regex_jit() {
             rust.push_str(include_str!("runtime/regex_jit.rs"));
+        } else if capabilities.contains_key("regex-jit-fallback") {
+            rust.push_str(include_str!("runtime/regex_fallback.rs"));
         }
         if regex_replace || regex_split || regex_scan {
             rust.push_str(include_str!("runtime/regex_scan.rs"));

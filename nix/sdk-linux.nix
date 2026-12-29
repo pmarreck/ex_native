@@ -2,10 +2,11 @@
   pkgs, compiler, layout, rust, vendor, coreMath, pcre2, ryu,
   smallSysroot, fastAllocator, notices, compilerNotices, validator,
   platform, triple,
-  gnu ? null, dynamicPcre2 ? null, dynamicRyu ? null, wasi ? null,
+  jitPcre2, gnu ? null, dynamicPcre2 ? null, dynamicJitPcre2 ? null, dynamicRyu ? null, wasi ? null,
 }:
 
 assert (gnu == null) == (dynamicPcre2 == null);
+assert (gnu == null) == (dynamicJitPcre2 == null);
 assert (gnu == null) == (dynamicRyu == null);
 pkgs.runCommand "exnative-sdk-${platform}" {
   allowedReferences = [ ];
@@ -18,6 +19,7 @@ pkgs.runCommand "exnative-sdk-${platform}" {
   ${pkgs.lib.optionalString (gnu != null) ''
     cp -R -- ${gnu}/. "$sdk/rust"
     install -Dm644 ${dynamicPcre2}/lib/libpcre2-8.a "$sdk/dynamic-pcre2/lib/libpcre2-8.a"
+    install -Dm644 ${dynamicJitPcre2}/lib/libpcre2-8.a "$sdk/dynamic-jit-pcre2/lib/libpcre2-8.a"
     install -Dm644 ${dynamicRyu}/lib/libexnative_float_short.a "$sdk/dynamic-ryu/lib/libexnative_float_short.a"
   ''}
   ${pkgs.lib.optionalString (wasi != null) ''
@@ -27,6 +29,7 @@ pkgs.runCommand "exnative-sdk-${platform}" {
   cp -RL -- ${vendor} "$sdk/vendor"
   cp -R -- ${coreMath} "$sdk/core-math"
   install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"
+  install -Dm644 ${jitPcre2}/lib/libpcre2-8.a "$sdk/jit-pcre2/lib/libpcre2-8.a"
   install -Dm644 ${ryu}/lib/libexnative_float_short.a "$sdk/ryu/lib/libexnative_float_short.a"
   install -Dm644 ${fastAllocator}/lib/libmimalloc.a "$sdk/fast-allocator/lib/libmimalloc.a"
 

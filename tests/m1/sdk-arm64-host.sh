@@ -67,6 +67,8 @@ done < <(find "$sdk/lib/exnative/rust" -type f -name '*.upstream' -print0)
 inside() {
     local start=$SECONDS status=0 label=$*
     label=${label#"$runner "}
+    # The depth control passes a 32 KiB subject. Keep timing logs readable.
+    if (( ${#label} > 256 )); then label="${label:0:253}..."; fi
     inside_limited "$@" || status=$?
     printf '%s\t%s\n' "$((SECONDS - start))" "${label//$'\n'/ }" >> "$scratch/command-seconds"
     return "$status"
@@ -189,6 +191,13 @@ printf '%s\n' 'Building and running the fast profile with PCRE2, OTP Ryu and mim
 inside "$runner" "$exn" build text.ex --native --fast --out text
 static_elf "$scratch/work/text"
 expect $'true\n1.25\n' "$runner" ./text café🍊
+
+printf '%s\n' 'Building and running shared PCRE2 machine code'
+inside "$runner" "$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 \
+    --warnings-as-errors --workers 4 --release --out jit
+static_elf "$scratch/work/jit"
+printf -v repeated '%032768d' 0
+expect $'shared JIT matched\n' "$runner" ./jit "${repeated//0/a}"
 
 build_actor
 

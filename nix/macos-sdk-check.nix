@@ -5,6 +5,7 @@ let
     argv = ../tests/m1/sdk-macro.ex;
     runtime = ../tests/m1/macos-sdk-runtime.ex;
     udp = ../tests/networking/darwin-udp-limit.ex;
+    jit = ../tests/m1/sdk-jit.ex;
   };
   networkLinker = pkgs.writeShellScriptBin "cc" ''
     exec ${pkgs.stdenv.cc}/bin/cc -L${pkgs.lib.getLib pkgs.libiconv}/lib "$@"
@@ -105,6 +106,12 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   # This SDK propagates libiconv separately. The clean linker environment supplies it explicitly.
   development_path=${pkgs.lib.makeBinPath [ networkLinker pkgs.stdenv.cc ]}
   development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
+  cp -p ${files.jit} jit.ex
+  development "$exn" build jit.ex --actor --entry SdkJit.main/0 --warnings-as-errors --workers 4 --out jit-app
+  /usr/bin/codesign --verify --strict jit-app
+  printf -v repeated '%032768d' 0
+  clean ./jit-app "''${repeated//0/a}" > "$out/jit.native.txt"
+  printf '%s\n' 'shared JIT matched' | diff -u - "$out/jit.native.txt"
   clean ./udp-app "$size" > "$out/udp.native.txt"
   printf '%s\n' '{:error, :emsgsize}' 'received ok' | diff -u - "$out/udp.native.txt"
   /usr/bin/codesign --verify --strict udp-app

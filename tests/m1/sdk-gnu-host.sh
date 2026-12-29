@@ -30,6 +30,8 @@ defmodule PortableGnuText do
   def main do
     [text] = System.argv()
     IO.puts(Regex.match?(~r/^café/u, text))
+    handle = ExNative.Regex.jit!(~r/(*LIMIT_DEPTH=1)^(café)/u)
+    true = ExNative.Regex.match?(handle, text)
     IO.puts(Float.to_string(:math.sqrt(1.5625)))
   end
 end

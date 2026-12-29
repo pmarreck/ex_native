@@ -1,6 +1,6 @@
 {
   pkgs, compiler, validator, rust, vendor, coreMath, pcre2, ryu, notices, compilerNotices,
-  rustflags,
+  rustflags, jitPcre2,
 }:
 let
   layout = pkgs.writeText "exnative-macos-arm64-toolchain.json" (builtins.toJSON {
@@ -13,6 +13,7 @@ let
       triple = "aarch64-apple-darwin";
       inherit rustflags;
       pcre2 = "pcre2/lib";
+      pcre2_jit = "jit-pcre2/lib";
       ryu = "ryu/lib";
     };
   });
@@ -27,6 +28,7 @@ pkgs.runCommand "exnative-sdk-macos-arm64" {
   cp -pRL ${vendor} "$sdk/vendor"
   cp -pR ${coreMath} "$sdk/core-math"
   install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"
+  install -Dm644 ${jitPcre2}/lib/libpcre2-8.a "$sdk/jit-pcre2/lib/libpcre2-8.a"
   install -Dm644 ${ryu}/lib/libexnative_float_short.a "$sdk/ryu/lib/libexnative_float_short.a"
   mkdir -p "$out/share/exnative/notices"
   cp -pR ${notices} "$out/share/exnative/notices/applications"

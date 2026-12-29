@@ -134,9 +134,9 @@ and uses mimalloc, with a possible increase in executable size.
 Linux applications link musl by default. The Linux AMD64 `--dynamic` option
 uses the host's glibc loader and enables shared-library FFI.
 
-Ordinary regexes use PCRE2 bytecode. In compiled Elixir on a Linux AMD64
-development host, use `ExNative.Regex` to generate machine code for a
-pattern you plan to reuse. Keep the handle for repeated matches. Actors
+Ordinary regexes use PCRE2 bytecode. On Linux AMD64, Linux ARM64 and
+macOS ARM64, use `ExNative.Regex` in compiled Elixir to generate machine
+code for a pattern you plan to reuse. Keep the handle for repeated matches. Actors
 in one executable can share it in messages, tasks and GenServer state.
 `inspect/1` displays the pattern, for example `#ExNative.Regex<~r/a/i>`.
 To send a pattern over the wire, send its source and options and compile
@@ -154,20 +154,30 @@ def example do
 end
 ```
 
-`jit!/1` raises if PCRE2 cannot generate machine code. Use `jit/1` for
+`jit!/1` raises if the target supports JIT but PCRE2 cannot generate
+machine code. Use `jit/1` for
 `{:ok, handle}` or `{:error, message}`. A miss returns `false` or `nil`.
 Match errors raise. JIT counts work differently and ignores the interpreter's
 depth limit, so some matches that raise in Elixir can succeed. If the JIT
-stack fills, ExNative retries once in bytecode. Standalone SDKs and cross
-builds including WASI reject this extension.
+stack fills, ExNative retries once in bytecode. When signing a macOS app
+with the hardened runtime, include Apple's
+[`allow-jit` entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit)
+to permit executable memory.
+
+WASI and SDKs with only the bytecode archive use the same handle API
+and enforce the interpreter's depth limit. The compiler emits one
+`EXN-REGEX-JIT` warning listing the affected calls. Windows cross targets
+lack the PCRE2 runtime and reject regexes.
 
 Arithmetic on a value the compiler cannot prove is a number, such as a
 closure argument that may be nil, compiles with a warning and raises
 `ArithmeticError` at run time if the value is not a number, as in Elixir.
 `--warnings-as-errors` fails the command on project warnings.
 Use `--dependency-warnings-as-errors` for warnings in Mix dependencies.
-Use both flags to fail on either source. Explicit legacy frontend frames
-lack source ownership information, so their warnings count as project warnings.
+Both flags can be used together. A warning with calls in both the project
+and a dependency counts for both flags.
+Explicit legacy frontend frames lack source ownership information, so
+their warnings count as project warnings.
 
 ### Uncaught exceptions
 

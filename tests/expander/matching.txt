@@ -298,6 +298,7 @@ m1/macos-sdk-runtime.ex Elixir.PortableTargets
 m1/raise-profiles.ex Elixir.NativeRaiseProfiles
 m1/sdk-arm64-macro.ex Elixir.NativePortableGreeting
 m1/sdk-arm64-macro.ex Elixir.PortableGreeting
+m1/sdk-jit.ex Elixir.SdkJit
 m1/sdk-macro.ex Elixir.PortableMacro
 m1/sdk-macro.ex Elixir.PortableMain
 m1/wasi-text.ex Elixir.WasiText

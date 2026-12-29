@@ -40,6 +40,9 @@ struct Target {
     linker: Option<PathBuf>,
     dlltool: Option<PathBuf>,
     pcre2: Option<PathBuf>,
+    // Separate archive so ordinary regex programs keep their bytecode-only
+    // footprint. Older SDKs have only the interpreter.
+    pcre2_jit: Option<PathBuf>,
     ryu: Option<PathBuf>,
     small_sysroot: Option<PathBuf>,
     fast_allocator: Option<PathBuf>,
@@ -58,6 +61,15 @@ pub struct BuildOptions<'a> {
 }
 
 impl Toolchain {
+    pub(crate) fn regex_fallback_target(&self, target: LinkTarget) -> Option<&str> {
+        let target = match target {
+            LinkTarget::Host => &self.layout.native,
+            LinkTarget::Dynamic => self.layout.dynamic.as_ref()?,
+            LinkTarget::Cross(_) => return None,
+        };
+        target.pcre2_jit.is_none().then_some(target.triple.as_str())
+    }
+
     pub fn discover() -> io::Result<Option<Self>> {
         let executable = env::current_exe()?;
         let Some(bin) = executable.parent() else {
@@ -166,7 +178,12 @@ impl Toolchain {
             rustflags.push(path_flag("-Cdlltool=", &self.path(dlltool)?)?);
         }
         if program.uses_regex() {
-            self.library_search(&mut rustflags, target.pcre2.as_deref(), "PCRE2")?;
+            let archive = if program.uses_regex_jit() {
+                &target.pcre2_jit
+            } else {
+                &target.pcre2
+            };
+            self.library_search(&mut rustflags, archive.as_deref(), "PCRE2")?;
         }
         if program.links_float_text() {
             self.library_search(&mut rustflags, target.ryu.as_deref(), "OTP Ryu")?;
