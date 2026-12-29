@@ -1,5 +1,6 @@
 use super::controller::{RequestTerm, environment_argument};
 use super::{Analyzer, EnvKey, EnvOp, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 impl Analyzer<'_> {
@@ -51,7 +52,7 @@ impl Analyzer<'_> {
                 arguments.push(std::mem::replace(value, reference));
             }
         }
-        self.record_capability("application-environment-batch", operation.name());
+        self.record_capability(Capability::APPLICATION_ENVIRONMENT_BATCH, operation.name());
         let value_count = arguments.len();
         let options =
             self.application_environment_options(operation, options, &config, &mut arguments)?;
@@ -233,7 +234,10 @@ impl Analyzer<'_> {
             reason: Box::new(reason),
             origin: self.source_origin().map(crate::analysis::RaiseOrigin::Call),
         };
-        self.record_capability("erlang-error", "application configuration validation");
+        self.record_capability(
+            Capability::ERLANG_ERROR,
+            "application configuration validation",
+        );
         let arguments =
             std::iter::once(config)
                 .chain(options)

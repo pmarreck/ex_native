@@ -1,5 +1,6 @@
 //! The name is a term with exact equality, independent of its inferred layout.
 use super::{Analyzer, Diagnostic, ExprKind, Span, Type, TypedExpr};
+use crate::analysis::Capability;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GlobalName {
@@ -28,7 +29,7 @@ impl Analyzer<'_> {
         if !self.shapes.is_ets_term(args[0].ty) {
             return Err(self.reject("EXN-TYPE", "cannot encode global registration key", span));
         }
-        self.record_capability("actor-global", op.name());
+        self.record_capability(Capability::ACTOR_GLOBAL, op.name());
         let pid = self.shapes.actor_pid();
         let result = match op {
             GlobalName::Lookup => self.shapes.union([Type::ATOM, pid]),

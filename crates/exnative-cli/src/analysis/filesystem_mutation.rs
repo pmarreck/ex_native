@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -152,7 +153,7 @@ impl Analyzer<'_> {
                 &path.span,
             ));
         }
-        self.record_capability("typed-list", "file.read_link/1");
+        self.record_capability(Capability::TYPED_LIST, "file.read_link/1");
         let link = self.shapes.list(Some(Type::Integer));
         let ok = self.shapes.tagged_tuple(vec![Type::ATOM, link], "ok");
         let error = self

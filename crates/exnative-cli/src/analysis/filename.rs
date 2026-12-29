@@ -1,4 +1,5 @@
 use super::{Analyzer, ChardataMode, Diagnostic, ExprKind, Shape, Type, TypedExpr};
+use crate::analysis::Capability;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Filename {
@@ -37,14 +38,14 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let adapter = operation.name(path);
         if matches!(operation, Filename::AbsoluteName { .. }) {
-            self.record_capability("filename-absolute-name", adapter);
+            self.record_capability(Capability::FILENAME_ABSOLUTE_NAME, adapter);
         }
         if matches!(operation, Filename::JoinMany(_)) {
             let parts = args.next().expect("resolved filename join arity");
             match self.shapes.list_element(parts.ty) {
                 Some(None | Some(Type::Binary)) => {}
                 _ if path && self.is_path_list(parts.ty) => {
-                    self.record_capability("typed-list", adapter);
+                    self.record_capability(Capability::TYPED_LIST, adapter);
                     return Ok(self.path_chardata_call(
                         PathChardata::JoinMany,
                         vec![parts],
@@ -59,8 +60,8 @@ impl Analyzer<'_> {
                     ));
                 }
             }
-            self.record_capability("typed-list", adapter);
-            self.record_capability("filename-join-list", adapter);
+            self.record_capability(Capability::TYPED_LIST, adapter);
+            self.record_capability(Capability::FILENAME_JOIN_LIST, adapter);
             return Ok((Type::Binary, ExprKind::Filename(operation, vec![parts])));
         }
         let chardata = match (path, operation) {
@@ -97,7 +98,7 @@ impl Analyzer<'_> {
                 .iter()
                 .all(|argument| self.is_path_argument(argument.ty))
         {
-            self.record_capability("filename-chardata", adapter);
+            self.record_capability(Capability::FILENAME_CHARDATA, adapter);
             let result = self.filename_component_type(part);
             return Ok((result, ExprKind::Filename(operation, args)));
         }
@@ -160,7 +161,7 @@ impl Analyzer<'_> {
         arguments: Vec<TypedExpr>,
         adapter: &'static str,
     ) -> (Type, ExprKind) {
-        self.record_capability("filename-chardata", adapter);
+        self.record_capability(Capability::FILENAME_CHARDATA, adapter);
         let result = if operation == PathChardata::Type {
             Type::ATOM
         } else {

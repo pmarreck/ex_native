@@ -1,5 +1,6 @@
 //! Lower comprehension generators, filters and their terminal expression.
 use super::*;
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     pub(super) fn comprehension_steps(
@@ -51,7 +52,7 @@ impl Analyzer<'_> {
                         ..
                     },
             } => {
-                self.record_capability("pattern-assignment", "comprehension filter");
+                self.record_capability(Capability::PATTERN_ASSIGNMENT, "comprehension filter");
                 let value = self.expression(value, caller, scope)?;
                 let subject = Subject {
                     index: 0,

@@ -3,6 +3,7 @@ use super::{
     MatchCheck, MatchStep, Node, NumericBitSize, PatternNode, PatternPlan, PatternScope, Span,
     Subject, Type, TypedExpr, decode_hex,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     pub(super) fn bit_pattern(
@@ -60,7 +61,7 @@ impl Analyzer<'_> {
                     };
                     if matches!(size, NumericBitSize::Variable { .. }) {
                         self.record_capability(
-                            "variable-integer-segments",
+                            Capability::VARIABLE_INTEGER_SEGMENTS,
                             "variable-width integer match",
                         );
                     }
@@ -101,7 +102,7 @@ impl Analyzer<'_> {
                         },
                         id,
                     });
-                    self.record_capability("decoded-bit-segments", "float bit field");
+                    self.record_capability(Capability::DECODED_BIT_SEGMENTS, "float bit field");
                     (
                         pattern,
                         Type::Float,
@@ -128,7 +129,7 @@ impl Analyzer<'_> {
                         id,
                     });
                     offset = BitPosition::SegmentEnd(id);
-                    self.record_capability("decoded-bit-segments", "Unicode bit field");
+                    self.record_capability(Capability::DECODED_BIT_SEGMENTS, "Unicode bit field");
                     (
                         pattern,
                         Type::Integer,
@@ -193,10 +194,13 @@ impl Analyzer<'_> {
                     };
                     offset = self.bit_extent(&subject, plan, span, start, width, true)?;
                     if ty.is_binary() {
-                        self.record_capability("binary-slices", "sized binary segments and tails");
+                        self.record_capability(
+                            Capability::BINARY_SLICES,
+                            "sized binary segments and tails",
+                        );
                     } else {
                         self.record_capability(
-                            "bitstring-slices",
+                            Capability::BITSTRING_SLICES,
                             "sized bitstring segments and tails",
                         );
                     }
@@ -238,7 +242,7 @@ impl Analyzer<'_> {
                 return Ok(None);
             }
         }
-        self.record_capability("bit-segments", "binary or bitstring pattern");
+        self.record_capability(Capability::BIT_SEGMENTS, "binary or bitstring pattern");
         if measure {
             return Ok(Some(offset));
         }

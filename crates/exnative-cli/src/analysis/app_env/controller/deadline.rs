@@ -2,6 +2,7 @@ use super::{
     Analyzer, EnvOp, EnvironmentOption, ExprKind, FunctionId, RequestTerm, Target, Type, TypedExpr,
     environment_argument,
 };
+use crate::analysis::Capability;
 use crate::analysis::TransferKind;
 use crate::diagnostic::Diagnostic;
 
@@ -94,7 +95,7 @@ impl Analyzer<'_> {
                     EnvOp::Delete { .. } => ("unset_env", 3),
                     _ => unreachable!("raw scalar deadline needs a single-key update"),
                 };
-                self.record_capability("erlang-error", op.name());
+                self.record_capability(Capability::ERLANG_ERROR, op.name());
                 Box::new(builder.node(
                     "invalid_raw_timeout",
                     Type::ATOM,
@@ -109,7 +110,10 @@ impl Analyzer<'_> {
             let tag = self.shapes.improper_cons(Type::ATOM, reference);
             let message = self.shapes.tuple(vec![tag, action.ty]);
             self.observed_messages.insert((message, None));
-            self.record_capability("process-aliases", "application controller late reply");
+            self.record_capability(
+                Capability::PROCESS_ALIASES,
+                "application controller late reply",
+            );
             message
         });
         Ok(Some(EnvironmentFailures {

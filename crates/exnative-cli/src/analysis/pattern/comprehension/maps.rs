@@ -3,6 +3,7 @@
 use super::{
     Analyzer, Diagnostic, ExprKind, ForCollection, ForDomain, Shape, Span, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     pub(in crate::analysis) fn map_from_list(
@@ -55,7 +56,7 @@ impl Analyzer<'_> {
                 body: Box::new(body),
             },
         );
-        self.record_capability("for-list", "maps.from_list/1");
+        self.record_capability(Capability::FOR_LIST, "maps.from_list/1");
         Ok((
             ty,
             ExprKind::ForCollect {

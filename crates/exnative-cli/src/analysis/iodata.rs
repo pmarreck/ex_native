@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IodataOperation {
@@ -18,8 +19,8 @@ impl Analyzer<'_> {
             IodataOperation::Length => "erlang.iolist_size/1",
             IodataOperation::ListToBinary => "erlang.list_to_binary/1",
         };
-        self.record_capability("iodata", name);
-        self.record_capability("erlang-error", name);
+        self.record_capability(Capability::IODATA, name);
+        self.record_capability(Capability::ERLANG_ERROR, name);
         let ty = if operation == IodataOperation::Length {
             Type::Integer
         } else {

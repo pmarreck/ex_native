@@ -21,6 +21,7 @@ use super::{
     Target, Type, TypedExpr,
 };
 use super::{BuiltinMessage, CanonicalTypes, RaisedMessage, RawErrorKind};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
 
@@ -345,7 +346,7 @@ impl Analyzer<'_> {
                 .ok_or_else(unsupported)?
                 .try_into()
                 .expect("function clause message uses four fields");
-            self.record_capability("function-clause-message", adapter_name);
+            self.record_capability(Capability::FUNCTION_CLAUSE_MESSAGE, adapter_name);
             return Ok((
                 Type::Binary,
                 ExprKind::FunctionClauseMessage {
@@ -392,7 +393,7 @@ impl Analyzer<'_> {
             )),
             Some(message) => {
                 if matches!(message, BuiltinMessage::UndefinedFunction(_)) {
-                    self.record_capability("undefined-function-message", adapter_name);
+                    self.record_capability(Capability::UNDEFINED_FUNCTION_MESSAGE, adapter_name);
                 }
                 Ok((
                     Type::Binary,
@@ -611,7 +612,7 @@ impl Analyzer<'_> {
             ));
         }
         if module == "Elixir.KeyError" {
-            self.record_capability("raise-key-error", "raise KeyError");
+            self.record_capability(Capability::RAISE_KEY_ERROR, "raise KeyError");
             return Ok(Ok((
                 Type::ATOM,
                 ExprKind::RaiseKeyError {
@@ -648,9 +649,9 @@ impl Analyzer<'_> {
                     message,
                     RaisedMessage::Builtin(BuiltinMessage::UndefinedFunction(_))
                 ) {
-                    self.record_capability("undefined-function-message", &name);
+                    self.record_capability(Capability::UNDEFINED_FUNCTION_MESSAGE, &name);
                 }
-                self.record_capability("raise-exception", &name);
+                self.record_capability(Capability::RAISE_EXCEPTION, &name);
                 return Ok(Ok((
                     Type::ATOM,
                     ExprKind::RaiseException {
@@ -698,7 +699,7 @@ impl Analyzer<'_> {
                 span,
             ));
         }
-        self.record_capability("raise-exception", &name);
+        self.record_capability(Capability::RAISE_EXCEPTION, &name);
         Ok(Ok((
             Type::ATOM,
             ExprKind::RaiseException {

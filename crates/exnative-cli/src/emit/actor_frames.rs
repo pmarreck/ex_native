@@ -1,4 +1,5 @@
 use super::failure_site::{FailureSite, failure_site};
+use crate::analysis::Capability;
 use crate::analysis::{
     ExprKind, FunctionId, MatchFailure, Program, ReplacementOrigin, TypedExpr, actor_division_name,
 };
@@ -266,7 +267,11 @@ pub(super) fn response_wait(function: &crate::analysis::LoweredFunction) -> Opti
 pub(super) fn clients(program: &Program) -> Frames<'_> {
     use crate::analysis::RequestKind;
     let mut frames = Frames::new();
-    if !program.reachability.capabilities.contains_key("gen-server") {
+    if !program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::GEN_SERVER)
+    {
         return frames;
     }
 

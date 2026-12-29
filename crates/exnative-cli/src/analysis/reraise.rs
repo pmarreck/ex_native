@@ -5,6 +5,7 @@ use super::{
     Adapter, Analyzer, Diagnostic, ExprKind, FunctionId, Pattern, PatternNode, Span, TransferKind,
     Type, TypedExpr,
 };
+use crate::analysis::Capability;
 
 pub enum RaiseOrigin {
     Call(FunctionId),
@@ -155,7 +156,7 @@ impl Analyzer<'_> {
                 // and report, including non-atom reasons such as {:badmatch, v}.
                 if self.caught_bindings.is_reason(&reason) {
                     self.caught_bindings.forwards = true;
-                    self.record_capability("erlang-error", "erlang.raise/3");
+                    self.record_capability(Capability::ERLANG_ERROR, "erlang.raise/3");
                     return Ok((
                         Type::ATOM,
                         ExprKind::ErlangRaise {
@@ -189,7 +190,7 @@ impl Analyzer<'_> {
                         &reason.span,
                     ));
                 }
-                self.record_capability("erlang-error", "erlang.raise/3");
+                self.record_capability(Capability::ERLANG_ERROR, "erlang.raise/3");
                 return Ok((
                     Type::ATOM,
                     ExprKind::ErlangRaise {

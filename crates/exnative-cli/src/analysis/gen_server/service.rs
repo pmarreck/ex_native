@@ -1,5 +1,6 @@
 use super::{Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Span, Type, TypedExpr};
 use crate::analysis::CanonicalTypes;
+use crate::analysis::Capability;
 use crate::analysis::TransferKind;
 use crate::compare::Comparison;
 use std::collections::{BTreeMap, BTreeSet};
@@ -330,7 +331,7 @@ impl Analyzer<'_> {
         timeout: Option<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.record_capability("gen-server", kind.tag());
+        self.record_capability(Capability::GEN_SERVER, kind.tag());
         let pid = self.shapes.actor_pid();
         let qualified = self.qualified_address(&destination, api, kind, pid)?;
         self.require_sendable(&payload)?;

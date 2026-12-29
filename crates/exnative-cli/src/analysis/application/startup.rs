@@ -3,6 +3,7 @@ use super::{
     StartCall, native_runtime_application,
 };
 use crate::analysis::CanonicalTypes;
+use crate::analysis::Capability;
 use crate::analysis::supervisor::{ChildRestart, ChildShutdown};
 use crate::analysis::{Analyzer, ExprKind, FunctionId, TransferKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
@@ -156,7 +157,7 @@ impl Analyzer<'_> {
                 .into_iter()
                 .chain(start_status.map(|status| (status, Some("error")))),
         );
-        self.record_capability("application-start", operation);
+        self.record_capability(Capability::APPLICATION_START, operation);
         Ok((
             result,
             ExprKind::ApplicationStart(Box::new(ApplicationPlan {

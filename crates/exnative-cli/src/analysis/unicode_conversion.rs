@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::{Shape, Shapes};
 
@@ -170,9 +171,12 @@ impl Analyzer<'_> {
                     .chain(latin1_chunk_remainder),
             );
             let error = self.shapes.tuple(vec![Type::ATOM, output, remainder]);
-            self.record_capability("nested-unicode-character-conversion", operation.name());
-            self.record_capability("utf8-chardata", operation.name());
-            self.record_capability("typed-list", operation.name());
+            self.record_capability(
+                Capability::NESTED_UNICODE_CHARACTER_CONVERSION,
+                operation.name(),
+            );
+            self.record_capability(Capability::UTF8_CHARDATA, operation.name());
+            self.record_capability(Capability::TYPED_LIST, operation.name());
             return Ok((
                 self.shapes.union([output, error]),
                 ExprKind::UnicodeConversion(Box::new(UnicodeConversionCall {
@@ -258,7 +262,10 @@ impl Analyzer<'_> {
             );
             let list = self.shapes.recursive_list(leaf);
             remainders.push(list);
-            self.record_capability("nested-unicode-character-conversion", operation.name());
+            self.record_capability(
+                Capability::NESTED_UNICODE_CHARACTER_CONVERSION,
+                operation.name(),
+            );
             let improper = improper.then(|| {
                 let item = self.shapes.union([leaf, list]);
                 let list = self.shapes.improper_list(item, Type::Binary);
@@ -278,8 +285,8 @@ impl Analyzer<'_> {
         let output = if charlist { integers } else { Type::Binary };
         let remainder = self.shapes.union(remainders);
         let error = self.shapes.tuple(vec![Type::ATOM, output, remainder]);
-        self.record_capability("utf8-chardata", operation.name());
-        self.record_capability("typed-list", operation.name());
+        self.record_capability(Capability::UTF8_CHARDATA, operation.name());
+        self.record_capability(Capability::TYPED_LIST, operation.name());
         Ok((
             self.shapes.union([output, error]),
             ExprKind::UnicodeConversion(Box::new(UnicodeConversionCall {

@@ -4,6 +4,7 @@ use super::{
     ActorSpawnMode, ActorSpawnSettings, Analyzer, Diagnostic, ExprKind, FunctionId, Shape, Span,
     SpawnSignal, Type, TypedExpr, known_spawn_monitor,
 };
+use crate::analysis::Capability;
 
 pub struct Entry {
     pub module: String,
@@ -223,7 +224,7 @@ impl Analyzer<'_> {
                 None => self.shapes.union([pid, monitored]),
             };
             self.record_capability(
-                "process-aliases",
+                Capability::PROCESS_ALIASES,
                 if options_position == 2 {
                     "erlang.spawn_opt/2"
                 } else {

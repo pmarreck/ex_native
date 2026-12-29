@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 mod address;
 mod callback;
 mod change;
@@ -312,7 +313,7 @@ impl Analyzer<'_> {
         } else {
             None
         };
-        self.record_capability("gen-server", "GenServer startup");
+        self.record_capability(Capability::GEN_SERVER, "GenServer startup");
         Ok((
             result,
             ExprKind::GenServerStart(Box::new(GenServerStartPlan {

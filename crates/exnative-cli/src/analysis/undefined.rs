@@ -2,12 +2,13 @@
 //! even when its code was never reachable. Retain only the signatures
 //! that an undefined call in this program could ask about.
 use super::{Analyzer, BTreeSet, ExprKind};
+use crate::analysis::Capability;
 
 pub(super) fn exports(analyzer: &Analyzer<'_>) -> Option<Vec<(String, String, usize)>> {
     let mut needed = analyzer
         .reachability
         .capabilities
-        .contains_key("undefined-function-message");
+        .contains_key(&Capability::UNDEFINED_FUNCTION_MESSAGE);
     let mut names = BTreeSet::new();
     for function in analyzer.lowered.values() {
         function.body.walk(&mut |expr| match &expr.kind {

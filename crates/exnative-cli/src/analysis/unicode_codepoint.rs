@@ -1,5 +1,6 @@
 use super::unicode_conversion::{DeepUnicodeLayout, deep_unicode_leaf_types};
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::{Shape, Shapes};
 
@@ -88,8 +89,8 @@ impl Analyzer<'_> {
         let error = self
             .shapes
             .tagged_tuple(vec![Type::ATOM, remainder], "badarg");
-        self.record_capability("typed-list", "string.length/1");
-        self.record_capability("nested-unicode-grapheme", "string.length/1");
+        self.record_capability(Capability::TYPED_LIST, "string.length/1");
+        self.record_capability(Capability::NESTED_UNICODE_GRAPHEME, "string.length/1");
         Ok((
             Type::Integer,
             ExprKind::ErlangStringLength(GraphemeLengthCall {
@@ -147,7 +148,7 @@ impl Analyzer<'_> {
         let charlist = self.shapes.list(Some(Type::Integer));
         let cluster = self.shapes.union([Type::Integer, charlist]);
         let deep = deep_input.then(|| {
-            self.record_capability("improper-unicode-grapheme", "unicode_util.gc/1");
+            self.record_capability(Capability::IMPROPER_UNICODE_GRAPHEME, "unicode_util.gc/1");
             self.deep_unicode_layout_with(depth.max(1), leaf, terminal)
         });
         let (proper, improper) = match &deep {
@@ -171,8 +172,8 @@ impl Analyzer<'_> {
             self.shapes
                 .tagged_tuple(vec![Type::ATOM, improper], "error")
         });
-        self.record_capability("typed-list", "unicode_util.gc/1");
-        self.record_capability("nested-unicode-grapheme", "unicode_util.gc/1");
+        self.record_capability(Capability::TYPED_LIST, "unicode_util.gc/1");
+        self.record_capability(Capability::NESTED_UNICODE_GRAPHEME, "unicode_util.gc/1");
         Ok((
             self.shapes.union(
                 [proper, improper, binary_error, list_error]
@@ -195,7 +196,7 @@ impl Analyzer<'_> {
     }
 
     fn grapheme_chardata_layout(&mut self, depth: usize, caller: &str) -> DeepUnicodeLayout {
-        self.record_capability("improper-unicode-grapheme", caller);
+        self.record_capability(Capability::IMPROPER_UNICODE_GRAPHEME, caller);
         self.deep_unicode_layout(depth)
     }
 
@@ -256,12 +257,15 @@ impl Analyzer<'_> {
                 &value.span,
             ));
         }
-        self.record_capability("typed-list", "unicode_util.cp/1");
-        self.record_capability("flat-unicode-codepoint", "unicode_util.cp/1");
+        self.record_capability(Capability::TYPED_LIST, "unicode_util.cp/1");
+        self.record_capability(Capability::FLAT_UNICODE_CODEPOINT, "unicode_util.cp/1");
         let binary = if item.is_integer() {
             None
         } else {
-            self.record_capability("flat-unicode-binary-codepoint", "unicode_util.cp/1");
+            self.record_capability(
+                Capability::FLAT_UNICODE_BINARY_CODEPOINT,
+                "unicode_util.cp/1",
+            );
             let element = self.shapes.union([Type::Integer, Type::Binary]);
             let proper = self.shapes.list(Some(element));
             let found = self.shapes.improper_cons(Type::Integer, Type::Binary);
@@ -306,8 +310,11 @@ impl Analyzer<'_> {
             .shapes
             .tagged_tuple(vec![Type::ATOM, Type::Binary], "error");
         let list_error = self.shapes.tagged_tuple(vec![Type::ATOM, list], "error");
-        self.record_capability("typed-list", "unicode_util.cp/1");
-        self.record_capability("flat-unicode-binary-codepoint", "unicode_util.cp/1");
+        self.record_capability(Capability::TYPED_LIST, "unicode_util.cp/1");
+        self.record_capability(
+            Capability::FLAT_UNICODE_BINARY_CODEPOINT,
+            "unicode_util.cp/1",
+        );
         (
             self.shapes.union([list, empty, binary_error, list_error]),
             ExprKind::ImproperUnicodeCodepoint(ImproperCodepointCall {
@@ -324,7 +331,7 @@ impl Analyzer<'_> {
     fn nested_unicode_codepoint(&mut self, value: TypedExpr, depth: usize) -> (Type, ExprKind) {
         let item = self.shapes.union([Type::Integer, Type::Binary]);
         let deep = (depth != 0).then(|| {
-            self.record_capability("improper-unicode-codepoint", "unicode_util.cp/1");
+            self.record_capability(Capability::IMPROPER_UNICODE_CODEPOINT, "unicode_util.cp/1");
             self.deep_unicode_layout(depth)
         });
         let (proper, improper) = match &deep {
@@ -345,8 +352,8 @@ impl Analyzer<'_> {
             self.shapes
                 .tagged_tuple(vec![Type::ATOM, improper], "error")
         });
-        self.record_capability("typed-list", "unicode_util.cp/1");
-        self.record_capability("nested-unicode-codepoint", "unicode_util.cp/1");
+        self.record_capability(Capability::TYPED_LIST, "unicode_util.cp/1");
+        self.record_capability(Capability::NESTED_UNICODE_CODEPOINT, "unicode_util.cp/1");
         (
             self.shapes.union(
                 [proper, improper, binary_error, list_error]

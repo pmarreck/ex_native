@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -131,13 +132,13 @@ impl Analyzer<'_> {
         match callback {
             Callback::WallPeriod | Callback::UtcPeriod => {
                 self.record_capability(
-                    "time-zone-database",
+                    Capability::TIME_ZONE_DATABASE,
                     "select a compiled time zone database",
                 );
             }
             Callback::DayRollover => {
                 self.record_capability(
-                    "calendar-callback",
+                    Capability::CALENDAR_CALLBACK,
                     "read a compiled calendar's day rollover",
                 );
             }
@@ -145,28 +146,37 @@ impl Analyzer<'_> {
             | Callback::FromIsoDays
             | Callback::ClockToFraction
             | Callback::ClockFromFraction => {
-                self.record_capability("calendar-callback", "convert through a compiled calendar");
+                self.record_capability(
+                    Capability::CALENDAR_CALLBACK,
+                    "convert through a compiled calendar",
+                );
             }
             Callback::FormatDateTime
             | Callback::FormatNaiveDateTime
             | Callback::FormatDate
             | Callback::FormatTime => {
-                self.record_capability("calendar-callback", "format through a compiled calendar");
+                self.record_capability(
+                    Capability::CALENDAR_CALLBACK,
+                    "format through a compiled calendar",
+                );
             }
             Callback::ValidDate => {
                 self.record_capability(
-                    "calendar-callback",
+                    Capability::CALENDAR_CALLBACK,
                     "validate a date in a compiled calendar",
                 );
             }
             Callback::ValidTime => {
                 self.record_capability(
-                    "calendar-callback",
+                    Capability::CALENDAR_CALLBACK,
                     "validate a time in a compiled calendar",
                 );
             }
             Callback::ShiftDate | Callback::ShiftTime | Callback::ShiftNaiveDateTime => {
-                self.record_capability("calendar-callback", "shift through a compiled calendar");
+                self.record_capability(
+                    Capability::CALENDAR_CALLBACK,
+                    "shift through a compiled calendar",
+                );
             }
             Callback::DayOfWeek
             | Callback::DayOfYear
@@ -176,16 +186,19 @@ impl Analyzer<'_> {
             | Callback::DaysInMonth
             | Callback::MonthsInYear
             | Callback::LeapYear => {
-                self.record_capability("calendar-callback", "query a compiled calendar date");
+                self.record_capability(
+                    Capability::CALENDAR_CALLBACK,
+                    "query a compiled calendar date",
+                );
             }
             Callback::BeginningOfDay | Callback::EndOfDay => {
                 self.record_capability(
-                    "calendar-callback",
+                    Capability::CALENDAR_CALLBACK,
                     "find a compiled calendar's day boundary",
                 );
             }
         }
-        self.record_capability("function-apply", "undefined calendar callback");
+        self.record_capability(Capability::FUNCTION_APPLY, "undefined calendar callback");
         Ok(call)
     }
 }

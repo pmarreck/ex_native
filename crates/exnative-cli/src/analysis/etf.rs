@@ -1,4 +1,5 @@
 use super::{Analyzer, EtfSchema, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
@@ -34,11 +35,17 @@ impl Analyzer<'_> {
                 return Ok((EtfSchema::Int64, Type::Integer));
             }
             ExprKind::Atom(name) if name == "integer" => {
-                self.record_capability("etf-wide-integer", "ETF schema admits arbitrary integers");
+                self.record_capability(
+                    Capability::ETF_WIDE_INTEGER,
+                    "ETF schema admits arbitrary integers",
+                );
                 return Ok((EtfSchema::Integer, Type::Integer));
             }
             ExprKind::Atom(name) if name == "binary" => {
-                self.record_capability("etf-owned-binary", "ETF schema admits binary payloads");
+                self.record_capability(
+                    Capability::ETF_OWNED_BINARY,
+                    "ETF schema admits binary payloads",
+                );
                 return Ok((EtfSchema::Binary, Type::Binary));
             }
             ExprKind::Tuple(fields)

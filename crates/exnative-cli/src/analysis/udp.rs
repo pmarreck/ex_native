@@ -2,6 +2,7 @@ use super::TypedExpr;
 use super::given_options::GivenOptions;
 use super::tcp::{IpFamily, split_exit};
 use super::{Adapter, Analyzer, ExprKind, MatchFailure, SocketMessages, SocketOption, Type};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 
@@ -93,7 +94,7 @@ impl Analyzer<'_> {
         if self.target != super::Target::Actor || !cfg!(any(unix, windows)) {
             return Err(self.actor_error(adapter.name, span));
         }
-        self.record_capability("actor-context", adapter.name);
+        self.record_capability(Capability::ACTOR_CONTEXT, adapter.name);
         let operation = adapter.operation;
         let sockets = match operation {
             Open => Vec::new(),
@@ -127,7 +128,7 @@ impl Analyzer<'_> {
             Send => {
                 lookup = self.is_named_host(args[1].ty, true);
                 let addresses = if lookup {
-                    self.record_capability("host-lookup", adapter.name);
+                    self.record_capability(Capability::HOST_LOOKUP, adapter.name);
                     Vec::new()
                 } else {
                     self.require_destination(&args[1], &sockets)?
@@ -136,7 +137,7 @@ impl Analyzer<'_> {
                 // OTP takes any term here and answers :einval for one that is
                 // not iodata, so no payload type is an error.
                 if !args[3].ty.is_binary() {
-                    self.record_capability("iodata", adapter.name);
+                    self.record_capability(Capability::IODATA, adapter.name);
                 }
                 exits = lookup || sockets != [IpFamily::Inet] || addresses != [IpFamily::Inet];
                 None
@@ -229,16 +230,16 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let capabilities = &mut self.reachability.capabilities;
         if capabilities
-            .get("tcp")
+            .get(&Capability::TCP)
             .is_some_and(|path| path.ends_with(&[name.to_owned(), "tcp".to_owned()]))
         {
-            capabilities.remove("tcp");
+            capabilities.remove(&Capability::TCP);
         }
         let adapter = UdpAdapter {
             operation: UdpOperation::Port,
             name,
         };
-        self.record_capability("udp", name);
+        self.record_capability(Capability::UDP, name);
         self.lower_udp(adapter, args, span)
     }
 

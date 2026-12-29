@@ -5,6 +5,7 @@ use super::{
     Analyzer, Api, Diagnostic, ExprKind, Request, RequestKind, ServerCallback, ServerOutcome,
     Shape, Span, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::analysis::{
     CaseClause, CatchReason, MatchFailure, RaiseOrigin, TransferKind, erlang_error::ErrorOperand,
 };
@@ -183,7 +184,7 @@ impl Analyzer<'_> {
         let layout = self.catch_error_layout(&effects, &body)?;
         let failure = site.failure(self, "error", layout.reason, state);
         caught.push((CatchReason::Error(layout), failure));
-        self.record_capability("catch-error", "catch :error");
+        self.record_capability(Capability::CATCH_ERROR, "catch :error");
         let result = self
             .shapes
             .union(std::iter::once(success.ty).chain(caught.iter().map(|(_, handler)| handler.ty)));
@@ -242,7 +243,7 @@ impl Analyzer<'_> {
                 }
                 let value = operand.value(payload, Some(1));
                 let body = if label == "error" {
-                    self.record_capability("erlang-error", "erlang.error/1");
+                    self.record_capability(Capability::ERLANG_ERROR, "erlang.error/1");
                     Site(span).expr(
                         "raise",
                         Type::ATOM,

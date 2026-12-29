@@ -6,6 +6,7 @@ use super::{
     Target, TransferKind, Type, UnitSource, actor_division_name, catch, cond_failure_span,
     match_exception_terms,
 };
+use crate::analysis::Capability;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod sites;
@@ -294,7 +295,7 @@ pub(super) fn frame_applications(
     if !analyzer
         .reachability
         .capabilities
-        .contains_key("gen-server")
+        .contains_key(&Capability::GEN_SERVER)
     {
         return labels;
     }

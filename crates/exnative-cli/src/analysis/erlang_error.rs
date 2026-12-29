@@ -2,6 +2,7 @@ use super::{
     Analyzer, CaseClause, ExprKind, MatchCheck, MatchException, MatchFailure, MatchStep, Type,
     TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -132,7 +133,7 @@ impl Analyzer<'_> {
             };
             clauses.push(operand.clause(&mut self.shapes, None, plain));
         }
-        self.record_capability("erlang-error", "erlang.error/1");
+        self.record_capability(Capability::ERLANG_ERROR, "erlang.error/1");
         Ok(self.case_expression(vec![reason], clauses, true, MatchFailure::Unreachable))
     }
 

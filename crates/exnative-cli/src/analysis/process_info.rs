@@ -1,6 +1,7 @@
 use super::app_env::EnvKey;
 use super::dictionary::{DictOp, DictionaryKey};
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 
@@ -212,7 +213,7 @@ impl Analyzer<'_> {
                 | ProcessInfoItem::TrapExit => Type::ATOM,
                 ProcessInfoItem::HeapSize | ProcessInfoItem::TotalHeapSize => Type::Integer,
                 ProcessInfoItem::StackSize | ProcessInfoItem::Reductions => {
-                    self.record_capability("actor-location", adapter);
+                    self.record_capability(Capability::ACTOR_LOCATION, adapter);
                     Type::Integer
                 }
                 ProcessInfoItem::Suspending => self.shapes.list(None),
@@ -248,13 +249,13 @@ impl Analyzer<'_> {
                     self.shapes.list(Some(monitor))
                 }
                 ProcessInfoItem::GroupLeader => {
-                    self.record_capability("process-group-leader", adapter);
+                    self.record_capability(Capability::PROCESS_GROUP_LEADER, adapter);
                     pid_type
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
                 ProcessInfoItem::Messages => self.shapes.list(self.actor_message),
                 ProcessInfoItem::CurrentFunction | ProcessInfoItem::InitialCall => {
-                    self.record_capability("actor-location", adapter);
+                    self.record_capability(Capability::ACTOR_LOCATION, adapter);
                     self.shapes
                         .tuple(vec![Type::ATOM, Type::ATOM, Type::Integer])
                 }
@@ -265,11 +266,11 @@ impl Analyzer<'_> {
                     ty
                 }
                 ProcessInfoItem::Status => {
-                    self.record_capability("actor-status", adapter);
+                    self.record_capability(Capability::ACTOR_STATUS, adapter);
                     Type::ATOM
                 }
                 ProcessInfoItem::LastCalls => {
-                    self.record_capability("actor-saved-calls", adapter);
+                    self.record_capability(Capability::ACTOR_SAVED_CALLS, adapter);
                     let mfa = self
                         .shapes
                         .tuple(vec![Type::ATOM, Type::ATOM, Type::Integer]);
@@ -323,7 +324,7 @@ impl Analyzer<'_> {
             .get(&env_key)
             .is_some_and(|writes| !writes.is_empty())
             || self.env_layouts.contains_key(&env_key);
-        self.record_capability("process-dictionary", "erlang.process_info/2");
+        self.record_capability(Capability::PROCESS_DICTIONARY, "erlang.process_info/2");
         let layout = self.dictionary_layout(&env_key, cell);
         let value = if stored {
             self.shapes.union([layout, Type::ATOM])

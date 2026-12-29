@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -125,19 +126,19 @@ impl Analyzer<'_> {
                     &argument.span,
                 ));
             }
-            self.record_capability("os-environment", query.name());
-            self.record_capability("typed-list", query.name());
+            self.record_capability(Capability::OS_ENVIRONMENT, query.name());
+            self.record_capability(Capability::TYPED_LIST, query.name());
             let characters = self.shapes.list(Some(Type::Integer));
             let arguments = self.shapes.list(Some(characters));
             let occurrences = self.shapes.list(Some(arguments));
             self.shapes
                 .tagged_tuple(vec![Type::ATOM, occurrences], "ok")
         } else {
-            self.record_capability("home-directory-binary", query.name());
+            self.record_capability(Capability::HOME_DIRECTORY_BINARY, query.name());
             Type::Binary
         };
         let ty = if query == HomeDirectory::Required {
-            self.record_capability("raise", query.name());
+            self.record_capability(Capability::RAISE, query.name());
             found
         } else {
             self.shapes.union([found, Type::ATOM])
@@ -147,10 +148,10 @@ impl Analyzer<'_> {
 
     pub(super) fn working_directory(&mut self, binary: bool, adapter: &str) -> (Type, ExprKind) {
         let (path, warning) = if binary {
-            self.record_capability("working-directory-binary", adapter);
+            self.record_capability(Capability::WORKING_DIRECTORY_BINARY, adapter);
             (Type::Binary, None)
         } else {
-            self.record_capability("typed-list", adapter);
+            self.record_capability(Capability::TYPED_LIST, adapter);
             let warning = self
                 .shapes
                 .tagged_tuple(vec![Type::ATOM, Type::ATOM], "error");
@@ -204,7 +205,7 @@ impl Analyzer<'_> {
                 let ty = match field {
                     SystemInfoItem::Endian => Type::ATOM,
                     SystemInfoItem::OtpRelease if query == SystemInfoQuery::Erlang => {
-                        self.record_capability("typed-list", query.name());
+                        self.record_capability(Capability::TYPED_LIST, query.name());
                         self.shapes.list(Some(Type::Integer))
                     }
                     SystemInfoItem::OtpRelease => Type::Binary,
@@ -213,11 +214,11 @@ impl Analyzer<'_> {
                         self.shapes.tuple(vec![Type::ATOM, Type::ATOM])
                     }
                     SystemInfoItem::ProcessId(ProcessIdFormat::Characters) => {
-                        self.record_capability("typed-list", query.name());
+                        self.record_capability(Capability::TYPED_LIST, query.name());
                         self.shapes.list(Some(Type::Integer))
                     }
                     SystemInfoItem::ProcessId(_) => {
-                        self.record_capability("os-process-id-binary", query.name());
+                        self.record_capability(Capability::OS_PROCESS_ID_BINARY, query.name());
                         Type::Binary
                     }
                 };

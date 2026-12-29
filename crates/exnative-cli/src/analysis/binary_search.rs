@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 
 /// What a search in a binary returns. All matches are from left to right, and do not overlap.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -53,7 +54,7 @@ impl Analyzer<'_> {
             BinaryMatchKind::Replace => Type::Binary,
         };
         if matches!(kind, BinaryMatchKind::Split | BinaryMatchKind::Replace) {
-            self.record_capability("binary-cut", kind.name());
+            self.record_capability(Capability::BINARY_CUT, kind.name());
         }
         let call = BinaryMatchCall {
             args,

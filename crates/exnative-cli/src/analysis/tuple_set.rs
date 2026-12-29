@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Shape, Type, TypedExpr};
+use crate::analysis::Capability;
 
 pub struct DynamicTupleSet {
     pub index: Box<TypedExpr>,
@@ -71,7 +72,7 @@ impl Analyzer<'_> {
         } else {
             self.shapes.union(layouts.iter().map(|(_, output)| *output))
         };
-        self.record_capability("dynamic-tuple-set", "erlang.setelement/3");
+        self.record_capability(Capability::DYNAMIC_TUPLE_SET, "erlang.setelement/3");
         (
             result,
             ExprKind::DynamicTupleSet(DynamicTupleSet {

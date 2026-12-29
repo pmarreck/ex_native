@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, FunctionId, MapFieldAccess, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 
@@ -123,7 +124,7 @@ impl Analyzer<'_> {
         } else {
             self.shapes.union(outputs)
         };
-        self.record_capability("typed-struct", "struct constructor validation");
+        self.record_capability(Capability::TYPED_STRUCT, "struct constructor validation");
         Ok((
             output,
             ExprKind::ValidateStructResult(Box::new(ConstructorResult {

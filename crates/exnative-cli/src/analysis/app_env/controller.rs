@@ -1,4 +1,5 @@
 use super::{Analyzer, EnvKey, EnvOp, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::analysis::{FunctionId, Target};
 
 mod deadline;
@@ -63,8 +64,8 @@ impl Analyzer<'_> {
     }
 
     fn use_environment_controller(&mut self, operation: &str) {
-        self.record_capability("actor-context", operation);
-        self.record_capability("application-environment-controller", operation);
+        self.record_capability(Capability::ACTOR_CONTEXT, operation);
+        self.record_capability(Capability::APPLICATION_ENVIRONMENT_CONTROLLER, operation);
     }
 
     pub(super) fn control_application_environment(

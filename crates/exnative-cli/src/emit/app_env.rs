@@ -5,6 +5,7 @@
 //! storage. Actor programs share the application environment, and each
 //! actor owns its process dictionary.
 
+use crate::analysis::Capability;
 mod controller;
 mod lifecycle;
 pub(super) use controller::controlled;
@@ -29,7 +30,7 @@ pub(super) fn cells<'a>(
         && (program
             .reachability
             .capabilities
-            .contains_key("application-environment-batch")
+            .contains_key(&Capability::APPLICATION_ENVIRONMENT_BATCH)
             || !program.application_lifecycle.is_empty());
     if representation.actor_context {
         actor_dictionary(program, rust, representation);

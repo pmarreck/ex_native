@@ -1,4 +1,5 @@
 use super::{Analyzer, EnvKey, EnvOp, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 pub struct ApplicationLifecycle {
@@ -38,7 +39,10 @@ impl Analyzer<'_> {
             self.mark_application_unload(index, span)?;
         }
         self.require_native_runtime_config(operation.name(), span)?;
-        self.record_capability("application-environment-lifecycle", operation.name());
+        self.record_capability(
+            Capability::APPLICATION_ENVIRONMENT_LIFECYCLE,
+            operation.name(),
+        );
         let reason = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
         let failure = self.shapes.tuple(vec![Type::ATOM, reason]);
         let ty = self.shapes.union([Type::ATOM, failure]);

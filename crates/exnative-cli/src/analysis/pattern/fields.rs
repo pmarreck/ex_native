@@ -3,6 +3,7 @@ use super::{
     PatternPlan, PatternScope, Shape, Span, StructFieldAccess, Subject, Type, TypedExpr,
     pattern_atom, static_field_key,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     pub(super) fn field_pattern(
@@ -221,7 +222,10 @@ impl Analyzer<'_> {
                 return Ok(false);
             }
         }
-        self.record_capability("map-pattern-projection", "map or struct field projection");
+        self.record_capability(
+            Capability::MAP_PATTERN_PROJECTION,
+            "map or struct field projection",
+        );
         Ok(true)
     }
 }

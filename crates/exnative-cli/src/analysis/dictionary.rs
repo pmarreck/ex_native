@@ -9,6 +9,7 @@
 use super::app_env::{EnvCell, EnvKey};
 use super::pattern::{CaseClause, MatchFailure};
 use super::{Analyzer, ExprKind, Target, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
@@ -145,7 +146,7 @@ impl Analyzer<'_> {
             .get(&env_key)
             .is_some_and(|writes| !writes.is_empty())
             || self.env_layouts.contains_key(&env_key);
-        self.record_capability("process-dictionary", op.name());
+        self.record_capability(Capability::PROCESS_DICTIONARY, op.name());
         let absent = match op {
             DictOp::GetDefault => args.next().expect("resolved default"),
             _ => TypedExpr {
@@ -192,7 +193,7 @@ impl Analyzer<'_> {
             (_, None) => DictAction::Read,
         };
         if self.target == Target::Actor {
-            self.record_capability("actor-context", op.name());
+            self.record_capability(Capability::ACTOR_CONTEXT, op.name());
         }
         let ty = if stored {
             self.shapes.union([layout, absent.ty])
@@ -218,9 +219,9 @@ impl Analyzer<'_> {
         value: Option<TypedExpr>,
         span: &Span,
     ) -> TypedExpr {
-        self.record_capability("process-dictionary", op.name());
+        self.record_capability(Capability::PROCESS_DICTIONARY, op.name());
         if self.target == Target::Actor {
-            self.record_capability("actor-context", op.name());
+            self.record_capability(Capability::ACTOR_CONTEXT, op.name());
         }
         let keys: BTreeSet<_> = self
             .env_layouts

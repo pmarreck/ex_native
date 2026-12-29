@@ -1,5 +1,6 @@
 //! All commands check entry-specific reachability, diagnostics and target
 //! constraints here. Only the source capture is reusable across entries.
+use crate::analysis::Capability;
 use crate::command_line::{Action, ApplicationProfile, CrossTarget, LinkTarget, Options};
 use crate::{Diagnostic, Failure, analysis, capture, diagnostic, select_entry, toolchain};
 #[cfg(feature = "independent")]
@@ -167,9 +168,9 @@ fn regex_fallback(
 ) -> (Diagnostic, bool, bool) {
     let capabilities = &mut program.reachability.capabilities;
     let path = capabilities
-        .remove("regex-jit")
+        .remove(&Capability::REGEX_JIT)
         .expect("requested regex JIT");
-    capabilities.insert("regex-jit-fallback".to_owned(), path);
+    capabilities.insert(Capability::REGEX_JIT_FALLBACK, path);
     let mut warning = Diagnostic::error(
         "EXN-REGEX-JIT",
         format!(

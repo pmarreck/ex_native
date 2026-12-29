@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use crate::type_predicate::TypePredicate;
@@ -196,7 +197,7 @@ impl Analyzer<'_> {
         } else {
             self.shapes.union(results)
         };
-        self.record_capability("dot-field-errors", "map replacement");
+        self.record_capability(Capability::DOT_FIELD_ERRORS, "map replacement");
         Ok((
             output,
             ExprKind::MapReplace(Box::new(MapReplacement {

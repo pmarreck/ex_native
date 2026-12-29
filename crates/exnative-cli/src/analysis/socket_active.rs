@@ -2,6 +2,7 @@
 //! none of them in its mailbox, nor the code that sends them.
 use super::{Analyzer, ExprKind, IpFamily, Program, Shape, SocketOption, Type, TypedExpr};
 use super::{OptionLiteral, given_options::GivenOptions};
+use crate::analysis::Capability;
 
 /// What a socket sends what it receives as, if it does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,7 +97,7 @@ impl Analyzer<'_> {
     }
 
     fn socket_messages(&mut self, socket: Type, name: &str) -> SocketMessages {
-        self.record_capability("active-sockets", name);
+        self.record_capability(Capability::ACTIVE_SOCKETS, name);
         let is_tcp = matches!(self.shapes.get(socket), Some(Shape::TcpSocket));
         let data = if is_tcp {
             self.shapes.tuple(vec![Type::ATOM, socket, Type::Binary])

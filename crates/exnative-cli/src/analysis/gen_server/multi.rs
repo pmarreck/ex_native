@@ -2,6 +2,7 @@
 //! single request. The reply shape is shared with a regular call, while
 //! missing, failed and timed-out nodes go into a second list.
 use super::{Analyzer, Api, Diagnostic, ExprKind, RequestKind, Span, Type, TypedExpr};
+use crate::analysis::Capability;
 
 pub struct MultiCall {
     pub nodes: Option<TypedExpr>,
@@ -48,7 +49,7 @@ impl Analyzer<'_> {
         let ExprKind::GenServerRequest(mut plan) = kind else {
             unreachable!("call request")
         };
-        self.record_capability("time", "gen_server.multi_call/4");
+        self.record_capability(Capability::TIME, "gen_server.multi_call/4");
         plan.multi = Some(MultiCall { nodes, reply });
         let pair = self.shapes.tuple(vec![Type::ATOM, reply]);
         let replies = self.shapes.list(Some(pair));

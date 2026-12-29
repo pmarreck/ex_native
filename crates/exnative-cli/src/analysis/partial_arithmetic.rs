@@ -22,6 +22,7 @@ use super::{
     Adapter, Analyzer, CaseClause, ExprKind, FloatOp, MatchCheck, MatchFailure, MatchStep, Program,
     Type, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::{BinaryOp, Unary};
 use std::collections::BTreeSet;
@@ -219,7 +220,7 @@ impl Analyzer<'_> {
             .expect("a covered arithmetic operation")
             .filter(|_| !float_literal || requires_integers(adapter));
         let name = adapter.name();
-        self.record_capability("partial-arithmetic", name);
+        self.record_capability(Capability::PARTIAL_ARITHMETIC, name);
         let expected = if requires_integers(adapter) {
             "an integer"
         } else {

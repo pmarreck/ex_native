@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 use crate::analysis::{
     Adapter, ExprKind, FunctionId, ListOperation, MatchStep, Program, RadixOp, TypedExpr,
 };
@@ -12,7 +13,11 @@ use std::collections::BTreeMap;
 const MAX_VISITS: usize = 32_768;
 
 pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
-    if let Some(path) = program.reachability.capabilities.get("c-ffi-unsigned") {
+    if let Some(path) = program
+        .reachability
+        .capabilities
+        .get(&Capability::C_FFI_UNSIGNED)
+    {
         return Some(
             path.iter()
                 .cloned()
@@ -24,7 +29,12 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
         .reachability
         .adapters
         .get("ExNative.ETF.serve_integer/1")
-        .or_else(|| program.reachability.capabilities.get("etf-wide-integer"))
+        .or_else(|| {
+            program
+                .reachability
+                .capabilities
+                .get(&Capability::ETF_WIDE_INTEGER)
+        })
     {
         return Some(
             path.iter()
@@ -36,7 +46,7 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
     if let Some(path) = program
         .reachability
         .capabilities
-        .get("bit-population-count")
+        .get(&Capability::BIT_POPULATION_COUNT)
     {
         return Some(
             path.iter()
@@ -48,7 +58,11 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
                 .collect(),
         );
     }
-    if let Some(path) = program.reachability.capabilities.get("float-round") {
+    if let Some(path) = program
+        .reachability
+        .capabilities
+        .get(&Capability::FLOAT_ROUND)
+    {
         return Some(
             path.iter()
                 .cloned()
@@ -59,15 +73,15 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
     if program
         .reachability
         .capabilities
-        .contains_key("integer-arithmetic")
+        .contains_key(&Capability::INTEGER_ARITHMETIC)
         && let Some(path) = [
-            "tail-loop",
-            "tail-become",
-            "tail-dispatcher",
-            "non-tail-recursion",
+            Capability::TAIL_LOOP,
+            Capability::TAIL_BECOME,
+            Capability::TAIL_DISPATCHER,
+            Capability::NON_TAIL_RECURSION,
         ]
         .iter()
-        .find_map(|capability| program.reachability.capabilities.get(*capability))
+        .find_map(|capability| program.reachability.capabilities.get(capability))
     {
         return Some(
             path.iter()
@@ -82,11 +96,11 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
     if !program
         .reachability
         .capabilities
-        .contains_key("integer-arithmetic")
+        .contains_key(&Capability::INTEGER_ARITHMETIC)
         && !program
             .reachability
             .capabilities
-            .contains_key("integer-parsing")
+            .contains_key(&Capability::INTEGER_PARSING)
         && !program
             .functions
             .values()

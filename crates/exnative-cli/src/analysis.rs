@@ -3,6 +3,7 @@ mod app_env;
 mod application;
 pub mod atom_words;
 pub(crate) mod builtin_call;
+mod capability;
 mod catch;
 mod empty_enumeration;
 mod receive;
@@ -129,6 +130,7 @@ use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
 use crate::inspect_modes::{InspectColor, InspectModes};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
+pub(crate) use capability::Capability;
 mod canonical;
 use crate::shapes::{Repr, Shape, Shapes, TypeKey};
 use crate::type_predicate::TypePredicate;
@@ -2743,137 +2745,152 @@ impl Adapter {
     /// the exhaustive capability grouping so that a new actor adapter is
     /// covered by being grouped there.
     pub fn requires_actor_runtime(self) -> bool {
-        matches!(self.capability(), "actor-context" | "tls")
+        matches!(
+            self.capability(),
+            Capability::ACTOR_CONTEXT | Capability::TLS
+        )
     }
 
-    pub fn capability(self) -> &'static str {
+    pub fn capability(self) -> Capability {
         match self {
-            Self::StandardFileWrite => "binary-standard-device-output",
-            Self::FileHandle(_) => "raw-file",
-            Self::PublicFileOpen { .. } => "stdlib-file-open",
-            Self::StandardInput { .. } => "standard-input",
-            Self::StdioIsTerminal => "standard-io-terminal",
-            Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
-            Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
-                "explicit-io-device"
+            Self::StandardFileWrite => Capability::BINARY_STANDARD_DEVICE_OUTPUT,
+            Self::FileHandle(_) => Capability::RAW_FILE,
+            Self::PublicFileOpen { .. } => Capability::STDLIB_FILE_OPEN,
+            Self::StandardInput { .. } => Capability::STANDARD_INPUT,
+            Self::StdioIsTerminal => Capability::STANDARD_IO_TERMINAL,
+            Self::Puts { device: false } | Self::WriteChars { device: false, .. } => {
+                Capability::STDOUT
             }
-            Self::IoInspect { .. } | Self::IoInspectDevice => "io-inspection",
-            Self::KeywordGet { .. } => "keyword-lookup",
-            Self::Inspect { .. } | Self::AtomSpelling => "scalar-inspection",
-            Self::MfaText => "mfa-text",
+            Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
+                Capability::EXPLICIT_IO_DEVICE
+            }
+            Self::IoInspect { .. } | Self::IoInspectDevice => Capability::IO_INSPECTION,
+            Self::KeywordGet { .. } => Capability::KEYWORD_LOOKUP,
+            Self::Inspect { .. } | Self::AtomSpelling => Capability::SCALAR_INSPECTION,
+            Self::MfaText => Capability::MFA_TEXT,
             Self::InspectConcat
             | Self::InspectBreak { .. }
             | Self::InspectGroup
-            | Self::InspectNest { .. } => "custom-inspect",
-            Self::ExceptionMessage => "exception-message",
-            Self::ApplicationEnv(_) => "application-env",
-            Self::ApplicationMetadata(_) => "application-metadata",
-            Self::Dictionary(_) => "process-dictionary",
-            Self::PersistentTerm(_) => "persistent-term",
-            Self::LoggerPrimary(_) => "logger-primary-configuration",
-            Self::CaughtStackPrefix => "caught-stacktrace",
+            | Self::InspectNest { .. } => Capability::CUSTOM_INSPECT,
+            Self::ExceptionMessage => Capability::EXCEPTION_MESSAGE,
+            Self::ApplicationEnv(_) => Capability::APPLICATION_ENV,
+            Self::ApplicationMetadata(_) => Capability::APPLICATION_METADATA,
+            Self::Dictionary(_) => Capability::PROCESS_DICTIONARY,
+            Self::PersistentTerm(_) => Capability::PERSISTENT_TERM,
+            Self::LoggerPrimary(_) => Capability::LOGGER_PRIMARY_CONFIGURATION,
+            Self::CaughtStackPrefix => Capability::CAUGHT_STACKTRACE,
             Self::StringToCharlist
             | Self::ListToString
             | Self::ListToCharlist
-            | Self::ListChars => "utf8-chardata",
-            Self::OsGetenv(_) | Self::SystemEnv(_) => "os-environment",
-            Self::OsEnvironmentList(_) => "os-environment-list",
-            Self::SystemEnvironmentList => "system-environment-list",
-            Self::OsFindExecutable(_) => "os-find-executable",
-            Self::SystemFindExecutable => "system-find-executable",
-            Self::WorkingDirectory(_) => "working-directory",
-            Self::HomeDirectory(_) => "home-directory",
-            Self::ReadFile { .. } => "read-file",
-            Self::IoChardataToString => "io-chardata-to-string",
-            Self::FileErrorFunction(_) => "file-error-function",
-            Self::FilesystemMutation(_) => "filesystem-mutation",
-            Self::WriteFile(_) | Self::WriteBinaryFile => "write-file",
-            Self::CopyFile(_) => "copy-file",
-            Self::FileTypeInfo { .. } => "filesystem-type",
-            Self::ReadFileLink => "filesystem-read-link",
-            Self::WildcardFiles => "filesystem-wildcard",
-            Self::SafeRelativePath => "filesystem-safe-relative",
-            Self::FilesystemPairOperation(FilesystemPairOperation::Rename) => "filesystem-rename",
-            Self::FilesystemPairOperation(_) => "filesystem-create-link",
-            Self::ListDirectory { .. } => "list-directory",
-            Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
-            Self::UnicodeCodepoint | Self::UnicodeGrapheme => "utf8-codepoints",
-            Self::ErlangStringLength => "nested-unicode-grapheme",
-            Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
-            Self::UnicodeNormalization(_) => "unicode-normalization",
-            Self::UnicodeConversion(_) => "unicode-character-conversion",
-            Self::BinaryFunction(_) => "binary-library-function",
-            Self::Filename { .. } => "filename",
-            Self::AccessFunction(_) => "access-function",
-            Self::KernelPathFunction(_) => "access-key-path",
-            Self::StringUnicodeFunction(_) => "string-unicode-function",
+            | Self::ListChars => Capability::UTF8_CHARDATA,
+            Self::OsGetenv(_) | Self::SystemEnv(_) => Capability::OS_ENVIRONMENT,
+            Self::OsEnvironmentList(_) => Capability::OS_ENVIRONMENT_LIST,
+            Self::SystemEnvironmentList => Capability::SYSTEM_ENVIRONMENT_LIST,
+            Self::OsFindExecutable(_) => Capability::OS_FIND_EXECUTABLE,
+            Self::SystemFindExecutable => Capability::SYSTEM_FIND_EXECUTABLE,
+            Self::WorkingDirectory(_) => Capability::WORKING_DIRECTORY,
+            Self::HomeDirectory(_) => Capability::HOME_DIRECTORY,
+            Self::ReadFile { .. } => Capability::READ_FILE,
+            Self::IoChardataToString => Capability::IO_CHARDATA_TO_STRING,
+            Self::FileErrorFunction(_) => Capability::FILE_ERROR_FUNCTION,
+            Self::FilesystemMutation(_) => Capability::FILESYSTEM_MUTATION,
+            Self::WriteFile(_) | Self::WriteBinaryFile => Capability::WRITE_FILE,
+            Self::CopyFile(_) => Capability::COPY_FILE,
+            Self::FileTypeInfo { .. } => Capability::FILESYSTEM_TYPE,
+            Self::ReadFileLink => Capability::FILESYSTEM_READ_LINK,
+            Self::WildcardFiles => Capability::FILESYSTEM_WILDCARD,
+            Self::SafeRelativePath => Capability::FILESYSTEM_SAFE_RELATIVE,
+            Self::FilesystemPairOperation(FilesystemPairOperation::Rename) => {
+                Capability::FILESYSTEM_RENAME
+            }
+            Self::FilesystemPairOperation(_) => Capability::FILESYSTEM_CREATE_LINK,
+            Self::ListDirectory { .. } => Capability::LIST_DIRECTORY,
+            Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => {
+                Capability::UTF8_CODEPOINTS
+            }
+            Self::UnicodeCodepoint | Self::UnicodeGrapheme => Capability::UTF8_CODEPOINTS,
+            Self::ErlangStringLength => Capability::NESTED_UNICODE_GRAPHEME,
+            Self::Grapheme(_) | Self::GraphemeRange(_) => Capability::UNICODE_GRAPHEME,
+            Self::UnicodeNormalization(_) => Capability::UNICODE_NORMALIZATION,
+            Self::UnicodeConversion(_) => Capability::UNICODE_CHARACTER_CONVERSION,
+            Self::BinaryFunction(_) => Capability::BINARY_LIBRARY_FUNCTION,
+            Self::Filename { .. } => Capability::FILENAME,
+            Self::AccessFunction(_) => Capability::ACCESS_FUNCTION,
+            Self::KernelPathFunction(_) => Capability::ACCESS_KEY_PATH,
+            Self::StringUnicodeFunction(_) => Capability::STRING_UNICODE_FUNCTION,
             Self::StringUtf8(operation) => operation.capability(),
-            Self::StringSplitter { .. } => "string-splitter",
-            Self::StringReplace { .. } => "string-replace",
-            Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
-            Self::BinaryMatch(_) => "binary-first-match",
-            Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
-            Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
-            Self::RegexVersion { .. } => "regex-version",
-            Self::RegexField { .. } | Self::RegexPattern => "regex-metadata",
+            Self::StringSplitter { .. } => Capability::STRING_SPLITTER,
+            Self::StringReplace { .. } => Capability::STRING_REPLACE,
+            Self::CompileBinaryPattern | Self::BinaryPatternNeedles => {
+                Capability::COMPILED_BINARY_PATTERN
+            }
+            Self::BinaryMatch(_) => Capability::BINARY_FIRST_MATCH,
+            Self::StringMyersDifference | Self::JaroSimilarity { .. } => {
+                Capability::UNICODE_GRAPHEME
+            }
+            Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => Capability::REGEX,
+            Self::RegexVersion { .. } => Capability::REGEX_VERSION,
+            Self::RegexField { .. } | Self::RegexPattern => Capability::REGEX_METADATA,
             Self::RegexInspect
             | Self::RegexRawRun { .. }
             | Self::RegexImport
             | Self::RegexJit
             | Self::RegexTryJit
-            | Self::RegexLoaded => "regex",
-            Self::RegexEscape => "regex-escape",
-            Self::CompileRegex { .. } => "regex-compile",
-            Self::StringChars | Self::OptionalStringChars => "string-interpolation",
-            Self::AtomToBinary | Self::AtomToCharlist => "atom-to-binary",
-            Self::FloatParse => "float-parsing",
-            Self::Round => "round",
-            Self::FloatToString { .. } => "float-formatting",
-            Self::FloatScientific { .. } => "float-scientific",
-            Self::SplitWords => "split-words",
-            Self::StringMatch(StringMatch::StartsWith) => "binary-starts-with",
-            Self::StringMatch(StringMatch::EndsWith) => "binary-ends-with",
-            Self::StringMatch(StringMatch::Contains) => "binary-search",
-            Self::ReplacePrefix => "binary-replace-prefix",
-            Self::SplitPattern { .. } => "split-pattern",
-            Self::TrimWhitespace(_) => "trim-whitespace",
-            Self::StringCase { .. } | Self::UnicodeTitlecase => "string-case-conversion",
-            Self::PosixCalendar(PosixCalendar::ToLocal) => "local-calendar",
-            Self::PosixCalendar(_) => "posix-calendar",
-            Self::CalendarUnixFunction(_) => "stdlib-calendar-unix",
-            Self::FileInfo => "file-info",
-            Self::FileInfoFunction(_) => "stdlib-file-info",
-            Self::TrimPattern(_) => "trim-pattern",
-            Self::Iterate(Iteration::ListMap) => "map-list",
-            Self::Iterate(Iteration::ListKeyMap(_)) | Self::ListKeyMap => "list-keymap",
-            Self::Iterate(Iteration::EnumMap) => "enum-map",
-            Self::Iterate(Iteration::EnumMapJoin) => "enum-map",
-            Self::Iterate(Iteration::EnumFlatMap) => "enum-flat-map",
-            Self::Iterate(Iteration::EnumEach) => "enum-each",
-            Self::Iterate(Iteration::EnumFilter) => "enum-filter",
-            Self::Iterate(Iteration::MapNew) => "map-new",
-            Self::EnumReduce => "enum-reduce",
+            | Self::RegexLoaded => Capability::REGEX,
+            Self::RegexEscape => Capability::REGEX_ESCAPE,
+            Self::CompileRegex { .. } => Capability::REGEX_COMPILE,
+            Self::StringChars | Self::OptionalStringChars => Capability::STRING_INTERPOLATION,
+            Self::AtomToBinary | Self::AtomToCharlist => Capability::ATOM_TO_BINARY,
+            Self::FloatParse => Capability::FLOAT_PARSING,
+            Self::Round => Capability::ROUND,
+            Self::FloatToString { .. } => Capability::FLOAT_FORMATTING,
+            Self::FloatScientific { .. } => Capability::FLOAT_SCIENTIFIC,
+            Self::SplitWords => Capability::SPLIT_WORDS,
+            Self::StringMatch(StringMatch::StartsWith) => Capability::BINARY_STARTS_WITH,
+            Self::StringMatch(StringMatch::EndsWith) => Capability::BINARY_ENDS_WITH,
+            Self::StringMatch(StringMatch::Contains) => Capability::BINARY_SEARCH,
+            Self::ReplacePrefix => Capability::BINARY_REPLACE_PREFIX,
+            Self::SplitPattern { .. } => Capability::SPLIT_PATTERN,
+            Self::TrimWhitespace(_) => Capability::TRIM_WHITESPACE,
+            Self::StringCase { .. } | Self::UnicodeTitlecase => Capability::STRING_CASE_CONVERSION,
+            Self::PosixCalendar(PosixCalendar::ToLocal) => Capability::LOCAL_CALENDAR,
+            Self::PosixCalendar(_) => Capability::POSIX_CALENDAR,
+            Self::CalendarUnixFunction(_) => Capability::STDLIB_CALENDAR_UNIX,
+            Self::FileInfo => Capability::FILE_INFO,
+            Self::FileInfoFunction(_) => Capability::STDLIB_FILE_INFO,
+            Self::TrimPattern(_) => Capability::TRIM_PATTERN,
+            Self::Iterate(Iteration::ListMap) => Capability::MAP_LIST,
+            Self::Iterate(Iteration::ListKeyMap(_)) | Self::ListKeyMap => Capability::LIST_KEYMAP,
+            Self::Iterate(Iteration::EnumMap) => Capability::ENUM_MAP,
+            Self::Iterate(Iteration::EnumMapJoin) => Capability::ENUM_MAP,
+            Self::Iterate(Iteration::EnumFlatMap) => Capability::ENUM_FLAT_MAP,
+            Self::Iterate(Iteration::EnumEach) => Capability::ENUM_EACH,
+            Self::Iterate(Iteration::EnumFilter) => Capability::ENUM_FILTER,
+            Self::Iterate(Iteration::MapNew) => Capability::MAP_NEW,
+            Self::EnumReduce => Capability::ENUM_REDUCE,
             Self::EnumFromSource(_)
             | Self::EnumFinite(_)
             | Self::EnumOrdering(_)
             | Self::EnumIndexing(_)
-            | Self::EnumExtrema(_) => "enum-source-consumer",
-            Self::StreamCycleTimers(_) => "stream-cycle-timers",
-            Self::MapSetFromSource(_) => "map-set-source",
-            Self::CollectionChunk(_) => "collection-chunk",
-            Self::CollectionInto(_) => "collection-into",
-            Self::CollectionZip(_) => "collection-zip",
-            Self::ListAccess(_) => "list-access",
-            Self::BinaryContains => "binary-search",
-            Self::Argv => "argv",
-            Self::EtfServe(_) => "etf-worker",
-            Self::TlsProviderReady => "tls",
-            Self::Random(_) => "random",
-            Self::Extremum { .. } => "comparison",
-            Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
-            Self::Node { .. } => "node",
-            Self::IoInputDevice => "io-input-device",
-            Self::IoScanCallback | Self::IoScanDispatch => "function-apply",
+            | Self::EnumExtrema(_) => Capability::ENUM_SOURCE_CONSUMER,
+            Self::StreamCycleTimers(_) => Capability::STREAM_CYCLE_TIMERS,
+            Self::MapSetFromSource(_) => Capability::MAP_SET_SOURCE,
+            Self::CollectionChunk(_) => Capability::COLLECTION_CHUNK,
+            Self::CollectionInto(_) => Capability::COLLECTION_INTO,
+            Self::CollectionZip(_) => Capability::COLLECTION_ZIP,
+            Self::ListAccess(_) => Capability::LIST_ACCESS,
+            Self::BinaryContains => Capability::BINARY_SEARCH,
+            Self::Argv => Capability::ARGV,
+            Self::EtfServe(_) => Capability::ETF_WORKER,
+            Self::TlsProviderReady => Capability::TLS,
+            Self::Random(_) => Capability::RANDOM,
+            Self::Extremum { .. } => Capability::COMPARISON,
+            Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => {
+                Capability::C_FFI
+            }
+            Self::Node { .. } => Capability::NODE,
+            Self::IoInputDevice => Capability::IO_INPUT_DEVICE,
+            Self::IoScanCallback | Self::IoScanDispatch => Capability::FUNCTION_APPLY,
             Self::Ets(_)
             | Self::GlobalName(_)
             | Self::ActorSelf
@@ -2906,70 +2923,78 @@ impl Adapter {
             | Self::ApplicationStop { .. }
             | Self::Inet(_)
             | Self::SocketOptions(_)
-            | Self::GenServer(_) => "actor-context",
-            Self::Tcp(_) => "tcp",
-            Self::Udp(_) => "udp",
+            | Self::GenServer(_) => Capability::ACTOR_CONTEXT,
+            Self::Tcp(_) => Capability::TCP,
+            Self::Udp(_) => Capability::UDP,
             Self::InetText(adapter) => adapter.capability(),
-            Self::InetFormatError => "inet-error-formatting",
-            Self::HostName => "host-name",
-            Self::SendFile(_) | Self::SendFileTo(_) => "send-file",
-            Self::DecodePacket => "packet-decoding",
-            Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => "binary-assembly",
-            Self::IodataLength => "iodata",
-            Self::RangeNew { step: false } => "range-construction",
-            Self::RangeNew { step: true } => "range-step",
-            Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
-            Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
-            Self::Math(MathFunction::Constant { .. }) => "math-constants",
+            Self::InetFormatError => Capability::INET_ERROR_FORMATTING,
+            Self::HostName => Capability::HOST_NAME,
+            Self::SendFile(_) | Self::SendFileTo(_) => Capability::SEND_FILE,
+            Self::DecodePacket => Capability::PACKET_DECODING,
+            Self::Join { .. } | Self::IodataToBinary | Self::ListToBinary => {
+                Capability::BINARY_ASSEMBLY
+            }
+            Self::IodataLength => Capability::IODATA,
+            Self::RangeNew { step: false } => Capability::RANGE_CONSTRUCTION,
+            Self::RangeNew { step: true } => Capability::RANGE_STEP,
+            Self::IntegerUnary(_) | Self::IntegerBinary(_) => Capability::INTEGER_ARITHMETIC,
+            Self::FloatUnary(_) | Self::FloatBinary(_) => Capability::FLOAT_ARITHMETIC,
+            Self::Math(MathFunction::Constant { .. }) => Capability::MATH_CONSTANTS,
             Self::Math(MathFunction::Computed { call, .. }) => call.library.capability(),
             Self::ParseInteger
             | Self::ParseIntegerRadix
             | Self::ParseIntegerPrefix { .. }
-            | Self::ParseIntegerChars { .. } => "integer-parsing",
-            Self::StrictFloat(_) => "strict-float-parsing",
-            Self::ParseAtomChars { .. } => "charlist-atom-parsing",
-            Self::BinaryAtom(_) => "binary-atom-parsing",
+            | Self::ParseIntegerChars { .. } => Capability::INTEGER_PARSING,
+            Self::StrictFloat(_) => Capability::STRICT_FLOAT_PARSING,
+            Self::ParseAtomChars { .. } => Capability::CHARLIST_ATOM_PARSING,
+            Self::BinaryAtom(_) => Capability::BINARY_ATOM_PARSING,
             Self::FormatInteger
             | Self::FormatIntegerRadix
             | Self::FormatIntegerCharlist
-            | Self::FormatIntegerCharlistRadix => "integer-formatting",
-            Self::ClockTime { .. } | Self::ConvertTimeUnit | Self::SystemTime(_) => "time",
-            Self::DeprecatedTimeUnit => "time-unit-warning",
-            Self::SystemInfo(_) => "system-information",
-            Self::LocalNodes(false) => "typed-list",
-            Self::LocalNodes(true) => "local-node-list",
-            Self::NodeAlive => "node",
-            Self::PortableTermHash(_) => "portable-term-hash",
-            Self::RegistryLockIdentity => "registry-lock-identity",
-            Self::UniqueInteger(_) => "unique-integer",
-            Self::Compare(_) | Self::MapKeyOrder => "comparison",
-            Self::TypePredicate(_) => "type-predicates",
-            Self::StrictBoolean(_) => "boolean-strict",
-            Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
-            Self::ErlangErrorArgs | Self::ErlangReraise => "raise",
+            | Self::FormatIntegerCharlistRadix => Capability::INTEGER_FORMATTING,
+            Self::ClockTime { .. } | Self::ConvertTimeUnit | Self::SystemTime(_) => {
+                Capability::TIME
+            }
+            Self::DeprecatedTimeUnit => Capability::TIME_UNIT_WARNING,
+            Self::SystemInfo(_) => Capability::SYSTEM_INFORMATION,
+            Self::LocalNodes(false) => Capability::TYPED_LIST,
+            Self::LocalNodes(true) => Capability::LOCAL_NODE_LIST,
+            Self::NodeAlive => Capability::NODE,
+            Self::PortableTermHash(_) => Capability::PORTABLE_TERM_HASH,
+            Self::RegistryLockIdentity => Capability::REGISTRY_LOCK_IDENTITY,
+            Self::UniqueInteger(_) => Capability::UNIQUE_INTEGER,
+            Self::Compare(_) | Self::MapKeyOrder => Capability::COMPARISON,
+            Self::TypePredicate(_) => Capability::TYPE_PREDICATES,
+            Self::StrictBoolean(_) => Capability::BOOLEAN_STRICT,
+            Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => {
+                Capability::BOOLEAN_SHORT_CIRCUIT
+            }
+            Self::ErlangErrorArgs | Self::ErlangReraise => Capability::RAISE,
             Self::MessageException(_) | Self::NormalizeRaise | Self::UnicodeConversionException => {
-                "typed-struct"
+                Capability::TYPED_STRUCT
             }
-            Self::EnsureModule { .. } => "module-availability",
+            Self::EnsureModule { .. } => Capability::MODULE_AVAILABILITY,
             Self::FunctionInfo { .. } | Self::FunctionMfa | Self::FunctionExported => {
-                "function-introspection"
+                Capability::FUNCTION_INTROSPECTION
             }
-            Self::FunctionIdentity => "function-identity",
-            Self::FunctionCapture { .. } => "function-capture",
-            Self::HasFunctionArity => "function-arity-test",
-            Self::FunctionApply | Self::MfaApply | Self::CalendarCallback(_) => "function-apply",
-            Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
-            Self::ListMember => "list-membership",
-            Self::ListMyers { nested: false } => "list-myers",
-            Self::ListMyers { nested: true } => "list-myers-nested",
-            Self::ListKeySort => "list-keysort",
-            Self::ListWrap => "typed-list",
-            Self::ListToTuple | Self::ListToTupleWidth(_) => "typed-tuple",
-            Self::ListImproper => "improper-list-test",
-            Self::ListDedup => "enum-dedup",
-            Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
-            Self::Transfer(TransferKind::Throw) => "throw",
-            Self::Transfer(TransferKind::Exit) => "exit",
+            Self::FunctionIdentity => Capability::FUNCTION_IDENTITY,
+            Self::FunctionCapture { .. } => Capability::FUNCTION_CAPTURE,
+            Self::HasFunctionArity => Capability::FUNCTION_ARITY_TEST,
+            Self::FunctionApply | Self::MfaApply | Self::CalendarCallback(_) => {
+                Capability::FUNCTION_APPLY
+            }
+            Self::ListPredicate(ListPredicate::FindIndex) => Capability::ENUM_FIND_INDEX,
+            Self::ListMember => Capability::LIST_MEMBERSHIP,
+            Self::ListMyers { nested: false } => Capability::LIST_MYERS,
+            Self::ListMyers { nested: true } => Capability::LIST_MYERS_NESTED,
+            Self::ListKeySort => Capability::LIST_KEYSORT,
+            Self::ListWrap => Capability::TYPED_LIST,
+            Self::ListToTuple | Self::ListToTupleWidth(_) => Capability::TYPED_TUPLE,
+            Self::ListImproper => Capability::IMPROPER_LIST_TEST,
+            Self::ListDedup => Capability::ENUM_DEDUP,
+            Self::ListPredicate(ListPredicate::SplitWith) => Capability::ENUM_SPLIT_WITH,
+            Self::Transfer(TransferKind::Throw) => Capability::THROW,
+            Self::Transfer(TransferKind::Exit) => Capability::EXIT,
             Self::MapGet
             | Self::MapGetDefault
             | Self::MapGetDefaultRaw
@@ -2984,37 +3009,37 @@ impl Adapter {
             | Self::MapHasKey(_)
             | Self::MapsFromList
             | Self::Maps(_)
-            | Self::MapSize => "typed-map",
+            | Self::MapSize => Capability::TYPED_MAP,
             Self::ListLength
             | Self::ListEndpoint(..)
             | Self::ListAppend
             | Self::ListSubtract
-            | Self::ListFlatten { .. } => "typed-list",
-            Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
-            Self::StreamIterate => "stream-iterate",
-            Self::StreamUnfold => "stream-unfold",
-            Self::StreamResource => "stream-resource",
-            Self::StreamTake | Self::StreamTransform(_) => "stream-transform",
-            Self::StreamFromSource(_) => "stream-source-helper",
-            Self::StreamComposition(_) => "stream-composition",
-            Self::BinaryCopy => "binary-copy",
+            | Self::ListFlatten { .. } => Capability::TYPED_LIST,
+            Self::ListSequence(_) | Self::ListDuplicate => Capability::LIST_ENUMERATION,
+            Self::StreamIterate => Capability::STREAM_ITERATE,
+            Self::StreamUnfold => Capability::STREAM_UNFOLD,
+            Self::StreamResource => Capability::STREAM_RESOURCE,
+            Self::StreamTake | Self::StreamTransform(_) => Capability::STREAM_TRANSFORM,
+            Self::StreamFromSource(_) => Capability::STREAM_SOURCE_HELPER,
+            Self::StreamComposition(_) => Capability::STREAM_COMPOSITION,
+            Self::BinaryCopy => Capability::BINARY_COPY,
             Self::TupleSize
             | Self::TupleElement
             | Self::ErlangElement
-            | Self::TupleSetElement { .. } => "typed-tuple",
-            Self::BifArgumentError | Self::BifEmptyEnumeration => "raise",
-            Self::BifInspectEnumerable => "inspect",
-            Self::BifKeysortFirst => "stable-integer-keysort",
-            Self::BifMapUpdate => "fused-map-update",
-            Self::BifMapPathUpdate => "fused-map-path-update",
-            Self::BifOnError => "cleanup-on-error",
-            Self::BifCollectableOpen => "collectable-open",
-            Self::BifCollectablePrepend => "collectable-prepend",
-            Self::CollectableInto => "collectable-open",
-            Self::Enumerable(_) => "enumerable-dispatch",
-            Self::EnumerableFunctionReduce => "enumerable-function-reduction",
-            Self::BitSize | Self::ByteSize => "bit-segments",
-            Self::BinaryPart | Self::BinaryPartPair => "binary-part",
+            | Self::TupleSetElement { .. } => Capability::TYPED_TUPLE,
+            Self::BifArgumentError | Self::BifEmptyEnumeration => Capability::RAISE,
+            Self::BifInspectEnumerable => Capability::INSPECT,
+            Self::BifKeysortFirst => Capability::STABLE_INTEGER_KEYSORT,
+            Self::BifMapUpdate => Capability::FUSED_MAP_UPDATE,
+            Self::BifMapPathUpdate => Capability::FUSED_MAP_PATH_UPDATE,
+            Self::BifOnError => Capability::CLEANUP_ON_ERROR,
+            Self::BifCollectableOpen => Capability::COLLECTABLE_OPEN,
+            Self::BifCollectablePrepend => Capability::COLLECTABLE_PREPEND,
+            Self::CollectableInto => Capability::COLLECTABLE_OPEN,
+            Self::Enumerable(_) => Capability::ENUMERABLE_DISPATCH,
+            Self::EnumerableFunctionReduce => Capability::ENUMERABLE_FUNCTION_REDUCTION,
+            Self::BitSize | Self::ByteSize => Capability::BIT_SEGMENTS,
+            Self::BinaryPart | Self::BinaryPartPair => Capability::BINARY_PART,
         }
     }
 }
@@ -3368,31 +3393,40 @@ impl Program {
         for function in self.functions.values() {
             function.body.walk(&mut |expr| {
                 for (exception, ty) in match_exception_terms(&expr.kind) {
-                    if (self.reachability.capabilities.contains_key("catch-error")
+                    if (self
+                        .reachability
+                        .capabilities
+                        .contains_key(&Capability::CATCH_ERROR)
                         || self
                             .reachability
                             .capabilities
-                            .contains_key(exception.binding_capability()))
+                            .contains_key(&exception.binding_capability()))
                         && can_retain_exception_term(&self.shapes, self.target, ty)
                     {
                         terms.push(ty);
                     }
                 }
-                if (self.reachability.capabilities.contains_key("catch-error")
+                if (self
+                    .reachability
+                    .capabilities
+                    .contains_key(&Capability::CATCH_ERROR)
                     || self
                         .reachability
                         .capabilities
-                        .contains_key("rescue-bad-boolean-error"))
+                        .contains_key(&Capability::RESCUE_BAD_BOOLEAN_ERROR))
                     && let Some(ty) = bad_boolean_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
                     terms.push(ty);
                 }
-                if (self.reachability.capabilities.contains_key("catch-error")
+                if (self
+                    .reachability
+                    .capabilities
+                    .contains_key(&Capability::CATCH_ERROR)
                     || self
                         .reachability
                         .capabilities
-                        .contains_key("rescue-erlang-error"))
+                        .contains_key(&Capability::RESCUE_ERLANG_ERROR))
                     && let Some(ty) = erlang_error_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
@@ -3406,14 +3440,19 @@ impl Program {
     }
 
     pub fn uses_bigint(&self) -> bool {
-        self.reachability.capabilities.contains_key("bigint")
+        self.reachability
+            .capabilities
+            .contains_key(&Capability::BIGINT)
     }
 
     pub fn uses_graphemes(&self) -> bool {
         self.reachability
             .capabilities
-            .contains_key("unicode-grapheme")
-            || (self.reachability.capabilities.contains_key("unicode-atom")
+            .contains_key(&Capability::UNICODE_GRAPHEME)
+            || (self
+                .reachability
+                .capabilities
+                .contains_key(&Capability::UNICODE_ATOM)
                 && self.uses_key_hints())
     }
 
@@ -3421,29 +3460,32 @@ impl Program {
     /// that can miss, or a raised KeyError struct.
     pub fn uses_key_hints(&self) -> bool {
         let capabilities = &self.reachability.capabilities;
-        capabilities.contains_key("dot-field-missing")
-            || capabilities.contains_key("raise-key-error")
+        capabilities.contains_key(&Capability::DOT_FIELD_MISSING)
+            || capabilities.contains_key(&Capability::RAISE_KEY_ERROR)
     }
 
     pub fn uses_regex(&self) -> bool {
         let capabilities = &self.reachability.capabilities;
-        capabilities.contains_key("regex") || capabilities.contains_key("regex-version")
+        capabilities.contains_key(&Capability::REGEX)
+            || capabilities.contains_key(&Capability::REGEX_VERSION)
     }
 
     pub fn uses_regex_jit(&self) -> bool {
-        self.reachability.capabilities.contains_key("regex-jit")
+        self.reachability
+            .capabilities
+            .contains_key(&Capability::REGEX_JIT)
     }
 
     pub fn uses_float_text(&self) -> bool {
         self.reachability
             .capabilities
-            .contains_key("float-formatting")
+            .contains_key(&Capability::FLOAT_FORMATTING)
     }
 
     pub fn uses_float_diagnostic_text(&self) -> bool {
         self.reachability
             .capabilities
-            .contains_key("float-diagnostic-formatting")
+            .contains_key(&Capability::FLOAT_DIAGNOSTIC_FORMATTING)
     }
 
     pub fn links_float_text(&self) -> bool {
@@ -3465,12 +3507,10 @@ impl Program {
             })
             .find_map(|(id, _)| self.reachability.functions.get(&id.to_string()));
         if let Some(path) = path {
-            let capability = "float-diagnostic-formatting";
+            let capability = Capability::FLOAT_DIAGNOSTIC_FORMATTING;
             let mut path = path.clone();
             path.push(capability.into());
-            self.reachability
-                .capabilities
-                .insert(capability.into(), path);
+            self.reachability.capabilities.insert(capability, path);
             self.reachability.dependencies.push("otp-ryu".into());
         }
     }
@@ -3484,25 +3524,31 @@ impl Program {
     pub fn uses_math_library(&self, library: MathLibrary) -> bool {
         self.reachability
             .capabilities
-            .contains_key(library.capability())
+            .contains_key(&library.capability())
     }
 
     pub fn uses_local_calendar(&self) -> bool {
         self.reachability
             .capabilities
-            .contains_key("local-calendar")
+            .contains_key(&Capability::LOCAL_CALENDAR)
     }
 
     pub fn uses_tcp(&self) -> bool {
-        self.reachability.capabilities.contains_key("tcp")
+        self.reachability
+            .capabilities
+            .contains_key(&Capability::TCP)
     }
 
     pub fn uses_tls(&self) -> bool {
-        self.reachability.capabilities.contains_key("tls")
+        self.reachability
+            .capabilities
+            .contains_key(&Capability::TLS)
     }
 
     pub fn uses_udp(&self) -> bool {
-        self.reachability.capabilities.contains_key("udp")
+        self.reachability
+            .capabilities
+            .contains_key(&Capability::UDP)
     }
 
     pub fn uses_network(&self) -> bool {
@@ -3517,7 +3563,7 @@ pub struct Reachability {
     pub functions: BTreeMap<String, Vec<String>>,
     pub excluded_functions: Vec<String>,
     pub adapters: BTreeMap<String, Vec<String>>,
-    pub capabilities: BTreeMap<String, Vec<String>>,
+    pub capabilities: BTreeMap<Capability, Vec<String>>,
     pub dependencies: Vec<String>,
     /// Reached functions that come from original Elixir or Erlang code, by
     /// source: `library:Module` for captured or translated modules and
@@ -4758,9 +4804,13 @@ pub enum OutputChannel {
 
 impl OutputChannel {
     pub fn name(self) -> &'static str {
+        self.capability().name()
+    }
+
+    fn capability(self) -> Capability {
         match self {
-            Self::Stdout => "stdout",
-            Self::Stderr => "stderr",
+            Self::Stdout => Capability::STDOUT,
+            Self::Stderr => Capability::STDERR,
         }
     }
 }
@@ -6109,7 +6159,7 @@ pub fn analyze(
     if analyzer
         .reachability
         .capabilities
-        .contains_key("scalar-inspection")
+        .contains_key(&Capability::SCALAR_INSPECTION)
     {
         for function in analyzer.lowered.values() {
             function.body.walk(&mut |expr| {
@@ -6172,7 +6222,11 @@ pub fn analyze(
         application_lifecycle,
     };
     watched_reasons::check(&program)?;
-    if program.reachability.capabilities.contains_key("etf-worker") {
+    if program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::ETF_WORKER)
+    {
         for function in program.functions.values() {
             let mut invalid = None;
             function.body.walk(&mut |expr| {
@@ -6199,7 +6253,7 @@ pub fn analyze(
     if program
         .reachability
         .capabilities
-        .contains_key("regex-replace-callback")
+        .contains_key(&Capability::REGEX_REPLACE_CALLBACK)
     {
         for function in program.functions.values() {
             let mut invalid = None;
@@ -6224,7 +6278,11 @@ pub fn analyze(
             }
         }
     }
-    if program.reachability.capabilities.contains_key("c-ffi") {
+    if program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::C_FFI)
+    {
         let mut release_symbols = BTreeSet::new();
         for function in program.functions.values() {
             function.body.walk(&mut |expr| {
@@ -6295,7 +6353,7 @@ pub fn analyze(
     if program
         .reachability
         .capabilities
-        .contains_key("finite-atom-words")
+        .contains_key(&Capability::FINITE_ATOM_WORDS)
     {
         program.atom_words = atom_words::resolve(&program)?;
     }
@@ -6304,7 +6362,7 @@ pub fn analyze(
         program
             .reachability
             .capabilities
-            .insert("bigint".to_owned(), path);
+            .insert(Capability::BIGINT, path);
         program.reachability.dependencies.push("ibig".to_owned());
     }
     if program.uses_graphemes() {
@@ -6335,7 +6393,7 @@ pub fn analyze(
     }
     if target == Target::Actor {
         program.reachability.capabilities.insert(
-            "actors".to_owned(),
+            Capability::ACTORS,
             vec![program.entry.to_string(), "actors".to_owned()],
         );
         program.reachability.dependencies.push("tokio".to_owned());
@@ -6543,7 +6601,11 @@ fn lower_functions<'a>(
             env_lifecycle.clone_from(&analyzer.env.lifecycle);
             env_controller = analyzer.env.controller;
         }
-        if analyzer.reachability.capabilities.contains_key("ets") {
+        if analyzer
+            .reachability
+            .capabilities
+            .contains_key(&Capability::ETS)
+        {
             let mut rows = CanonicalTypes::default();
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| {
@@ -7186,7 +7248,7 @@ impl Analyzer<'_> {
             return instance.clone();
         }
         let instance = if self.instances.contains_key(id) {
-            self.record_capability("function-specialization", &id.to_string());
+            self.record_capability(Capability::FUNCTION_SPECIALIZATION, &id.to_string());
             loop {
                 let name = format!("{}$native{}", id.name, self.next_instance);
                 self.next_instance += 1;
@@ -7396,14 +7458,17 @@ impl Analyzer<'_> {
                 .as_ref()
                 .and_then(|contract| contract.recursive_result(&mut self.shapes));
             if declared.is_none() {
-                self.record_capability("tail-return-inferred", "recursive return type");
+                self.record_capability(Capability::TAIL_RETURN_INFERRED, "recursive return type");
             }
             if let Some(&layout) = self
                 .return_layouts
                 .get(id)
                 .and_then(|layouts| layouts.get(&key))
             {
-                self.record_capability("recursive-return-refinement", "recursive return type");
+                self.record_capability(
+                    Capability::RECURSIVE_RETURN_REFINEMENT,
+                    "recursive return type",
+                );
                 return Ok((instance, layout));
             }
             let mut inferred = self.active[&instance].clone();
@@ -7674,7 +7739,7 @@ impl Analyzer<'_> {
                     &body.span,
                 ));
             }
-            self.record_capability("recursive-list", "recursive nested list result");
+            self.record_capability(Capability::RECURSIVE_LIST, "recursive nested list result");
             body = TypedExpr {
                 id: format!("{}.recursive-list", body.id),
                 span: body.span.clone(),
@@ -8026,7 +8091,10 @@ impl Analyzer<'_> {
                 &value.span,
             ));
         }
-        self.record_capability("recursive-map-return", "typed recursive map result");
+        self.record_capability(
+            Capability::RECURSIVE_MAP_RETURN,
+            "typed recursive map result",
+        );
         Ok(TypedExpr {
             id: format!("{}.recursive-map", value.id),
             span: value.span.clone(),
@@ -8088,7 +8156,7 @@ impl Analyzer<'_> {
             } => {
                 if !value.is_ascii() {
                     // The KeyError hint segments atom names into graphemes.
-                    self.record_capability("unicode-atom", value);
+                    self.record_capability(Capability::UNICODE_ATOM, value);
                 }
                 if let Some(color) = ansi {
                     self.ansi_inspections
@@ -8136,7 +8204,7 @@ impl Analyzer<'_> {
                 let source = decode_hex(source).ok_or_else(|| {
                     self.reject("EXN-INTERNAL", "invalid regex source encoding", &expr.span)
                 })?;
-                self.record_capability("regex", "portable regex literal");
+                self.record_capability(Capability::REGEX, "portable regex literal");
                 (
                     self.shapes.regex_program(),
                     ExprKind::RegexProgram {
@@ -8225,7 +8293,7 @@ impl Analyzer<'_> {
                 } else {
                     self.shapes.union_with_tags(returns)
                 };
-                self.record_capability("cond", "cond");
+                self.record_capability(Capability::COND, "cond");
                 (ty, ExprKind::Cond(clauses))
             }
             Node::With { .. } => self.with_expression(expr, caller, params)?,
@@ -8250,7 +8318,7 @@ impl Analyzer<'_> {
             } => {
                 let message = self.expression(message, caller, params)?;
                 if message.ty.is_binary() {
-                    self.record_capability("raise", "raise RuntimeError");
+                    self.record_capability(Capability::RAISE, "raise RuntimeError");
                     let kind = if *error_info {
                         RaiseKind::Runtime
                     } else {
@@ -8313,7 +8381,7 @@ impl Analyzer<'_> {
                     name,
                     *arity,
                 );
-                self.record_capability("function-capture", &target.to_string());
+                self.record_capability(Capability::FUNCTION_CAPTURE, &target.to_string());
                 let ty =
                     self.shapes
                         .captured_function(target, module.is_some(), module_atom.as_deref());
@@ -8337,7 +8405,7 @@ impl Analyzer<'_> {
             } => {
                 let captures = self.collection_items(captures, caller, params)?;
                 let target = FunctionId::new(&caller.module, name, arity + captures.len());
-                self.record_capability("closure", "anonymous function");
+                self.record_capability(Capability::CLOSURE, "anonymous function");
                 let literals = captures
                     .iter()
                     .enumerate()
@@ -8379,7 +8447,7 @@ impl Analyzer<'_> {
                     } else {
                         let module = self.project.module_id(&module).into_owned();
                         self.record_capability(
-                            "literal-module-call",
+                            Capability::LITERAL_MODULE_CALL,
                             &format!("{module}.{name}/{arity}"),
                         );
                         let mut call =
@@ -8434,7 +8502,7 @@ impl Analyzer<'_> {
                 let items = self.collection_items(items, caller, params)?;
                 match self.unless_raises(items) {
                     Ok(items) => {
-                        self.record_capability("typed-tuple", "tuple literal");
+                        self.record_capability(Capability::TYPED_TUPLE, "tuple literal");
                         let ty = self.tuple_literal_layout(caller, &items);
                         (ty, ExprKind::Tuple(items))
                     }
@@ -8468,7 +8536,7 @@ impl Analyzer<'_> {
                         .map_value_union(typed.iter().map(|(_, value)| value.ty));
                     Some((keys, values))
                 };
-                self.record_capability("typed-map", "map literal");
+                self.record_capability(Capability::TYPED_MAP, "map literal");
                 let atoms = typed
                     .iter()
                     .map(|(key, field)| {
@@ -8496,8 +8564,8 @@ impl Analyzer<'_> {
                 let key = self.expression(key, caller, params)?;
                 let value = self.expression(value, caller, params)?;
                 let update = self.strict_map_update(map, key, value)?;
-                self.record_capability("typed-map", "map update");
-                self.record_capability("map-update", "map update");
+                self.record_capability(Capability::TYPED_MAP, "map update");
+                self.record_capability(Capability::MAP_UPDATE, "map update");
                 update
             }
             Node::MapUpdateBatch {
@@ -8522,7 +8590,10 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                self.record_capability("finite-atom-words", "interpolated atom word sigil");
+                self.record_capability(
+                    Capability::FINITE_ATOM_WORDS,
+                    "interpolated atom word sigil",
+                );
                 (
                     self.shapes.list(Some(Type::ATOM)),
                     ExprKind::AtomWords(Box::new(value)),
@@ -8563,7 +8634,7 @@ impl Analyzer<'_> {
                     declared,
                     iso_inspection,
                 );
-                self.record_capability("typed-struct", "struct literal");
+                self.record_capability(Capability::TYPED_STRUCT, "struct literal");
                 (ty, ExprKind::Struct(values))
             }
             Node::Field { receiver, name } => {
@@ -8605,7 +8676,7 @@ impl Analyzer<'_> {
                             &expr.span,
                         )
                     })?;
-                self.record_capability("bit-segments", "bitstring literal");
+                self.record_capability(Capability::BIT_SEGMENTS, "bitstring literal");
                 (
                     Type::Bitstring,
                     ExprKind::Bitstring {
@@ -8729,12 +8800,12 @@ impl Analyzer<'_> {
             DotFieldFailure { map, pair }
         });
         let bad_map = (!nonmaps.is_empty()).then(|| self.shapes.union(nonmaps));
-        self.record_capability("map-dot-field", "dot field access");
+        self.record_capability(Capability::MAP_DOT_FIELD, "dot field access");
         if missing.is_some() || bad_map.is_some() {
-            self.record_capability("dot-field-errors", "dot field access");
+            self.record_capability(Capability::DOT_FIELD_ERRORS, "dot field access");
         }
         if missing.is_some() {
-            self.record_capability("dot-field-missing", "dot field access");
+            self.record_capability(Capability::DOT_FIELD_MISSING, "dot field access");
         }
         Ok((
             result,
@@ -8760,12 +8831,12 @@ impl Analyzer<'_> {
             .collect()
     }
 
-    fn record_capability(&mut self, capability: &str, operation: &str) {
+    fn record_capability(&mut self, capability: Capability, operation: &str) {
         let path = self.path(operation);
         self.reachability
             .capabilities
-            .entry(capability.to_owned())
-            .or_insert_with(|| path.into_iter().chain([capability.to_owned()]).collect());
+            .entry(capability)
+            .or_insert_with(|| path.into_iter().chain([capability.into()]).collect());
     }
 
     fn call(
@@ -8808,7 +8879,7 @@ impl Analyzer<'_> {
             };
             if ty.is_binary() {
                 self.record_adapter(join);
-                self.record_capability("enum-map-join", "Enum.map/2 |> Enum.join/1");
+                self.record_capability(Capability::ENUM_MAP_JOIN, "Enum.map/2 |> Enum.join/1");
                 (ty, kind)
             } else {
                 let items = TypedExpr {
@@ -8987,7 +9058,7 @@ impl Analyzer<'_> {
                 CatchReason::Error(layout),
                 Box::new(TypedExpr { id, span, ty, kind }),
             ));
-            self.record_capability("catch-error", "catch :error");
+            self.record_capability(Capability::CATCH_ERROR, "catch :error");
         }
         let body = if rescues.is_empty() && caught.is_empty() && !pending {
             self.try_success(body, success, caller, params, span)?
@@ -9065,54 +9136,54 @@ impl Analyzer<'_> {
                     let native_binding = !raw_only && raised.is_none();
                     let (ty, source, capability, class) =
                         if let (Some((ty, message)), Some([class])) = (raised, classes) {
-                            (ty, message, "rescue-exception-struct", class)
+                            (ty, message, Capability::RESCUE_EXCEPTION_STRUCT, class)
                         } else {
                             match classes {
                                 Some([class]) if class == "ErlangError" => {
                                     let (ty, message) =
                                         self.erlang_binding(&effects, &rescue.body.span)?;
-                                    (ty, message, "rescue-erlang-error", class)
+                                    (ty, message, Capability::RESCUE_ERLANG_ERROR, class)
                                 }
                                 Some([class]) if class == "RuntimeError" => (
                                     self.exception_shape(class),
                                     RescueMessage::Raised,
-                                    "rescue-runtime-error",
+                                    Capability::RESCUE_RUNTIME_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "ArithmeticError" => (
                                     self.exception_shape(class),
                                     RescueMessage::Arithmetic,
-                                    "rescue-arithmetic-error",
+                                    Capability::RESCUE_ARITHMETIC_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "Enum.EmptyError" => (
                                     self.exception_shape(class),
                                     RescueMessage::EmptyEnumeration,
-                                    "rescue-empty-enumeration",
+                                    Capability::RESCUE_EMPTY_ENUMERATION,
                                     class,
                                 ),
                                 Some([class]) if class == "ArgumentError" => (
                                     self.exception_shape(class),
                                     RescueMessage::Argument,
-                                    "rescue-argument-error",
+                                    Capability::RESCUE_ARGUMENT_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "SystemLimitError" => (
                                     self.exception_shape(class),
                                     RescueMessage::SystemLimit,
-                                    "rescue-system-limit-error",
+                                    Capability::RESCUE_SYSTEM_LIMIT_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "Regex.CompileError" => (
                                     self.exception_shape(class),
                                     RescueMessage::RegexCompile,
-                                    "rescue-regex-compile-error",
+                                    Capability::RESCUE_REGEX_COMPILE_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "CondClauseError" => (
                                     self.exception_fields_shape(class, []),
                                     RescueMessage::CondClause,
-                                    "rescue-cond-clause-error",
+                                    Capability::RESCUE_COND_CLAUSE_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "FunctionClauseError" => {
@@ -9126,14 +9197,14 @@ impl Analyzer<'_> {
                                             native: ty,
                                             includes_raised: false,
                                         },
-                                        "rescue-function-clause-error",
+                                        Capability::RESCUE_FUNCTION_CLAUSE_ERROR,
                                         class,
                                     )
                                 }
                                 Some([class]) if class == "Protocol.UndefinedError" => (
                                     self.enumerable_error_shape(),
                                     RescueMessage::EnumerableAtom,
-                                    "rescue-protocol-undefined-error",
+                                    Capability::RESCUE_PROTOCOL_UNDEFINED_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "UndefinedFunctionError" => (
@@ -9151,7 +9222,7 @@ impl Analyzer<'_> {
                                         )
                                     },
                                     RescueMessage::UndefinedFunction,
-                                    "rescue-undefined-function-error",
+                                    Capability::RESCUE_UNDEFINED_FUNCTION_ERROR,
                                     class,
                                 ),
                                 Some([class]) if class == "BadBooleanError" => {
@@ -9180,7 +9251,7 @@ impl Analyzer<'_> {
                                     (
                                         ty,
                                         RescueMessage::BadBoolean(term),
-                                        "rescue-bad-boolean-error",
+                                        Capability::RESCUE_BAD_BOOLEAN_ERROR,
                                         class,
                                     )
                                 }
@@ -9257,7 +9328,7 @@ impl Analyzer<'_> {
                         .filter(|types| !types.is_empty())
                         .map(|_| ty);
                     let ty = if mixed_native.is_some() {
-                        self.record_capability("rescue-exception-struct", class);
+                        self.record_capability(Capability::RESCUE_EXCEPTION_STRUCT, class);
                         self.shapes.union(effects.raised[class].iter().chain([ty]))
                     } else {
                         ty
@@ -9307,7 +9378,7 @@ impl Analyzer<'_> {
                 self.shapes.union(values)
             };
             if !rescues.is_empty() {
-                self.record_capability("try-rescue", "try with rescue");
+                self.record_capability(Capability::TRY_RESCUE, "try with rescue");
             }
             TypedExpr {
                 id: format!("{}.rescued", body.id),
@@ -9325,7 +9396,7 @@ impl Analyzer<'_> {
             return Ok((body.ty, body.kind));
         };
         let cleanup = self.expression(cleanup, caller, params)?;
-        self.record_capability("try-after", "try with cleanup");
+        self.record_capability(Capability::TRY_AFTER, "try with cleanup");
         Ok((
             body.ty,
             ExprKind::TryAfter {
@@ -9654,7 +9725,10 @@ impl Analyzer<'_> {
                     return Err(error);
                 }
                 Err(_) => {
-                    self.record_capability("bad-function", "call with a non-function alternative");
+                    self.record_capability(
+                        Capability::BAD_FUNCTION,
+                        "call with a non-function alternative",
+                    );
                     TypedExpr {
                         id: format!("{id}.badfunction.{member}"),
                         span: span.clone(),
@@ -9693,7 +9767,7 @@ impl Analyzer<'_> {
         }
         let subjects = std::iter::once(callee).chain(args).collect();
         self.record_capability(
-            "closure-dispatch",
+            Capability::CLOSURE_DISPATCH,
             "call with several resolved function targets",
         );
         Ok(self.case_expression(subjects, clauses, false, MatchFailure::Unreachable))
@@ -10510,7 +10584,7 @@ impl Analyzer<'_> {
                 })?;
                 if device {
                     args.next().expect("resolved output device");
-                    self.record_capability(channel.name(), adapter.name());
+                    self.record_capability(channel.capability(), adapter.name());
                 }
                 let argument = args.next().expect("resolved output arity");
                 let argument = if self.shapes.is_list_domain(argument.ty) {
@@ -10531,7 +10605,7 @@ impl Analyzer<'_> {
                             &argument.span,
                         ));
                     }
-                    self.record_capability("raise", adapter.name());
+                    self.record_capability(Capability::RAISE, adapter.name());
                     let error = TypedExpr {
                         id: format!("{}.badarg", argument.id),
                         span: argument.span.clone(),
@@ -10564,7 +10638,7 @@ impl Analyzer<'_> {
                     .iter()
                     .any(|ty| ty.is_float())
                 {
-                    self.record_capability("float-formatting", adapter.name());
+                    self.record_capability(Capability::FLOAT_FORMATTING, adapter.name());
                 }
                 (
                     Type::ATOM,
@@ -10610,10 +10684,10 @@ impl Analyzer<'_> {
             Adapter::AtomToCharlist => {
                 let value = args.next().expect("resolved atom_to_list arity");
                 // The charlist conversion is the runtime's UTF-8 decoder.
-                self.record_capability("utf8-chardata", adapter.name());
+                self.record_capability(Capability::UTF8_CHARDATA, adapter.name());
                 let can_fail = !value.ty.is_atom();
                 if can_fail {
-                    self.record_capability("atom-to-binary-type-check", adapter.name());
+                    self.record_capability(Capability::ATOM_TO_BINARY_TYPE_CHECK, adapter.name());
                 }
                 let actor_arguments =
                     (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
@@ -10639,7 +10713,7 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved Atom.to_string arity");
                 let can_fail = !value.ty.is_atom();
                 if can_fail {
-                    self.record_capability("atom-to-binary-type-check", adapter.name());
+                    self.record_capability(Capability::ATOM_TO_BINARY_TYPE_CHECK, adapter.name());
                 }
                 let actor_arguments =
                     (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
@@ -10710,9 +10784,9 @@ impl Analyzer<'_> {
                         ));
                     }
                 }
-                self.record_capability("filename", adapter.name());
-                self.record_capability("os-environment", adapter.name());
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::FILENAME, adapter.name());
+                self.record_capability(Capability::OS_ENVIRONMENT, adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 let characters = self.shapes.list(Some(Type::Integer));
                 (
                     self.shapes.union([Type::ATOM, characters]),
@@ -10778,7 +10852,7 @@ impl Analyzer<'_> {
                 args.next().expect("resolved wildcard directory"),
             ),
             Adapter::SafeRelativePath => {
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 let paths = Box::new([
                     args.next().expect("resolved relative path argument"),
                     args.next().expect("resolved relative path root"),
@@ -10812,7 +10886,7 @@ impl Analyzer<'_> {
                         &path.span,
                     ));
                 }
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 let characters = self.shapes.list(Some(Type::Integer));
                 let names = self.shapes.list(Some(characters));
                 let ok = self.shapes.tagged_tuple(vec![Type::ATOM, names], "ok");
@@ -10873,8 +10947,8 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::OsEnvironmentList(pairs) => {
-                self.record_capability("os-environment", adapter.name());
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::OS_ENVIRONMENT, adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 let characters = self.shapes.list(Some(Type::Integer));
                 let entry = if pairs {
                     self.shapes.tuple(vec![characters, characters])
@@ -10911,7 +10985,7 @@ impl Analyzer<'_> {
                     ));
                 }
                 // String.to_charlist/1 of the name reports invalid UTF-8.
-                self.record_capability("utf8-chardata", adapter.name());
+                self.record_capability(Capability::UTF8_CHARDATA, adapter.name());
                 let found = match op {
                     SystemEnvOp::Fetch => self.shapes.tuple(vec![Type::ATOM, Type::Binary]),
                     SystemEnvOp::Get | SystemEnvOp::GetDefault => Type::Binary,
@@ -10951,8 +11025,8 @@ impl Analyzer<'_> {
                         return Ok((value.ty, value.kind));
                     }
                     if item.is_some_and(Type::is_integer) {
-                        self.record_capability("typed-list", adapter.name());
-                        self.record_capability("list-titlecase", adapter.name());
+                        self.record_capability(Capability::TYPED_LIST, adapter.name());
+                        self.record_capability(Capability::LIST_TITLECASE, adapter.name());
                         return Ok((value.ty, ExprKind::UnicodeListTitlecase(Box::new(value))));
                     }
                 }
@@ -10963,7 +11037,7 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                self.record_capability("binary-titlecase", adapter.name());
+                self.record_capability(Capability::BINARY_TITLECASE, adapter.name());
                 let error = self
                     .shapes
                     .tagged_tuple(vec![Type::ATOM, Type::Binary], "badarg");
@@ -10987,8 +11061,8 @@ impl Analyzer<'_> {
                         ));
                     }
                 }
-                self.record_capability("checked-graphemes", adapter.name());
-                self.record_capability("binary-jaro", adapter.name());
+                self.record_capability(Capability::CHECKED_GRAPHEMES, adapter.name());
+                self.record_capability(Capability::BINARY_JARO, adapter.name());
                 let error = self
                     .shapes
                     .tagged_tuple(vec![Type::ATOM, Type::Binary], "badarg");
@@ -11003,7 +11077,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::StringMyersDifference => {
-                self.record_capability("checked-graphemes", adapter.name());
+                self.record_capability(Capability::CHECKED_GRAPHEMES, adapter.name());
                 let left = args.next().expect("left Myers diff argument");
                 let right = args.next().expect("right Myers diff argument");
                 for argument in [&left, &right] {
@@ -11015,8 +11089,8 @@ impl Analyzer<'_> {
                         ));
                     }
                 }
-                self.record_capability("typed-list", "Myers edit script");
-                self.record_capability("string-myers-difference", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, "Myers edit script");
+                self.record_capability(Capability::STRING_MYERS_DIFFERENCE, adapter.name());
                 let item = self.shapes.tuple(vec![Type::ATOM, Type::Binary]);
                 (
                     self.shapes.list(Some(item)),
@@ -11173,13 +11247,13 @@ impl Analyzer<'_> {
                     operation,
                     GraphemeOp::Length | GraphemeOp::Codepoints | GraphemeOp::NextCodepoint
                 ) {
-                    self.record_capability("grapheme-slices", operation.name());
+                    self.record_capability(Capability::GRAPHEME_SLICES, operation.name());
                 }
                 if !matches!(
                     operation,
                     GraphemeOp::Codepoints | GraphemeOp::NextCodepoint
                 ) {
-                    self.record_capability("checked-graphemes", operation.name());
+                    self.record_capability(Capability::CHECKED_GRAPHEMES, operation.name());
                 }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))
             }
@@ -11198,8 +11272,8 @@ impl Analyzer<'_> {
                         Some(None | Some(Type::Integer))
                     )
                 }) {
-                    self.record_capability("typed-list", adapter.name());
-                    self.record_capability("raw-charlist-grapheme", adapter.name());
+                    self.record_capability(Capability::TYPED_LIST, adapter.name());
+                    self.record_capability(Capability::RAW_CHARLIST_GRAPHEME, adapter.name());
                     let charlist = self.shapes.list(Some(Type::Integer));
                     let item = self.shapes.union([Type::Integer, charlist]);
                     let clustered = self.shapes.list(Some(item));
@@ -11217,8 +11291,8 @@ impl Analyzer<'_> {
                 if !value.ty.is_binary() {
                     return self.nested_unicode_grapheme(value);
                 }
-                self.record_capability("typed-list", adapter.name());
-                self.record_capability("raw-grapheme", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
+                self.record_capability(Capability::RAW_GRAPHEME, adapter.name());
                 let charlist = self.shapes.list(Some(Type::Integer));
                 let cluster = self.shapes.union([Type::Integer, charlist]);
                 let pair = self.shapes.improper_cons(cluster, Type::Binary);
@@ -11243,7 +11317,7 @@ impl Analyzer<'_> {
                 if !value.ty.is_binary() {
                     return self.flat_unicode_codepoint(value);
                 }
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 let empty = self.shapes.list(None);
                 let found = self.shapes.improper_cons(Type::Integer, Type::Binary);
                 let error = self
@@ -11268,9 +11342,9 @@ impl Analyzer<'_> {
                     GraphemeRange::SplitAt => self.shapes.tuple(vec![Type::Binary, Type::Binary]),
                     GraphemeRange::Slice => Type::Binary,
                 };
-                self.record_capability("grapheme-range", operation.name());
-                self.record_capability("grapheme-slices", operation.name());
-                self.record_capability("checked-graphemes", operation.name());
+                self.record_capability(Capability::GRAPHEME_RANGE, operation.name());
+                self.record_capability(Capability::GRAPHEME_SLICES, operation.name());
+                self.record_capability(Capability::CHECKED_GRAPHEMES, operation.name());
                 (
                     ty,
                     ExprKind::GraphemeRange {
@@ -11327,7 +11401,7 @@ impl Analyzer<'_> {
                         Some(RegexRun::default())
                     }
                     RegexCall::RunOptions | RegexCall::ScanOptions | RegexCall::NamedOptions => {
-                        self.record_capability("regex-run-options", adapter.name());
+                        self.record_capability(Capability::REGEX_RUN_OPTIONS, adapter.name());
                         let options = args.next().expect("resolved regex options arity");
                         Some(self.regex_run_options(options)?)
                     }
@@ -11337,7 +11411,7 @@ impl Analyzer<'_> {
                     if matches!(call, RegexCall::Named | RegexCall::NamedOptions) {
                         run.capture = RegexCapture::NamedMap;
                     }
-                    self.record_capability("regex-captures", adapter.name());
+                    self.record_capability(Capability::REGEX_CAPTURES, adapter.name());
                     let element = if matches!(run.capture, RegexCapture::None) {
                         None
                     } else if run.indices {
@@ -11354,7 +11428,7 @@ impl Analyzer<'_> {
                         self.shapes.list(element)
                     };
                     if call.scans_all() {
-                        self.record_capability("regex-scan", adapter.name());
+                        self.record_capability(Capability::REGEX_SCAN, adapter.name());
                         self.shapes
                             .list((!matches!(run.capture, RegexCapture::None)).then_some(captures))
                     } else {
@@ -11410,7 +11484,7 @@ impl Analyzer<'_> {
             Adapter::RegexNames => {
                 let regex = args.next().expect("resolved Regex.names arity");
                 let regex = self.regex_program_input(regex)?;
-                self.record_capability("regex-captures", adapter.name());
+                self.record_capability(Capability::REGEX_CAPTURES, adapter.name());
                 (
                     self.shapes.list(Some(Type::Binary)),
                     ExprKind::RegexNames(Box::new(regex)),
@@ -11431,7 +11505,7 @@ impl Analyzer<'_> {
                 self.lower_raw_regex_run(subject, pattern, args.next(), span)?
             }
             Adapter::RegexJit | Adapter::RegexTryJit => {
-                self.record_capability("regex-jit", adapter.name());
+                self.record_capability(Capability::REGEX_JIT, adapter.name());
                 let pattern = args.next().expect("resolved regex JIT pattern");
                 let pattern = self.regex_program_input(pattern)?;
                 let handle = self.shapes.struct_type(
@@ -11502,7 +11576,7 @@ impl Analyzer<'_> {
                 } else {
                     Some(self.regex_replacement_callback(&replacement, span)?)
                 };
-                self.record_capability("regex-replace", adapter.name());
+                self.record_capability(Capability::REGEX_REPLACE, adapter.name());
                 (
                     Type::Binary,
                     ExprKind::RegexReplace {
@@ -11556,7 +11630,7 @@ impl Analyzer<'_> {
                 } else {
                     Vec::new()
                 };
-                self.record_capability("regex", adapter.name());
+                self.record_capability(Capability::REGEX, adapter.name());
                 self.compiled_regex(source, options, raising, erlang, span)
             }
             Adapter::ListChars => {
@@ -11609,7 +11683,7 @@ impl Analyzer<'_> {
                         span,
                     ));
                 }
-                self.record_capability("scalar-inspection", adapter.name());
+                self.record_capability(Capability::SCALAR_INSPECTION, adapter.name());
                 (
                     Type::Binary,
                     ExprKind::MfaText {
@@ -11654,7 +11728,7 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                self.record_capability("float-round", adapter.name());
+                self.record_capability(Capability::FLOAT_ROUND, adapter.name());
                 (Type::Integer, ExprKind::RoundFloat(Box::new(value)))
             }
             Adapter::FloatScientific { list } => {
@@ -11666,12 +11740,12 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                self.record_capability("float-scientific", adapter.name());
+                self.record_capability(Capability::FLOAT_SCIENTIFIC, adapter.name());
                 let id = format!("{}.text", value.id);
                 let text = ExprKind::FloatScientific(Box::new(value));
                 if list {
                     // The text is ASCII, so its charlist is float_to_list's.
-                    self.record_capability("utf8-chardata", adapter.name());
+                    self.record_capability(Capability::UTF8_CHARDATA, adapter.name());
                     let text = TypedExpr {
                         id,
                         span: span.clone(),
@@ -11800,8 +11874,8 @@ impl Analyzer<'_> {
                 if regex {
                     let options = self.split_options(option_list.as_ref(), true, adapter.name())?;
                     let regex = self.regex_program_input(pattern)?;
-                    self.record_capability("regex", adapter.name());
-                    self.record_capability("regex-split", adapter.name());
+                    self.record_capability(Capability::REGEX, adapter.name());
+                    self.record_capability(Capability::REGEX_SPLIT, adapter.name());
                     return Ok((
                         result,
                         ExprKind::RegexSplit {
@@ -11822,20 +11896,20 @@ impl Analyzer<'_> {
                         let Some(option_list) = option_list else {
                             return Err(error);
                         };
-                        self.record_capability("split-keyword-options", adapter.name());
+                        self.record_capability(Capability::SPLIT_KEYWORD_OPTIONS, adapter.name());
                         StringSplitSettings::Keyword(Box::new(option_list))
                     }
                 };
-                self.record_capability("split-binary-pattern", adapter.name());
+                self.record_capability(Capability::SPLIT_BINARY_PATTERN, adapter.name());
                 let empty_pattern = uses_binary
                     && !matches!(&pattern.kind, ExprKind::Binary(bytes) if !bytes.is_empty());
                 if uses_list {
-                    self.record_capability("split-pattern-list", adapter.name());
+                    self.record_capability(Capability::SPLIT_PATTERN_LIST, adapter.name());
                 }
                 if empty_pattern {
-                    self.record_capability("unicode-grapheme", adapter.name());
-                    self.record_capability("split-grapheme-pattern", adapter.name());
-                    self.record_capability("checked-graphemes", adapter.name());
+                    self.record_capability(Capability::UNICODE_GRAPHEME, adapter.name());
+                    self.record_capability(Capability::SPLIT_GRAPHEME_PATTERN, adapter.name());
+                    self.record_capability(Capability::CHECKED_GRAPHEMES, adapter.name());
                 }
                 (
                     result,
@@ -11943,26 +12017,26 @@ impl Analyzer<'_> {
                 let uppercase = transform == StringCaseTransform::Upper;
                 if mode != StringCaseMode::Ascii {
                     let tables = match transform {
-                        StringCaseTransform::OtpUpper => "otp-upper",
-                        StringCaseTransform::OtpLower => "otp-lower",
-                        StringCaseTransform::OtpFold => "otp-fold",
-                        StringCaseTransform::Upper => "unicode-upcase",
+                        StringCaseTransform::OtpUpper => Capability::OTP_UPPER,
+                        StringCaseTransform::OtpLower => Capability::OTP_LOWER,
+                        StringCaseTransform::OtpFold => Capability::OTP_FOLD,
+                        StringCaseTransform::Upper => Capability::UNICODE_UPCASE,
                         StringCaseTransform::Lower | StringCaseTransform::Capitalize => {
-                            "unicode-downcase"
+                            Capability::UNICODE_DOWNCASE
                         }
                     };
                     self.record_capability(tables, adapter.name());
                     if !uppercase && mode == StringCaseMode::Greek {
-                        self.record_capability("greek-final-sigma", adapter.name());
+                        self.record_capability(Capability::GREEK_FINAL_SIGMA, adapter.name());
                     }
                 }
                 if transform == StringCaseTransform::Capitalize {
                     if mode == StringCaseMode::Ascii {
-                        self.record_capability("ascii-capitalize", adapter.name());
+                        self.record_capability(Capability::ASCII_CAPITALIZE, adapter.name());
                     } else {
-                        self.record_capability("binary-capitalize", adapter.name());
-                        self.record_capability("binary-titlecase", adapter.name());
-                        self.record_capability("checked-graphemes", adapter.name());
+                        self.record_capability(Capability::BINARY_CAPITALIZE, adapter.name());
+                        self.record_capability(Capability::BINARY_TITLECASE, adapter.name());
+                        self.record_capability(Capability::CHECKED_GRAPHEMES, adapter.name());
                     }
                 }
                 (
@@ -12346,7 +12420,7 @@ impl Analyzer<'_> {
                             projection: Projection::StructField("message".into()),
                         },
                     };
-                    self.record_capability("raise", "raise ArgumentError");
+                    self.record_capability(Capability::RAISE, "raise ArgumentError");
                     return Ok((
                         Type::ATOM,
                         ExprKind::Raise(
@@ -12375,7 +12449,7 @@ impl Analyzer<'_> {
                 // erlang:error(badarg) is the BIF argument error without error
                 // information, which Elixir reports as "argument error".
                 if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarg") {
-                    self.record_capability("erlang-error", adapter.name());
+                    self.record_capability(Capability::ERLANG_ERROR, adapter.name());
                     return Ok((
                         Type::ATOM,
                         ExprKind::BifArgumentError {
@@ -12388,7 +12462,7 @@ impl Analyzer<'_> {
                     && !self.reported_as_erlang_error(&reason)
                     && !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
                 {
-                    self.record_capability("erlang-error", adapter.name());
+                    self.record_capability(Capability::ERLANG_ERROR, adapter.name());
                     return Ok((
                         Type::ATOM,
                         ExprKind::ErlangAtomRaise {
@@ -12405,7 +12479,7 @@ impl Analyzer<'_> {
                         unreachable!("matched a two-element badmatch reason");
                     };
                     let value = fields.into_iter().nth(1).expect("badmatch error term");
-                    self.record_capability("erlang-error", adapter.name());
+                    self.record_capability(Capability::ERLANG_ERROR, adapter.name());
                     return Ok(self.case_expression(
                         vec![value],
                         Vec::new(),
@@ -12422,7 +12496,7 @@ impl Analyzer<'_> {
                         unreachable!("matched an explicit error pair");
                     };
                     let value = items.into_iter().nth(1).expect("error term");
-                    self.record_capability("erlang-error", adapter.name());
+                    self.record_capability(Capability::ERLANG_ERROR, adapter.name());
                     return Ok((
                         Type::ATOM,
                         ExprKind::ErlangMatchRaise {
@@ -12440,7 +12514,7 @@ impl Analyzer<'_> {
                     {
                         return self.dynamic_erlang_error(reason, span);
                     }
-                    self.record_capability("erlang-error", adapter.name());
+                    self.record_capability(Capability::ERLANG_ERROR, adapter.name());
                     return Ok((
                         Type::ATOM,
                         ExprKind::ErlangRaise {
@@ -12527,7 +12601,7 @@ impl Analyzer<'_> {
             }
             Adapter::Random(operation) => {
                 if operation == RandomOp::Uniform {
-                    self.record_capability("float-arithmetic", adapter.name());
+                    self.record_capability(Capability::FLOAT_ARITHMETIC, adapter.name());
                     return Ok((Type::Float, ExprKind::RandomUniform));
                 }
                 let algorithm = if operation == RandomOp::Seed {
@@ -12567,8 +12641,8 @@ impl Analyzer<'_> {
                     }
                     RandomOp::LegacyUniform => {
                         self.require_integer(adapter, &input)?;
-                        self.record_capability("legacy-random-uniform", adapter.name());
-                        self.record_capability("float-arithmetic", adapter.name());
+                        self.record_capability(Capability::LEGACY_RANDOM_UNIFORM, adapter.name());
+                        self.record_capability(Capability::FLOAT_ARITHMETIC, adapter.name());
                         (
                             Type::Integer,
                             ExprKind::LegacyRandomUniform(Box::new(input)),
@@ -12576,8 +12650,8 @@ impl Analyzer<'_> {
                     }
                     RandomOp::Bounded => {
                         self.require_integer(adapter, &input)?;
-                        self.record_capability("bounded-random-uniform", adapter.name());
-                        self.record_capability("float-arithmetic", adapter.name());
+                        self.record_capability(Capability::BOUNDED_RANDOM_UNIFORM, adapter.name());
+                        self.record_capability(Capability::FLOAT_ARITHMETIC, adapter.name());
                         (Type::Integer, ExprKind::BoundedRandom(Box::new(input)))
                     }
                     RandomOp::Uniform => unreachable!("uniform/0 has no input"),
@@ -12712,9 +12786,9 @@ impl Analyzer<'_> {
             }
             Adapter::ActorGroupLeader { kernel } => {
                 if kernel {
-                    self.record_capability("kernel-group-leader", adapter.name());
+                    self.record_capability(Capability::KERNEL_GROUP_LEADER, adapter.name());
                 }
-                self.record_capability("process-group-leader", adapter.name());
+                self.record_capability(Capability::PROCESS_GROUP_LEADER, adapter.name());
                 (
                     self.shapes.actor_pid(),
                     ExprKind::ActorGroupLeader { kernel },
@@ -12734,7 +12808,7 @@ impl Analyzer<'_> {
                 if self.target != Target::Actor {
                     return Ok((value.ty, value.kind));
                 }
-                self.record_capability("process-group-leader", adapter.name());
+                self.record_capability(Capability::PROCESS_GROUP_LEADER, adapter.name());
                 let pid = self.shapes.actor_pid();
                 (
                     self.shapes.union([Type::ATOM, pid]),
@@ -12745,7 +12819,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSetGroupLeader { elixir } => {
-                self.record_capability("process-group-leader", adapter.name());
+                self.record_capability(Capability::PROCESS_GROUP_LEADER, adapter.name());
                 (
                     Type::ATOM,
                     ExprKind::ActorSetGroupLeader {
@@ -12819,20 +12893,20 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 (
                     self.shapes.list(Some(Type::Integer)),
                     ExprKind::ActorIdentityText(kind, Box::new(value)),
                 )
             }
             Adapter::ActorAlias { options } => {
-                self.record_capability("process-aliases", adapter.name());
+                self.record_capability(Capability::PROCESS_ALIASES, adapter.name());
                 let options =
                     options.then(|| Box::new(args.next().expect("resolved alias options")));
                 (self.shapes.actor_reference(), ExprKind::ActorAlias(options))
             }
             Adapter::ActorUnalias => {
-                self.record_capability("process-aliases", adapter.name());
+                self.record_capability(Capability::PROCESS_ALIASES, adapter.name());
                 let reference = Box::new(args.next().expect("resolved unalias reference"));
                 (Type::ATOM, ExprKind::ActorUnalias { reference })
             }
@@ -12842,7 +12916,7 @@ impl Analyzer<'_> {
                 } else {
                     self.shapes.actor_pid()
                 };
-                self.record_capability("typed-list", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
                 (
                     self.shapes.list(Some(element)),
                     ExprKind::ActorList { names },
@@ -12965,7 +13039,7 @@ impl Analyzer<'_> {
                 let reference = self.shapes.actor_reference();
                 let options = options.then(|| Box::new(args.next().expect("monitor options")));
                 if options.is_some() || named_subject.is_some() {
-                    self.record_capability("process-aliases", adapter.name());
+                    self.record_capability(Capability::PROCESS_ALIASES, adapter.name());
                 }
                 let message = if let Some(options) = &options {
                     let tag = self.monitor_tag_type(options.ty);
@@ -13019,10 +13093,10 @@ impl Analyzer<'_> {
             Adapter::ActorTimer(operation) => {
                 let args = args.collect::<Vec<_>>();
                 let reference = self.shapes.actor_reference();
-                self.record_capability("process-timers", operation.name());
+                self.record_capability(Capability::PROCESS_TIMERS, operation.name());
                 let (result, message) = match operation {
                     TimerOperation::Create { wrapped, .. } => {
-                        self.record_capability("time", operation.name());
+                        self.record_capability(Capability::TIME, operation.name());
                         self.require_sendable(&args[2])?;
                         let message = if wrapped {
                             self.shapes.tuple(vec![Type::ATOM, reference, args[2].ty])
@@ -13076,11 +13150,11 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorHibernate => {
-                self.record_capability("actor-hibernate", adapter.name());
+                self.record_capability(Capability::ACTOR_HIBERNATE, adapter.name());
                 self.actor_entry(args, span, None)?
             }
             Adapter::ActorSaveCalls => {
-                self.record_capability("actor-saved-calls", adapter.name());
+                self.record_capability(Capability::ACTOR_SAVED_CALLS, adapter.name());
                 (
                     Type::Integer,
                     ExprKind::ActorSaveCalls(Box::new(std::array::from_fn(|_| {
@@ -13127,7 +13201,7 @@ impl Analyzer<'_> {
                 let pid = args.next().expect("resolved process info PID");
                 let item = args.next();
                 debug_assert_eq!(defaults, item.is_none());
-                self.record_capability("actor-process-info", adapter.name());
+                self.record_capability(Capability::ACTOR_PROCESS_INFO, adapter.name());
                 self.process_information(pid, item, elixir)?
             }
             Adapter::ActorSpawn {
@@ -13170,7 +13244,7 @@ impl Analyzer<'_> {
                     .iter()
                     .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::ActorReference)))
                 {
-                    self.record_capability("process-aliases", adapter.name());
+                    self.record_capability(Capability::PROCESS_ALIASES, adapter.name());
                 }
                 self.require_sendable(&value)?;
                 self.observe_server_packet(&value);
@@ -13194,7 +13268,7 @@ impl Analyzer<'_> {
             Adapter::ParseIntegerPrefix { .. } => {
                 let value = args.next().expect("resolved Integer.parse text");
                 let radix = args.next().map(Box::new);
-                self.record_capability("integer-prefix", adapter.name());
+                self.record_capability(Capability::INTEGER_PREFIX, adapter.name());
                 if let Some(base) = &radix {
                     if !self.shapes.is_scalar(base.ty) {
                         return Err(self.reject(
@@ -13203,14 +13277,14 @@ impl Analyzer<'_> {
                             &base.span,
                         ));
                     }
-                    self.record_capability("scalar-inspection", adapter.name());
+                    self.record_capability(Capability::SCALAR_INSPECTION, adapter.name());
                     if self
                         .shapes
                         .alternatives(&base.ty)
                         .iter()
                         .any(|ty| ty.is_float())
                     {
-                        self.record_capability("float-formatting", adapter.name());
+                        self.record_capability(Capability::FLOAT_FORMATTING, adapter.name());
                     }
                 }
                 let parsed = self.shapes.tuple(vec![Type::Integer, Type::Binary]);
@@ -13240,8 +13314,8 @@ impl Analyzer<'_> {
                 },
             ),
             Adapter::LocalNodes(true) => {
-                self.record_capability("typed-list", adapter.name());
-                self.record_capability("erlang-error", adapter.name());
+                self.record_capability(Capability::TYPED_LIST, adapter.name());
+                self.record_capability(Capability::ERLANG_ERROR, adapter.name());
                 let selector = args.next().expect("resolved node selector arity");
                 (
                     self.shapes.list(Some(Type::ATOM)),
@@ -13301,7 +13375,7 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved integer_to_list arity");
                 let radix = args.next().map(Box::new);
                 // The charlist conversion is the runtime's UTF-8 decoder.
-                self.record_capability("utf8-chardata", adapter.name());
+                self.record_capability(Capability::UTF8_CHARDATA, adapter.name());
                 // The digits are ASCII, so the charlist of the formatted
                 // binary is integer_to_list's, with integer_to_binary's
                 // argument errors, which name the same arguments.
@@ -13396,7 +13470,7 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                self.record_capability("unicode-atom", adapter.name());
+                self.record_capability(Capability::UNICODE_ATOM, adapter.name());
                 (
                     Type::ATOM,
                     ExprKind::ListAtomParse {
@@ -13408,7 +13482,7 @@ impl Analyzer<'_> {
             Adapter::BinaryAtom(operation) => {
                 let value = args.next().expect("resolved atom binary argument");
                 let encoding = args.next().map(Box::new);
-                self.record_capability("unicode-atom", operation.name());
+                self.record_capability(Capability::UNICODE_ATOM, operation.name());
                 (
                     Type::ATOM,
                     ExprKind::BinaryAtom(BinaryAtomCall {
@@ -13702,7 +13776,7 @@ impl Analyzer<'_> {
                         _ => self.computed_map_field(map.ty, key.ty),
                     }
                 {
-                    self.record_capability("known-map-field", adapter.name());
+                    self.record_capability(Capability::KNOWN_MAP_FIELD, adapter.name());
                     let present = all_keys_present && !self.shapes.has_partial_fields(map.ty);
                     let result = if present {
                         field
@@ -13768,7 +13842,7 @@ impl Analyzer<'_> {
                 let bad_map = if rejected.is_empty() {
                     None
                 } else {
-                    self.record_capability("map-key-type-check", adapter.name());
+                    self.record_capability(Capability::MAP_KEY_TYPE_CHECK, adapter.name());
                     Some(self.shapes.union(rejected))
                 };
                 let actor_arguments = bad_map.and_then(|term| {
@@ -13821,7 +13895,7 @@ impl Analyzer<'_> {
                 // alternative fails. Keep the argument and builtin frame.
                 let can_fail = alternatives.iter().any(|ty| !ty.is_bit_sequence());
                 if can_fail {
-                    self.record_capability("bit-size-type-check", adapter.name());
+                    self.record_capability(Capability::BIT_SIZE_TYPE_CHECK, adapter.name());
                 }
                 let actor_arguments =
                     (can_fail && self.retains_arguments() && self.shapes.is_sendable(value.ty))
@@ -14056,7 +14130,7 @@ impl Analyzer<'_> {
                                 &list.span,
                             ));
                         }
-                        self.record_capability("integer-arithmetic", adapter.name());
+                        self.record_capability(Capability::INTEGER_ARITHMETIC, adapter.name());
                         Type::Integer
                     }
                     ListOperation::Sort | ListOperation::Uniq => {
@@ -14195,7 +14269,7 @@ impl Analyzer<'_> {
                 let list = args.next().expect("resolved list arity");
                 let can_fail = !self.shapes.is_flattenable_list(list.ty);
                 if can_fail {
-                    self.record_capability("invalid-list-length", adapter.name());
+                    self.record_capability(Capability::INVALID_LIST_LENGTH, adapter.name());
                 }
                 let actor_arguments =
                     (can_fail && self.retains_arguments() && self.shapes.is_sendable(list.ty))
@@ -14236,7 +14310,7 @@ impl Analyzer<'_> {
                     ListFallback::Raise => {}
                 }
                 if empty == ListFallback::Raise || !self.shapes.is_list_domain(list.ty) {
-                    self.record_capability("list-access", adapter.name());
+                    self.record_capability(Capability::LIST_ACCESS, adapter.name());
                 }
                 let ty = if values.is_empty() {
                     Type::ATOM
@@ -14261,7 +14335,7 @@ impl Analyzer<'_> {
                     .iter()
                     .any(|&member| !matches!(self.shapes.get(member), Some(Shape::Tuple(_))));
                 if can_fail {
-                    self.record_capability("tuple-size-type-check", adapter.name());
+                    self.record_capability(Capability::TUPLE_SIZE_TYPE_CHECK, adapter.name());
                 }
                 let actor_arguments =
                     (can_fail && self.retains_arguments() && self.shapes.is_sendable(tuple.ty))
@@ -14329,7 +14403,7 @@ impl Analyzer<'_> {
                     ));
                 }
                 if invalid_layout {
-                    self.record_capability("tuple-element-type-check", adapter.name());
+                    self.record_capability(Capability::TUPLE_ELEMENT_TYPE_CHECK, adapter.name());
                 }
                 let projection = if invalid_layout
                     && self.retains_arguments()
@@ -14358,7 +14432,7 @@ impl Analyzer<'_> {
                     _ => None,
                 }
                 .expect("a helper names the clause that raises");
-                self.record_capability("raise", adapter.name());
+                self.record_capability(Capability::RAISE, adapter.name());
                 (Type::ATOM, ExprKind::EmptyEnumeration(clause))
             }
             Adapter::BifInspectEnumerable => {
@@ -14401,7 +14475,7 @@ impl Analyzer<'_> {
                     }
                     BifArgumentDetails::Computed(Box::new(details))
                 };
-                self.record_capability("raise", adapter.name());
+                self.record_capability(Capability::RAISE, adapter.name());
                 (
                     Type::ATOM,
                     ExprKind::BifArgumentError {
@@ -14441,9 +14515,9 @@ impl Analyzer<'_> {
         if !has_tuple {
             return Err(self.reject("EXN-TYPE", "expected a fixed-shape tuple", &tuple.span));
         }
-        self.record_capability("tuple-element-type-check", "Kernel.elem/2");
+        self.record_capability(Capability::TUPLE_ELEMENT_TYPE_CHECK, "Kernel.elem/2");
         let actor_arguments = if self.retains_arguments() && self.shapes.is_sendable(tuple.ty) {
-            self.record_capability("integer-arithmetic", "actor tuple-element index");
+            self.record_capability(Capability::INTEGER_ARITHMETIC, "actor tuple-element index");
             let element = self.shapes.union([Type::Integer, tuple.ty]);
             Some(self.shapes.list(Some(element)))
         } else {
@@ -14575,7 +14649,7 @@ impl Analyzer<'_> {
             ));
         }
         self.record_capability(
-            "utf8-chardata",
+            Capability::UTF8_CHARDATA,
             match mode {
                 ChardataMode::Io => "IO.puts/1",
                 ChardataMode::Binary => "List.to_string/1",
@@ -14611,7 +14685,7 @@ impl Analyzer<'_> {
         tail: Option<Box<TypedExpr>>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         Ok({
-            self.record_capability("typed-list", "list literal");
+            self.record_capability(Capability::TYPED_LIST, "list literal");
             if tail
                 .as_ref()
                 .is_some_and(|tail| !self.shapes.is_list_domain(tail.ty))
@@ -14980,7 +15054,7 @@ impl Analyzer<'_> {
         let ty = self
             .shapes
             .union(alternatives.into_iter().chain(layouts.iter().copied()));
-        self.record_capability("list-append-tail", "++");
+        self.record_capability(Capability::LIST_APPEND_TAIL, "++");
         Ok((
             ty,
             ExprKind::ListAppendTail {
@@ -15153,7 +15227,7 @@ impl Analyzer<'_> {
             }
         }
         let output = self.shapes.union(values);
-        self.record_capability("keyword-lookup", "typed keyword lookup");
+        self.record_capability(Capability::KEYWORD_LOOKUP, "typed keyword lookup");
         Ok((
             output,
             ExprKind::KeywordGet {
@@ -15382,10 +15456,10 @@ impl Analyzer<'_> {
             }
         }
         if prototype.result.contains(Scalar::U64) {
-            self.record_capability("c-ffi-unsigned", "uint64_t return type");
+            self.record_capability(Capability::C_FFI_UNSIGNED, "uint64_t return type");
         }
         if prototype.result.contains(Scalar::F32) || prototype.result.contains(Scalar::F64) {
-            self.record_capability("float-arithmetic", "C floating-point return");
+            self.record_capability(Capability::FLOAT_ARITHMETIC, "C floating-point return");
         }
         Ok((
             prototype.result.elixir(&mut self.shapes),
@@ -15428,11 +15502,12 @@ impl Analyzer<'_> {
         for (index, &scalar) in signature.args.iter().enumerate() {
             match scalar {
                 Scalar::U64 => {
-                    self.record_capability("c-ffi-unsigned", "uint64_t callback argument")
+                    self.record_capability(Capability::C_FFI_UNSIGNED, "uint64_t callback argument")
                 }
-                Scalar::F32 | Scalar::F64 => {
-                    self.record_capability("float-arithmetic", "C floating-point callback argument")
-                }
+                Scalar::F32 | Scalar::F64 => self.record_capability(
+                    Capability::FLOAT_ARITHMETIC,
+                    "C floating-point callback argument",
+                ),
                 _ => {}
             }
             args.push(TypedExpr {
@@ -15456,7 +15531,7 @@ impl Analyzer<'_> {
                 &callback.span,
             ));
         }
-        self.record_capability("scoped-c-callback", "synchronous C callback");
+        self.record_capability(Capability::SCOPED_C_CALLBACK, "synchronous C callback");
         Ok(TypedExpr {
             id,
             span: callback.span.clone(),
@@ -15527,7 +15602,7 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        self.record_capability("c-ffi-owned", "scoped C handle");
+        self.record_capability(Capability::C_FFI_OWNED, "scoped C handle");
         Ok((
             ty,
             ExprKind::ForeignScope {
@@ -15616,9 +15691,9 @@ impl Analyzer<'_> {
             kind,
         };
         if !body.ty.is_binary() {
-            self.record_capability("iodata", "Regex.replace callback");
+            self.record_capability(Capability::IODATA, "Regex.replace callback");
         }
-        self.record_capability("regex-replace-callback", "Regex.replace callback");
+        self.record_capability(Capability::REGEX_REPLACE_CALLBACK, "Regex.replace callback");
         Ok((arity, Box::new(body)))
     }
 

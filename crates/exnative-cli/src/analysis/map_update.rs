@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 
@@ -174,7 +175,7 @@ impl Analyzer<'_> {
             kind,
         };
         self.record_capability(
-            "nested-map-update",
+            Capability::NESTED_MAP_UPDATE,
             "one mutable descent through a typed map path",
         );
         Ok((

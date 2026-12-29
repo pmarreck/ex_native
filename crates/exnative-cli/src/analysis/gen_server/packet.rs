@@ -2,6 +2,7 @@
 //! library API. Its reply can be received without a library call site.
 use super::Type;
 use super::{Analyzer, ExprKind, Request, RequestKind, TypedExpr};
+use crate::analysis::Capability;
 use crate::shapes::Shape;
 
 impl Analyzer<'_> {
@@ -44,7 +45,7 @@ impl Analyzer<'_> {
             let expected = self.gen_server_from(kind);
             if self.shapes.same_repr(from, expected) {
                 if kind == RequestKind::AliasCall {
-                    self.record_capability("process-aliases", "gen_server reply tag");
+                    self.record_capability(Capability::PROCESS_ALIASES, "gen_server reply tag");
                 }
                 return Some(kind);
             }

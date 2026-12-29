@@ -1,4 +1,5 @@
 use super::Type;
+use crate::analysis::Capability;
 use crate::shapes::Shapes;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,13 +45,15 @@ impl StringUtf8Operation {
         }
     }
 
-    pub(super) fn capability(self) -> &'static str {
+    pub(super) fn capability(self) -> Capability {
         match self {
-            Self::Valid | Self::ValidWithAlgorithm => "utf8-string-validation",
-            Self::ValidCharacter => "utf8-character-validation",
-            Self::ReplaceInvalid | Self::ReplaceInvalidWith => "utf8-string-repair",
-            Self::ByteSlice => "utf8-byte-slice",
-            Self::Printable | Self::PrintableWithLimit | Self::Chunk => "utf8-character-traits",
+            Self::Valid | Self::ValidWithAlgorithm => Capability::UTF8_STRING_VALIDATION,
+            Self::ValidCharacter => Capability::UTF8_CHARACTER_VALIDATION,
+            Self::ReplaceInvalid | Self::ReplaceInvalidWith => Capability::UTF8_STRING_REPAIR,
+            Self::ByteSlice => Capability::UTF8_BYTE_SLICE,
+            Self::Printable | Self::PrintableWithLimit | Self::Chunk => {
+                Capability::UTF8_CHARACTER_TRAITS
+            }
         }
     }
 

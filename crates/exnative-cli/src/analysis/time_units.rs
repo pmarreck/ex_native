@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 #[derive(Clone, Copy)]
 pub enum DeprecatedTimeUnit {
     Seconds,
@@ -107,11 +108,11 @@ impl Analyzer<'_> {
         if unit.is_some_and(
             |unit| !matches!(unit, UnitSource::Parts(parts) if parts <= NATIVE_TIME_PARTS),
         ) {
-            self.record_capability("bigint", adapter.name());
+            self.record_capability(Capability::BIGINT, adapter.name());
         }
-        self.record_capability("time", adapter.name());
+        self.record_capability(Capability::TIME, adapter.name());
         if matches!(clock, Clock::System | Clock::Offset) {
-            self.record_capability("vm-clock", adapter.name());
+            self.record_capability(Capability::VM_CLOCK, adapter.name());
         }
         (
             Type::Integer,
@@ -150,7 +151,7 @@ impl Analyzer<'_> {
                 &caller.span,
             ));
         }
-        self.record_capability("time-unit-warning", adapter.name());
+        self.record_capability(Capability::TIME_UNIT_WARNING, adapter.name());
         Ok((
             Type::Integer,
             ExprKind::DeprecatedTimeUnit {
@@ -178,9 +179,9 @@ impl Analyzer<'_> {
         if !integer_time
             || !matches!((from, to), (UnitSource::Parts(from), UnitSource::Parts(to)) if to <= from)
         {
-            self.record_capability("bigint", adapter.name());
+            self.record_capability(Capability::BIGINT, adapter.name());
         }
-        self.record_capability("time", adapter.name());
+        self.record_capability(Capability::TIME, adapter.name());
         (
             Type::Integer,
             ExprKind::ConvertTimeUnit {

@@ -1,6 +1,7 @@
 use super::{
     Mapping, Representation, default_value, expression, length_method, scalar_order, unread,
 };
+use crate::analysis::Capability;
 use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Repr, Shape, Shapes};
@@ -91,7 +92,7 @@ pub(super) fn emit<'a>(
     let explicit_radix = program
         .reachability
         .capabilities
-        .contains_key("inspect-integer-radix");
+        .contains_key(&Capability::INSPECT_INTEGER_RADIX);
     if layouts
         .values()
         .any(|&ty| matches!(shapes.get(ty), Some(Shape::RawFile { .. })))

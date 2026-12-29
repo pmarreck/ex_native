@@ -7,6 +7,7 @@
 //! environment write stores; the analysis driver refines these layouts
 //! to a fixed point the same way it refines actor message layouts.
 
+use crate::analysis::Capability;
 mod batch;
 mod controller;
 mod lifecycle;
@@ -418,7 +419,7 @@ impl Analyzer<'_> {
                 let message = format!(
                     "could not fetch application environment :{key} for application :{app} because configuration at :{key} was not set"
                 );
-                self.record_capability("raise", "Application.fetch_env!/2");
+                self.record_capability(Capability::RAISE, "Application.fetch_env!/2");
                 let raise = TypedExpr {
                     id: format!("{}.missing", key_arg.id),
                     span: span.clone(),

@@ -7,6 +7,7 @@ use super::{
     ExprKind, FunctionId, GuardFact, MatchFailure, MatchStep, PatternNode, PatternPlan,
     PatternScope, Subject, Type, TypedExpr, case_guard_result, export_capture, pattern_atom,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     pub(in crate::analysis) fn case(
@@ -98,18 +99,20 @@ impl Analyzer<'_> {
         let mut covered_atoms = BTreeSet::new();
         match &failure {
             MatchFailure::Case | MatchFailure::SourceCase => {
-                self.record_capability("ordered-case", "case")
+                self.record_capability(Capability::ORDERED_CASE, "case")
             }
             MatchFailure::Function(id, _, _) => {
-                self.record_capability("function-clauses", &id.to_string())
+                self.record_capability(Capability::FUNCTION_CLAUSES, &id.to_string())
             }
             MatchFailure::Assignment(_)
             | MatchFailure::WithElse(_)
-            | MatchFailure::WithPassthrough(_) => self.record_capability("with", "with"),
-            MatchFailure::TryElse => self.record_capability("try-else", "try else"),
-            MatchFailure::TryCatch => self.record_capability("try-catch", "try catch"),
-            MatchFailure::Comprehension => self.record_capability("for-list", "for"),
-            MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
+            | MatchFailure::WithPassthrough(_) => self.record_capability(Capability::WITH, "with"),
+            MatchFailure::TryElse => self.record_capability(Capability::TRY_ELSE, "try else"),
+            MatchFailure::TryCatch => self.record_capability(Capability::TRY_CATCH, "try catch"),
+            MatchFailure::Comprehension => self.record_capability(Capability::FOR_LIST, "for"),
+            MatchFailure::BinaryFrame => {
+                self.record_capability(Capability::FOR_BINARY, "binary frame")
+            }
             MatchFailure::Unreachable | MatchFailure::Receive | MatchFailure::Arithmetic(_) => {}
         }
         'clauses: for (position, clause) in clauses.iter().enumerate() {

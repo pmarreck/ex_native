@@ -2,6 +2,7 @@ use super::{
     Adapter, Analyzer, CaseClause, ChardataMode, ExprKind, FunctionId, InspectionDispatch,
     MatchFailure, OutputChannel, Projection, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::inspect_modes::{
     DEFAULT_INSPECT_LIMIT, DEFAULT_INSPECT_PRINTABLE_LIMIT, InspectBinaries, InspectCharlists,
@@ -209,7 +210,7 @@ impl Analyzer<'_> {
                 ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout, true),
             )
         };
-        self.record_capability("scalar-inspection", name);
+        self.record_capability(Capability::SCALAR_INSPECTION, name);
         let print = TypedExpr {
             id: format!("{}.print", value.id),
             span: value.span.clone(),
@@ -276,7 +277,7 @@ impl Analyzer<'_> {
             if module == "Elixir.Date.Range" {
                 let renderer = FunctionId::new("ExNative.Native.CalendarDateRange", "render", 1);
                 if self.definitions.contains_key(&renderer) {
-                    self.record_capability("calendar-date-range-inspection", name);
+                    self.record_capability(Capability::CALENDAR_DATE_RANGE_INSPECTION, name);
                     let span = value.span.clone();
                     return self.lower_call(renderer, None, vec![value], &span);
                 }
@@ -333,13 +334,13 @@ impl Analyzer<'_> {
             InspectionDispatch { site, calls }
         });
         if layouts.values().any(|ty| ty.is_float()) {
-            self.record_capability("float-formatting", name);
+            self.record_capability(Capability::FLOAT_FORMATTING, name);
         }
         if options.modes.radix != InspectRadix::Decimal
             && layouts.values().any(|ty| ty.is_integer())
         {
-            self.record_capability("integer-formatting", name);
-            self.record_capability("inspect-integer-radix", name);
+            self.record_capability(Capability::INTEGER_FORMATTING, name);
+            self.record_capability(Capability::INSPECT_INTEGER_RADIX, name);
         }
         let default = InspectionOptions::default();
         let default_display = options.limit == default.limit
@@ -354,13 +355,13 @@ impl Analyzer<'_> {
         {
             ExprKind::InspectScalar(Box::new(value))
         } else {
-            self.record_capability("structured-inspection", name);
+            self.record_capability(Capability::STRUCTURED_INSPECTION, name);
             if sorted_maps
                 && layouts
                     .values()
                     .any(|ty| matches!(self.shapes.get(*ty), Some(Shape::Map(Some(_), _))))
             {
-                self.record_capability("sorted-map-inspection", name);
+                self.record_capability(Capability::SORTED_MAP_INSPECTION, name);
             }
             ExprKind::InspectValue {
                 value: Box::new(value),
@@ -474,7 +475,10 @@ impl Analyzer<'_> {
                     &span,
                 ));
             }
-            self.record_capability("structured-inspection", &implementation.to_string());
+            self.record_capability(
+                Capability::STRUCTURED_INSPECTION,
+                &implementation.to_string(),
+            );
         } else if nested && !self.keeps_document_item(&function.body) {
             return Err(self.reject(
                 "EXN-PROTOCOL",
@@ -482,7 +486,7 @@ impl Analyzer<'_> {
                 &span,
             ));
         }
-        self.record_capability("custom-inspect", &implementation.to_string());
+        self.record_capability(Capability::CUSTOM_INSPECT, &implementation.to_string());
         let call = TypedExpr { id, span, ty, kind };
         if matches!(layout, InspectionDocumentLayout::Binary) {
             return Ok(call);

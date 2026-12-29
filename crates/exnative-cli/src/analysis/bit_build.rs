@@ -1,4 +1,5 @@
 use super::{Analyzer, BitWidth, ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::wire::{BitEncoding, BitOrder, BuildSegment, Expr, NumericBitSize};
 
@@ -96,8 +97,14 @@ impl Analyzer<'_> {
                         ));
                     }
                     let width = self.build_numeric_width(size, caller, scope)?;
-                    self.record_capability("bit-float-construction", "float bit construction");
-                    self.record_capability("encoded-bit-segments", "float bit construction");
+                    self.record_capability(
+                        Capability::BIT_FLOAT_CONSTRUCTION,
+                        "float bit construction",
+                    );
+                    self.record_capability(
+                        Capability::ENCODED_BIT_SEGMENTS,
+                        "float bit construction",
+                    );
                     (value, BitPartKind::Float(width, *order))
                 }
                 BuildSegment::Unicode {
@@ -113,7 +120,10 @@ impl Analyzer<'_> {
                             &value.span,
                         ));
                     }
-                    self.record_capability("encoded-bit-segments", "Unicode bit construction");
+                    self.record_capability(
+                        Capability::ENCODED_BIT_SEGMENTS,
+                        "Unicode bit construction",
+                    );
                     (value, BitPartKind::Unicode(*encoding, *order))
                 }
                 BuildSegment::Slice { value, size, unit } => {
@@ -173,9 +183,9 @@ impl Analyzer<'_> {
                 .map(|(left, right)| (left + right) % 8);
             parts.push(BitPart { value, kind });
         }
-        self.record_capability("bit-writer", "bitstring construction");
-        self.record_capability("bit-segments", "bitstring construction");
-        self.record_capability("bit-construction", "<<>>");
+        self.record_capability(Capability::BIT_WRITER, "bitstring construction");
+        self.record_capability(Capability::BIT_SEGMENTS, "bitstring construction");
+        self.record_capability(Capability::BIT_CONSTRUCTION, "<<>>");
         let ty = match remainder {
             Some(0) => Type::Binary,
             Some(_) => Type::Bitstring,

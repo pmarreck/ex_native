@@ -2,6 +2,7 @@ use super::{
     Analyzer, ConsPatternMember, Diagnostic, MatchCheck, MatchStep, Pattern, PatternPlan,
     PatternScope, Shape, Span, Subject,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     // A list pattern uses the common storage layout. For an atom
@@ -132,7 +133,7 @@ impl Analyzer<'_> {
                     len: items.len(),
                     exact: tail.is_none(),
                 });
-                self.record_capability("list-pattern-union", "list prefix projection");
+                self.record_capability(Capability::LIST_PATTERN_UNION, "list prefix projection");
                 (element, tail_type)
             }
         };

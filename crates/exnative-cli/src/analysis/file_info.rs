@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 
 pub struct FileInfoCall {
@@ -29,7 +30,7 @@ impl Analyzer<'_> {
                 &follow.span,
             ));
         }
-        self.record_capability("bigint", "unsigned file size");
+        self.record_capability(Capability::BIGINT, "unsigned file size");
         let triple = self.shapes.tuple(vec![Type::Integer; 3]);
         let datetime = self.shapes.tuple(vec![triple, triple]);
         let timestamp = self.shapes.union([Type::Integer, datetime]);

@@ -6,6 +6,7 @@
 use super::{
     ExprKind, FunctionClauseMfa, FunctionId, MatchFailure, Program, RescueHandler, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +20,7 @@ pub(super) fn check(program: &Program) -> Result<(), Diagnostic> {
     let processes = program
         .reachability
         .capabilities
-        .contains_key("actor-context");
+        .contains_key(&Capability::ACTOR_CONTEXT);
     if !processes || !holds_unsent_reason(program) {
         return Ok(());
     }

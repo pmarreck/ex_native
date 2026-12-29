@@ -1,6 +1,7 @@
 //! The calls that send a file to a socket. A helper has looked at the name of
 //! the file or at the options before.
 use super::{Analyzer, ExprKind, FunctionId, Target, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 /// How a call names its file.
@@ -66,7 +67,7 @@ impl Analyzer<'_> {
         }
         // Only a TCP socket takes a file, and its code also has the checks that
         // come before OTP finds out that another one does not.
-        for capability in ["tcp", "actor-context"] {
+        for capability in [Capability::TCP, Capability::ACTOR_CONTEXT] {
             self.record_capability(capability, source.name());
         }
         let success = self

@@ -2,6 +2,7 @@
 //! SDK's toolchain, or with Nix and the application builder the
 //! compiler was built with.
 
+use crate::analysis::Capability;
 use crate::analysis::{self, Target};
 use crate::command_line::{ApplicationProfile, CrossTarget, LinkTarget};
 use crate::diagnostic::Diagnostic;
@@ -116,7 +117,7 @@ pub(crate) fn build(
             || program
                 .reachability
                 .capabilities
-                .contains_key("enum-map-join"));
+                .contains_key(&Capability::ENUM_MAP_JOIN));
     let core_math = core_math_source(program, sdk)?;
     emit::package(
         program,

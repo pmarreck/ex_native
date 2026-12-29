@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 mod keyword;
 mod maps;
 mod steps;
@@ -188,7 +189,10 @@ impl Analyzer<'_> {
             StreamOperation::Take => self.shapes.list(Some(state)),
             StreamOperation::Fetch => self.shapes.tuple(vec![Type::ATOM, state]),
         };
-        self.record_capability("stream-consumption", Adapter::StreamIterate.name());
+        self.record_capability(
+            Capability::STREAM_CONSUMPTION,
+            Adapter::StreamIterate.name(),
+        );
         Ok((
             result,
             ExprKind::StreamConsume {
@@ -300,7 +304,7 @@ impl Analyzer<'_> {
             StreamOperation::Take => self.shapes.list(element),
             StreamOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::ATOM])),
         };
-        self.record_capability("resource-consumption", name);
+        self.record_capability(Capability::RESOURCE_CONSUMPTION, name);
         Ok((
             ty,
             ExprKind::ResourceConsume {
@@ -789,7 +793,10 @@ impl Analyzer<'_> {
                     Ok(local("next", ty, kind))
                 })?;
             if !self.shapes.same_repr(ty, initial.ty) {
-                self.record_capability("enum-reduce-layouts", "Enum.reduce accumulator layouts");
+                self.record_capability(
+                    Capability::ENUM_REDUCE_LAYOUTS,
+                    "Enum.reduce accumulator layouts",
+                );
             }
             let step = local(
                 "step",
@@ -825,7 +832,7 @@ impl Analyzer<'_> {
             // and run its cleanup. It can differ from the loop state.
             let index = local("result_index", Type::Integer, ExprKind::Integer(1));
             let (ty, kind) = self.lower_adapter(Adapter::TupleElement, vec![body, index], span)?;
-            self.record_capability("enumerable-result-transform", "Enum.reduce/3");
+            self.record_capability(Capability::ENUMERABLE_RESULT_TRANSFORM, "Enum.reduce/3");
             local("output", ty, kind)
         } else {
             body
@@ -866,7 +873,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let result_id = format!("{}.reduce.result", args[0].id);
         self.record_capability(
-            "source-enumerable-reduce",
+            Capability::SOURCE_ENUMERABLE_REDUCE,
             &format!("{}.reduce/3", wrapper.module),
         );
         let (ty, kind) = self.lower_call(wrapper, None, Vec::from(args), span)?;
@@ -1145,7 +1152,7 @@ impl Analyzer<'_> {
                 result
             }
         };
-        self.record_capability("enumerable-slice", &implementation.to_string());
+        self.record_capability(Capability::ENUMERABLE_SLICE, &implementation.to_string());
         let clause = CaseClause {
             checks: Vec::new(),
             bindings,
@@ -1270,7 +1277,10 @@ impl Analyzer<'_> {
         };
         let (ty, kind) =
             self.case_expression(vec![count], vec![clause], true, MatchFailure::Unreachable);
-        self.record_capability("enumerable-runtime-slice", &implementation.to_string());
+        self.record_capability(
+            Capability::ENUMERABLE_RUNTIME_SLICE,
+            &implementation.to_string(),
+        );
         Ok((local("bounds", ty, kind), vec![(size_binding, size)]))
     }
 
@@ -1322,7 +1332,7 @@ impl Analyzer<'_> {
                         };
                         let (ty, kind) =
                             self.source_reduction(wrapper, [source, seed, callback], &value.span)?;
-                        self.record_capability("source-enumerable-for", "for");
+                        self.record_capability(Capability::SOURCE_ENUMERABLE_FOR, "for");
                         return self.lower_adapter(
                             Adapter::ListSequence(ListOperation::Reverse),
                             vec![TypedExpr {
@@ -1351,7 +1361,7 @@ impl Analyzer<'_> {
                     outer_source,
                 )?;
                 if *unique {
-                    self.record_capability("for-uniq", "for uniq");
+                    self.record_capability(Capability::FOR_UNIQ, "for uniq");
                 }
                 if seed.as_ref().is_some_and(|seed| {
                     self.shapes
@@ -1369,10 +1379,10 @@ impl Analyzer<'_> {
                 }
                 let (ty, collection) = self.for_collection(seed.as_ref(), element, &body.span)?;
                 if matches!(collection, ForCollection::List) {
-                    self.record_capability("for-list", "for");
+                    self.record_capability(Capability::FOR_LIST, "for");
                 }
                 if seed.is_some() {
-                    self.record_capability("for-into", "for into");
+                    self.record_capability(Capability::FOR_INTO, "for into");
                 }
                 Ok((
                     ty,
@@ -1386,7 +1396,7 @@ impl Analyzer<'_> {
                 ))
             }
             ForResult::Reduce { initial, clauses } => {
-                self.record_capability("for-reduce", "for reduce");
+                self.record_capability(Capability::FOR_REDUCE, "for reduce");
                 let Some(ForStep::Generator { value, .. }) = steps.first() else {
                     return Err(self.reject(
                         "EXN-INTERNAL",
@@ -1422,7 +1432,10 @@ impl Analyzer<'_> {
                 )?;
                 let accumulator = accumulator.unwrap_or(seed.ty);
                 if !self.shapes.same_repr(accumulator, seed.ty) {
-                    self.record_capability("for-reduce-layouts", "for reduce accumulator layouts");
+                    self.record_capability(
+                        Capability::FOR_REDUCE_LAYOUTS,
+                        "for reduce accumulator layouts",
+                    );
                 }
                 Ok((
                     accumulator,
@@ -1573,10 +1586,13 @@ impl Analyzer<'_> {
             ExprKind::CollectorValue(CollectorValue::Initial),
             atom("halt", halt_tag),
         )?;
-        self.record_capability("for-into", "for into");
-        self.record_capability("custom-collectable", &implementation.to_string());
+        self.record_capability(Capability::FOR_INTO, "for into");
+        self.record_capability(Capability::CUSTOM_COLLECTABLE, &implementation.to_string());
         if !self.shapes.same_repr(accumulator, initial) {
-            self.record_capability("custom-collector-layouts", &implementation.to_string());
+            self.record_capability(
+                Capability::CUSTOM_COLLECTOR_LAYOUTS,
+                &implementation.to_string(),
+            );
         }
         Ok((
             done.ty,
@@ -1617,7 +1633,7 @@ impl Analyzer<'_> {
             return match element {
                 None => Ok((seed.ty, ForCollection::Seed)),
                 Some(Type::Binary) if seed.ty.is_binary() => {
-                    self.record_capability("for-binary-collection", "binary collector");
+                    self.record_capability(Capability::FOR_BINARY_COLLECTION, "binary collector");
                     Ok((seed.ty, ForCollection::Binary))
                 }
                 Some(element)
@@ -1627,7 +1643,7 @@ impl Analyzer<'_> {
                         .iter()
                         .all(|ty| ty.is_bit_sequence()) =>
                 {
-                    self.record_capability("bit-writer", "bitstring collector");
+                    self.record_capability(Capability::BIT_WRITER, "bitstring collector");
                     Ok((
                         self.shapes.union([Type::Binary, Type::Bitstring]),
                         ForCollection::Bits,
@@ -1891,9 +1907,9 @@ impl Analyzer<'_> {
             let mut source = pair_field(0, source_ty);
             if cleanup.is_some() {
                 source = self.enumerable_acquisition(source)?;
-                self.record_capability("enumerable-cleanup", &original.to_string());
+                self.record_capability(Capability::ENUMERABLE_CLEANUP, &original.to_string());
             }
-            self.record_capability("enumerable-completion", &original.to_string());
+            self.record_capability(Capability::ENUMERABLE_COMPLETION, &original.to_string());
             iteration.source = source;
             iteration.completions.push(IterationCompletion {
                 prepare: prepared,
@@ -1910,7 +1926,7 @@ impl Analyzer<'_> {
                 &iteration.source.span,
             ));
         }
-        self.record_capability("custom-enumerable", &original.to_string());
+        self.record_capability(Capability::CUSTOM_ENUMERABLE, &original.to_string());
         Ok(iteration)
     }
 
@@ -2090,17 +2106,20 @@ impl Analyzer<'_> {
                 ));
             }
             let entries = *entries;
-            self.record_capability("for-map", "map generator");
+            self.record_capability(Capability::FOR_MAP, "map generator");
             let item = entries.map(|(key, value)| self.shapes.tuple(vec![key, value]));
             return Ok((ForDomain::Map, item));
         }
         if let Some([first, last, step]) = self.enumerable_range(source.ty) {
-            self.record_capability("for-range", "range generator");
+            self.record_capability(Capability::FOR_RANGE, "range generator");
             return Ok((ForDomain::Range { first, last, step }, Some(Type::Integer)));
         }
         if let Some((members, element)) = self.mixed_collection(source.ty) {
-            self.record_capability("for-range", "range generator");
-            self.record_capability("list-or-range-enumerable", "list or range generator");
+            self.record_capability(Capability::FOR_RANGE, "range generator");
+            self.record_capability(
+                Capability::LIST_OR_RANGE_ENUMERABLE,
+                "list or range generator",
+            );
             return Ok((ForDomain::ListOrRange { members, element }, Some(element)));
         }
         Err(self.reject(
@@ -2218,7 +2237,7 @@ impl Analyzer<'_> {
                 &pattern.span,
             ));
         };
-        self.record_capability("for-binary", "binary generator");
+        self.record_capability(Capability::FOR_BINARY, "binary generator");
         if let Some(width) = segments.iter().try_fold(0usize, |total, segment| {
             total.checked_add(fixed_width(segment)?)
         }) {
@@ -2281,7 +2300,10 @@ impl Analyzer<'_> {
             ty: Type::Integer,
             kind,
         });
-        self.record_capability("for-variable-binary", "variable-width binary generator");
+        self.record_capability(
+            Capability::FOR_VARIABLE_BINARY,
+            "variable-width binary generator",
+        );
         Ok((ForDomain::VariableBits { measure }, Some(Type::Bitstring)))
     }
 }

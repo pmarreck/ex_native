@@ -1,4 +1,5 @@
 use super::{Analyzer, BinaryOp, ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::wire::{BitSegment, Clause, Expr, Node, NumericBitSize, Pattern, PatternNode};
 
 impl Analyzer<'_> {
@@ -34,9 +35,9 @@ impl Analyzer<'_> {
             ty: Type::Integer,
             kind: ExprKind::BitPopulation(Box::new(variable_value(0, *input_version, *input))),
         };
-        self.record_capability("bit-segments", "bit population count");
-        self.record_capability("bit-population-count", "one-bit population fold");
-        self.record_capability("integer-arithmetic", "bit population accumulator");
+        self.record_capability(Capability::BIT_SEGMENTS, "bit population count");
+        self.record_capability(Capability::BIT_POPULATION_COUNT, "one-bit population fold");
+        self.record_capability(Capability::INTEGER_ARITHMETIC, "bit population accumulator");
         Some((
             Type::Integer,
             ExprKind::IntegerBinary(

@@ -3,6 +3,7 @@ use super::{
     Analyzer, Diagnostic, Expr, ExprKind, MatchCheck, MatchStep, Pattern, PatternNode, PatternPlan,
     PatternScope, Shape, Shapes, Span, Subject, Type, TypedExpr, guard_may_succeed, pattern_atom,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     // Prefix facts describe individual values before the list joins
@@ -259,7 +260,7 @@ impl Analyzer<'_> {
                     output: output.clone(),
                     id,
                 });
-                self.record_capability("tuple-pattern-union", "tuple projection");
+                self.record_capability(Capability::TUPLE_PATTERN_UNION, "tuple projection");
                 (vec![MatchStep::TupleFields(id)], output)
             }
         };

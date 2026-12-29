@@ -2,6 +2,7 @@ use super::{
     Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, PatternScope, Subject, Type,
     TypedExpr, WithFailureFrames,
 };
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Clause, Expr, Node, Pattern, WithStep};
 
@@ -51,7 +52,7 @@ impl Analyzer<'_> {
                     .map(|caller| identity(caller.name.as_str(), caller.arity)),
             }
         });
-        self.record_capability("with", "with");
+        self.record_capability(Capability::WITH, "with");
         let context = Sequence {
             success: Some(success),
             otherwise: otherwise.as_deref(),
@@ -96,7 +97,7 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.record_capability("pattern-assignment", "=");
+        self.record_capability(Capability::PATTERN_ASSIGNMENT, "=");
         let context = Sequence {
             success: None,
             otherwise: None,

@@ -1,6 +1,7 @@
 //! A pair can address a registered name on a node or a global key.
 //! Function parameters and unions can hide which one until execution.
 use super::{Analyzer, Api, Diagnostic, RequestKind, Shape, Type, TypedExpr};
+use crate::analysis::Capability;
 
 pub struct QualifiedAddress {
     pub disconnected: Option<Type>,
@@ -45,7 +46,7 @@ impl Analyzer<'_> {
         if !qualified {
             return Ok(None);
         }
-        self.record_capability("actor-global", kind.tag());
+        self.record_capability(Capability::ACTOR_GLOBAL, kind.tag());
         let disconnected = (kind != RequestKind::Cast
             && !(api == Api::Elixir && kind == RequestKind::Stop))
             .then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]));

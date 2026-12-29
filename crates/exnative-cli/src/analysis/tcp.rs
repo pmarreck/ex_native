@@ -1,6 +1,7 @@
 use super::given_options::{DEFAULT_BACKLOG, GivenOptions};
 use super::{Adapter, Analyzer, ExprKind, RaiseOrigin, Shape, SocketMessages, TransferKind};
 use super::{Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -139,7 +140,7 @@ impl Analyzer<'_> {
         if adapter.operation == Port && self.udp_families(args[0].ty).is_some() {
             return self.lower_either_udp_port(adapter.name, args, span);
         }
-        self.record_capability("actor-context", adapter.name);
+        self.record_capability(Capability::ACTOR_CONTEXT, adapter.name);
         let operation = adapter.operation;
         let full_adapter = Adapter::Tcp(adapter);
         let mut options = GivenOptions(Vec::new());
@@ -165,8 +166,8 @@ impl Analyzer<'_> {
                 named = IpFamily::named(&args[2]);
                 may_be_name = self.is_named_host(args[0].ty, named.is_some());
                 if may_be_name {
-                    self.record_capability("host-lookup", adapter.name);
-                    self.record_capability("tcp-host-connect", adapter.name);
+                    self.record_capability(Capability::HOST_LOOKUP, adapter.name);
+                    self.record_capability(Capability::TCP_HOST_CONNECT, adapter.name);
                 } else {
                     address = Some(self.require_ip(&args[0], named)?);
                 }
@@ -191,7 +192,7 @@ impl Analyzer<'_> {
                 // OTP takes any term here and answers :einval for one that is
                 // not iodata, so no payload type is an error.
                 if !args[1].ty.is_binary() {
-                    self.record_capability("iodata", adapter.name);
+                    self.record_capability(Capability::IODATA, adapter.name);
                 }
             }
             Shutdown => {

@@ -2,6 +2,7 @@ use super::{
     Adapter, Analyzer, CaseClause, EtsCall, EtsOperation, ExprKind, FunctionId, MatchFailure,
     Shape, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shapes;
 
@@ -12,7 +13,7 @@ impl Analyzer<'_> {
         if !self
             .reachability
             .capabilities
-            .contains_key("ets-select-projection")
+            .contains_key(&Capability::ETS_SELECT_PROJECTION)
         {
             return Ok(());
         }
@@ -129,10 +130,10 @@ impl Analyzer<'_> {
         let projection = self.registry_projection(&specification, source);
         self.record_adapter(Adapter::Ets(EtsOperation::Select));
         for capability in [
-            "ets",
-            "ets-pattern",
-            "ets-match-spec",
-            "ets-select-projection",
+            Capability::ETS,
+            Capability::ETS_PATTERN,
+            Capability::ETS_MATCH_SPEC,
+            Capability::ETS_SELECT_PROJECTION,
         ] {
             self.record_capability(capability, "Registry.select/2");
         }
@@ -316,7 +317,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let target = FunctionId::new(&self.project.module_id(module), function, items.len() + 1);
         self.resolve_call(&target, true, span)?;
-        self.record_capability("registry-mfa-dispatch", "Registry.dispatch/3,4");
+        self.record_capability(Capability::REGISTRY_MFA_DISPATCH, "Registry.dispatch/3,4");
         let (ty, kind) = if items.is_empty() {
             (self.shapes.function(target, true), ExprKind::FunctionRef)
         } else {

@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MathFunction {
     Constant {
@@ -34,10 +35,10 @@ impl MathLibrary {
     pub const ALL: [Self; 2] = [Self::Libm, Self::CoreMath];
 
     /// The reachability capability of a program that calls the library.
-    pub fn capability(self) -> &'static str {
+    pub fn capability(self) -> Capability {
         match self {
-            Self::Libm => "portable-math",
-            Self::CoreMath => "correctly-rounded-math",
+            Self::Libm => Capability::PORTABLE_MATH,
+            Self::CoreMath => Capability::CORRECTLY_ROUNDED_MATH,
         }
     }
 

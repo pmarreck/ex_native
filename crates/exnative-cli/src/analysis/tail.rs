@@ -1,4 +1,5 @@
 use super::{Dispatcher, ExprKind, FunctionId, FunctionTail, Program, TailMechanism, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,7 +71,7 @@ fn lower_cycle(
     let suspending = program.suspending.contains(root);
     let (capability, mechanism) = if members.len() == 1 {
         (
-            "tail-loop",
+            Capability::TAIL_LOOP,
             TailMechanism::Loop(
                 function
                     .params
@@ -92,10 +93,10 @@ fn lower_cycle(
                     .map(|(_, ty)| program.shapes.repr(*ty)))
         })
     {
-        ("tail-become", TailMechanism::Become)
+        (Capability::TAIL_BECOME, TailMechanism::Become)
     } else {
         (
-            "tail-dispatcher",
+            Capability::TAIL_DISPATCHER,
             TailMechanism::Dispatch(program.dispatchers.len()),
         )
     };
@@ -130,7 +131,7 @@ fn lower_cycle(
         });
     }
     if let Some(caller) = retained_call {
-        record_cycle(program, caller, "non-tail-recursion");
+        record_cycle(program, caller, Capability::NON_TAIL_RECURSION);
         if suspending {
             program.boxed_futures.extend(members.iter().cloned());
         }
@@ -150,7 +151,7 @@ fn lower_cycle(
                 result,
             });
             if mismatched_result {
-                record_cycle(program, root, "tail-dispatcher-result-union");
+                record_cycle(program, root, Capability::TAIL_DISPATCHER_RESULT_UNION);
             }
         }
         for id in members {
@@ -169,13 +170,13 @@ fn lower_cycle(
     Ok(())
 }
 
-fn record_cycle(program: &mut Program, source: &FunctionId, capability: &str) {
+fn record_cycle(program: &mut Program, source: &FunctionId, capability: Capability) {
     let mut path = program.reachability.functions[&source.to_string()].clone();
     path.push(capability.into());
     program
         .reachability
         .capabilities
-        .entry(capability.into())
+        .entry(capability)
         .or_insert(path);
 }
 

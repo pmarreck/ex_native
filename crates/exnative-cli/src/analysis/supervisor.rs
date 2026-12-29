@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 mod initializer;
 pub use initializer::Initializer;
 mod module_child;
@@ -323,7 +324,7 @@ impl Analyzer<'_> {
             }
         }
         self.record_capability(
-            "supervisor",
+            Capability::SUPERVISOR,
             initialize
                 .as_ref()
                 .map_or("Supervisor.start_link/2", |init| init.operation),

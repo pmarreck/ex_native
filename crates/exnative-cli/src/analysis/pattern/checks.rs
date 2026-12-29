@@ -2,6 +2,7 @@ use super::{
     BTreeSet, BitEncoding, BitOrder, Clause, ClauseHead, FunctionId, Pattern, PatternNode, Span,
     Type, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::analysis::partial_arithmetic::ArithmeticFailure;
 
 pub enum MatchCheck {
@@ -352,16 +353,18 @@ impl MatchException {
         }
     }
 
-    pub fn binding_capability(self) -> &'static str {
+    pub fn binding_capability(self) -> Capability {
         match self {
-            Self::Case => "rescue-case-clause-error",
-            Self::Assignment => "rescue-match-error",
-            Self::With => "rescue-with-clause-error",
-            Self::Try => "rescue-try-clause-error",
-            Self::Key | Self::MapKey | Self::MapLookup | Self::ExplicitMapKey => "rescue-key-error",
-            Self::BadMap => "rescue-bad-map-error",
-            Self::BadFunction => "rescue-bad-function-error",
-            Self::BadArity => "rescue-bad-arity-error",
+            Self::Case => Capability::RESCUE_CASE_CLAUSE_ERROR,
+            Self::Assignment => Capability::RESCUE_MATCH_ERROR,
+            Self::With => Capability::RESCUE_WITH_CLAUSE_ERROR,
+            Self::Try => Capability::RESCUE_TRY_CLAUSE_ERROR,
+            Self::Key | Self::MapKey | Self::MapLookup | Self::ExplicitMapKey => {
+                Capability::RESCUE_KEY_ERROR
+            }
+            Self::BadMap => Capability::RESCUE_BAD_MAP_ERROR,
+            Self::BadFunction => Capability::RESCUE_BAD_FUNCTION_ERROR,
+            Self::BadArity => Capability::RESCUE_BAD_ARITY_ERROR,
         }
     }
 

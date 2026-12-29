@@ -4,6 +4,7 @@ use super::{
     Adapter, Analyzer, CaseClause, Diagnostic, ExprKind, FunctionId, MatchCheck, MatchFailure,
     MatchStep, Shape, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 
 pub(super) enum CharsMode {
     Required,
@@ -108,10 +109,10 @@ impl Analyzer<'_> {
         for ty in self.shapes.alternatives(&value.ty).to_vec() {
             match ty {
                 Type::Binary | Type::Atom(_) => {}
-                Type::Integer => self.record_capability("integer-formatting", adapter),
-                Type::Float => self.record_capability("float-formatting", adapter),
+                Type::Integer => self.record_capability(Capability::INTEGER_FORMATTING, adapter),
+                Type::Float => self.record_capability(Capability::FLOAT_FORMATTING, adapter),
                 ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
-                    self.record_capability("utf8-chardata", adapter);
+                    self.record_capability(Capability::UTF8_CHARDATA, adapter);
                 }
                 _ => {
                     return Err(self.reject(

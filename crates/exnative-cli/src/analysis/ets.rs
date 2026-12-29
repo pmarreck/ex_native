@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Shape, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -96,7 +97,7 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.record_capability("ets", operation.name());
+        self.record_capability(Capability::ETS, operation.name());
         if operation == EtsOperation::Match {
             return self.lower_ets_match(args, span);
         }
@@ -111,7 +112,7 @@ impl Analyzer<'_> {
                 if !args[0].ty.is_atom() {
                     return Err(self.reject("EXN-TYPE", "ETS table name must be an atom", span));
                 }
-                self.record_capability("ets-ordered-keys", operation.name());
+                self.record_capability(Capability::ETS_ORDERED_KEYS, operation.name());
                 match self.ets_named_table(&args[1]) {
                     Some(true) => Type::ATOM,
                     Some(false) => reference,
@@ -119,7 +120,7 @@ impl Analyzer<'_> {
                 }
             }
             EtsOperation::Insert | EtsOperation::InsertNew => {
-                self.record_capability("ets-pattern", operation.name());
+                self.record_capability(Capability::ETS_PATTERN, operation.name());
                 for &operand in self.shapes.alternatives(&args[1].ty) {
                     match self.shapes.list_element(operand) {
                         Some(Some(row)) => rows.extend(self.shapes.alternatives(&row)),
@@ -159,7 +160,7 @@ impl Analyzer<'_> {
                 }
             }
             EtsOperation::DeleteObject => {
-                self.record_capability("ets-pattern", operation.name());
+                self.record_capability(Capability::ETS_PATTERN, operation.name());
                 self.validate_ets_rows(self.shapes.alternatives(&args[1].ty), &args[1].span)?;
                 Type::ATOM
             }
@@ -175,17 +176,20 @@ impl Analyzer<'_> {
                         &args[1].span,
                     ));
                 }
-                self.record_capability("ets-pattern", operation.name());
+                self.record_capability(Capability::ETS_PATTERN, operation.name());
                 if operation == EtsOperation::MatchObject {
                     self.shapes.list(self.ets_row)
                 } else if operation == EtsOperation::MatchDelete {
                     Type::ATOM
                 } else {
-                    self.record_capability("ets-match-spec", operation.name());
+                    self.record_capability(Capability::ETS_MATCH_SPEC, operation.name());
                     if operation == EtsOperation::Select {
                         projection = self.ets_projection_type(&args[1]);
                         if projection.is_some() {
-                            self.record_capability("ets-select-projection", operation.name());
+                            self.record_capability(
+                                Capability::ETS_SELECT_PROJECTION,
+                                operation.name(),
+                            );
                         }
                         self.shapes.list(projection.or(self.ets_row))
                     } else {
@@ -297,8 +301,11 @@ impl Analyzer<'_> {
             empty
         };
         args.push(spec);
-        self.record_capability("ets-match-spec", EtsOperation::Match.name());
-        self.record_capability("ets-select-projection", EtsOperation::Match.name());
+        self.record_capability(Capability::ETS_MATCH_SPEC, EtsOperation::Match.name());
+        self.record_capability(
+            Capability::ETS_SELECT_PROJECTION,
+            EtsOperation::Match.name(),
+        );
         let reference = self.shapes.actor_reference();
         Ok((
             self.shapes.list(Some(projection)),

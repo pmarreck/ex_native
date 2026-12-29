@@ -2,6 +2,7 @@
 //! targets have them.
 use super::tcp::IpFamily;
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub enum InetTextOperation {
@@ -44,10 +45,10 @@ impl InetTextAdapter {
         Some(Self { operation, name })
     }
 
-    pub fn capability(self) -> &'static str {
+    pub fn capability(self) -> Capability {
         match self.operation {
-            InetTextOperation::Parse { .. } => "inet-address-parsing",
-            InetTextOperation::Format => "inet-address-formatting",
+            InetTextOperation::Parse { .. } => Capability::INET_ADDRESS_PARSING,
+            InetTextOperation::Format => Capability::INET_ADDRESS_FORMATTING,
         }
     }
 

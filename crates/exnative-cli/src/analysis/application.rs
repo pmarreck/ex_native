@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 mod metadata;
 mod startup;
 
@@ -155,7 +156,7 @@ impl Analyzer<'_> {
                     ExprKind::Atom("undefined".into()),
                 ));
             }
-            self.record_capability("application-start", query.name());
+            self.record_capability(Capability::APPLICATION_START, query.name());
             let found = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
             let result = self
                 .shapes
@@ -348,7 +349,7 @@ impl Analyzer<'_> {
                 &app.span,
             ));
         }
-        self.record_capability("application-start", operation);
+        self.record_capability(Capability::APPLICATION_START, operation);
         let reason = self.shapes.tuple(vec![Type::ATOM, Type::ATOM]);
         let not_started = self.shapes.tuple(vec![Type::ATOM, reason]);
         let ty = self

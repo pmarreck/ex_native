@@ -2,6 +2,7 @@
 //! that look up a host's addresses.
 use super::tcp::IpFamily;
 use super::{Analyzer, ExprKind, Shape, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -69,14 +70,14 @@ impl Analyzer<'_> {
             SocketName | PeerName => self.socket_families(adapter.name, &args[0])?,
             Statistics => {
                 self.socket_families(adapter.name, &args[0])?;
-                self.record_capability("socket-statistics", adapter.name);
+                self.record_capability(Capability::SOCKET_STATISTICS, adapter.name);
                 Vec::new()
             }
             Address | Addresses => {
-                self.record_capability("host-lookup", adapter.name);
+                self.record_capability(Capability::HOST_LOOKUP, adapter.name);
                 if let Some(timeout) = args.get(2) {
                     self.require_socket_timeout(timeout)?;
-                    self.record_capability("time", adapter.name);
+                    self.record_capability(Capability::TIME, adapter.name);
                 }
                 suspends = self.may_be_name(args[0].ty);
                 self.host_families(args[0].ty, args[1].ty)
@@ -132,8 +133,8 @@ impl Analyzer<'_> {
         let mut families = Vec::new();
         for &ty in self.shapes.alternatives(&socket.ty).to_vec().iter() {
             let capability = match self.shapes.get(ty) {
-                Some(Shape::TcpSocket) => "tcp",
-                Some(Shape::UdpSocket) => "udp",
+                Some(Shape::TcpSocket) => Capability::TCP,
+                Some(Shape::UdpSocket) => Capability::UDP,
                 _ => {
                     return Err(self.reject(
                         "EXN-TYPE",

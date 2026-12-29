@@ -10,6 +10,7 @@
 use super::{
     Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Projection, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::type_predicate::TypePredicate;
@@ -119,7 +120,7 @@ impl Analyzer<'_> {
         if has_map {
             self.require_map_key(key.ty, "map lookup keys", &key.span)?;
         }
-        self.record_capability("dot-field-errors", adapter.name());
+        self.record_capability(Capability::DOT_FIELD_ERRORS, adapter.name());
         let missing = has_map.then(|| self.shapes.tuple(vec![key.ty, map.ty]));
         let bad_map = (!invalid.is_empty()).then(|| self.shapes.union(invalid));
         let actor_arguments = (self.retains_arguments()
@@ -243,8 +244,8 @@ impl Analyzer<'_> {
                 kind,
             };
         }
-        self.record_capability("typed-map", "map update");
-        self.record_capability("map-update", "map update");
+        self.record_capability(Capability::TYPED_MAP, "map update");
+        self.record_capability(Capability::MAP_UPDATE, "map update");
         let clause = CaseClause {
             checks: Vec::new(),
             bindings: Vec::new(),
@@ -423,7 +424,7 @@ impl Analyzer<'_> {
                 }
             }
         };
-        self.record_capability("typed-map", operation.name());
+        self.record_capability(Capability::TYPED_MAP, operation.name());
         Ok((
             ty,
             ExprKind::Maps {

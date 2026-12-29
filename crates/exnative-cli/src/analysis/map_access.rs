@@ -1,4 +1,5 @@
 use super::{Adapter, Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 use crate::type_predicate::TypePredicate;
 
@@ -71,7 +72,7 @@ impl Analyzer<'_> {
         let bad_map = if rejected.is_empty() {
             None
         } else {
-            self.record_capability("map-size-type-check", Adapter::MapSize.name());
+            self.record_capability(Capability::MAP_SIZE_TYPE_CHECK, Adapter::MapSize.name());
             Some(self.shapes.union(rejected))
         };
         let actor_arguments = bad_map

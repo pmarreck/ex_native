@@ -1,6 +1,7 @@
 //! :erlang.decode_packet/3, which takes a packet off the front of a binary. It
 //! does no I/O, so both targets have it.
 use super::{Analyzer, ExprKind, Type, TypedExpr, Unary};
+use crate::analysis::Capability;
 use crate::diagnostic::Diagnostic;
 
 /// How the packets of a call are framed, which decides the type of its result.
@@ -97,7 +98,7 @@ impl Analyzer<'_> {
             )
         })?;
         if matches!(packet, PacketType::Http { .. }) {
-            self.record_capability("http-packet-decoding", "erlang.decode_packet/3");
+            self.record_capability(Capability::HTTP_PACKET_DECODING, "erlang.decode_packet/3");
         }
         let actor_arguments = (self.retains_arguments()
             && args.iter().all(|arg| self.shapes.is_sendable(arg.ty)))

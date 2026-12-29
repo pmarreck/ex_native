@@ -1,4 +1,5 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
+use crate::analysis::Capability;
 
 pub struct WildcardCall {
     pub arguments: Box<[TypedExpr; 2]>,
@@ -13,7 +14,7 @@ impl Analyzer<'_> {
         pattern: TypedExpr,
         directory: TypedExpr,
     ) -> (Type, ExprKind) {
-        self.record_capability("typed-list", "filelib.wildcard");
+        self.record_capability(Capability::TYPED_LIST, "filelib.wildcard");
         let charlist = self.shapes.list(Some(Type::Integer));
         let names = self.shapes.list(Some(charlist));
         let ok = self.shapes.tagged_tuple(vec![Type::ATOM, names], "ok");

@@ -1,3 +1,4 @@
+use crate::analysis::Capability;
 mod actor_frames;
 mod app_env;
 mod append;
@@ -278,14 +279,17 @@ pub fn package(
         // obligations. This is rustc's compile-time trait query depth.
         rust.push_str("#![recursion_limit = \"512\"]\n");
     }
-    let file_info = program.reachability.capabilities.contains_key("file-info");
+    let file_info = program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::FILE_INFO);
     if file_info {
         rust.push_str("#![cfg_attr(windows, feature(windows_by_handle))]\n\n");
     }
     if program
         .reachability
         .capabilities
-        .contains_key("tail-become")
+        .contains_key(&Capability::TAIL_BECOME)
     {
         rust.push_str("#![feature(explicit_tail_calls)]\n");
         rust.push_str("#![allow(incomplete_features, reason = \"functions that tail call each other are faster with it than with a dispatcher, and tests cover it\")]\n\n");
@@ -333,7 +337,7 @@ pub fn package(
     if program
         .reachability
         .capabilities
-        .contains_key("scoped-c-callback")
+        .contains_key(&Capability::SCOPED_C_CALLBACK)
     {
         let bridges: BTreeMap<_, _> = program
             .foreign
@@ -354,7 +358,7 @@ pub fn package(
     if program
         .reachability
         .capabilities
-        .contains_key("c-ffi-owned")
+        .contains_key(&Capability::C_FFI_OWNED)
     {
         rust.push_str(include_str!("runtime/foreign_handle.rs"));
         rust.push('\n');
@@ -366,7 +370,7 @@ pub fn package(
     let actor_context = program
         .reachability
         .capabilities
-        .contains_key("actor-context");
+        .contains_key(&Capability::ACTOR_CONTEXT);
     let shared_types = if actor_context {
         "std::sync::{Arc as ExnShared, OnceLock as ExnOnceCell}"
     } else {
@@ -381,71 +385,71 @@ pub fn package(
     let join = program
         .reachability
         .capabilities
-        .contains_key("binary-assembly");
+        .contains_key(&Capability::BINARY_ASSEMBLY);
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
     let myers_difference = program
         .reachability
         .capabilities
-        .contains_key("string-myers-difference");
+        .contains_key(&Capability::STRING_MYERS_DIFFERENCE);
     let split_words = program
         .reachability
         .capabilities
-        .contains_key("split-words");
+        .contains_key(&Capability::SPLIT_WORDS);
     let replace_prefix = program
         .reachability
         .capabilities
-        .contains_key("binary-replace-prefix");
+        .contains_key(&Capability::BINARY_REPLACE_PREFIX);
     let split_pattern = program
         .reachability
         .capabilities
-        .contains_key("split-binary-pattern");
+        .contains_key(&Capability::SPLIT_BINARY_PATTERN);
     let split_grapheme_pattern = program
         .reachability
         .capabilities
-        .contains_key("split-grapheme-pattern");
+        .contains_key(&Capability::SPLIT_GRAPHEME_PATTERN);
     let trim_whitespace = program
         .reachability
         .capabilities
-        .contains_key("trim-whitespace");
+        .contains_key(&Capability::TRIM_WHITESPACE);
     let trim_pattern = program
         .reachability
         .capabilities
-        .contains_key("trim-pattern");
+        .contains_key(&Capability::TRIM_PATTERN);
     let capabilities = &program.reachability.capabilities;
     let client_frames = actor_frames::clients(program);
-    let posix_calendar = capabilities.contains_key("posix-calendar");
+    let posix_calendar = capabilities.contains_key(&Capability::POSIX_CALENDAR);
     let local_calendar = program.uses_local_calendar();
-    let binary_jaro = capabilities.contains_key("binary-jaro");
-    let binary_titlecase = capabilities.contains_key("binary-titlecase");
-    let list_titlecase = capabilities.contains_key("list-titlecase");
-    if capabilities.contains_key("split-keyword-options") {
+    let binary_jaro = capabilities.contains_key(&Capability::BINARY_JARO);
+    let binary_titlecase = capabilities.contains_key(&Capability::BINARY_TITLECASE);
+    let list_titlecase = capabilities.contains_key(&Capability::LIST_TITLECASE);
+    if capabilities.contains_key(&Capability::SPLIT_KEYWORD_OPTIONS) {
         rust.push_str(include_str!("runtime/split_keyword.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("unique-integer") {
+    if capabilities.contains_key(&Capability::UNIQUE_INTEGER) {
         rust.push_str(include_str!("runtime/unique_integer.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("dynamic-tuple-set") {
+    if capabilities.contains_key(&Capability::DYNAMIC_TUPLE_SET) {
         rust.push_str(include_str!("runtime/tuple_update.rs"));
         rust.push('\n');
     }
-    let filesystem_wildcard = capabilities.contains_key("filesystem-wildcard");
-    let safe_relative = capabilities.contains_key("filesystem-safe-relative");
-    let filename_chardata = capabilities.contains_key("filename-chardata");
-    let filenames = capabilities.contains_key("filename")
+    let filesystem_wildcard = capabilities.contains_key(&Capability::FILESYSTEM_WILDCARD);
+    let safe_relative = capabilities.contains_key(&Capability::FILESYSTEM_SAFE_RELATIVE);
+    let filename_chardata = capabilities.contains_key(&Capability::FILENAME_CHARDATA);
+    let filenames = capabilities.contains_key(&Capability::FILENAME)
         || filename_chardata
         || filesystem_wildcard
         || safe_relative;
-    let ets_ordered = capabilities.contains_key("ets-ordered-keys");
-    if ets_ordered || capabilities.contains_key("ets-pattern") {
+    let ets_ordered = capabilities.contains_key(&Capability::ETS_ORDERED_KEYS);
+    if ets_ordered || capabilities.contains_key(&Capability::ETS_PATTERN) {
         rust.push_str(include_str!("runtime/ets_variable.rs"));
         rust.push_str(include_str!("runtime/ets_pattern.rs"));
         rust.push('\n');
     }
-    let ets_match_spec = capabilities.contains_key("ets-match-spec");
-    let ets_projection = capabilities.contains_key("ets-select-projection");
+    let ets_match_spec = capabilities.contains_key(&Capability::ETS_MATCH_SPEC);
+    let ets_projection = capabilities.contains_key(&Capability::ETS_SELECT_PROJECTION);
     if ets_match_spec {
         rust.push_str(include_str!("runtime/ets_match_spec.rs"));
     }
@@ -460,93 +464,106 @@ pub fn package(
         };
         writeln!(rust, "fn ets_compare_wide_float(negative: bool, magnitude: &[u8], float: f64) -> std::cmp::Ordering {{ {wide_float} }}").unwrap();
     }
-    let string_case = capabilities.contains_key("string-case-conversion");
-    let unicode_normalization = capabilities.contains_key("unicode-normalization");
-    let compiled_binary_pattern = capabilities.contains_key("compiled-binary-pattern");
-    let binary_first_match = capabilities.contains_key("binary-first-match");
-    let binary_cut = capabilities.contains_key("binary-cut");
+    let string_case = capabilities.contains_key(&Capability::STRING_CASE_CONVERSION);
+    let unicode_normalization = capabilities.contains_key(&Capability::UNICODE_NORMALIZATION);
+    let compiled_binary_pattern = capabilities.contains_key(&Capability::COMPILED_BINARY_PATTERN);
+    let binary_first_match = capabilities.contains_key(&Capability::BINARY_FIRST_MATCH);
+    let binary_cut = capabilities.contains_key(&Capability::BINARY_CUT);
     let regex = program.uses_regex();
-    let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
-    let random = program.reachability.capabilities.contains_key("random");
-    let random_bounded = capabilities.contains_key("bounded-random-uniform");
-    let random_integer = capabilities.contains_key("legacy-random-uniform") || random_bounded;
+    let etf_worker = program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::ETF_WORKER);
+    let random = program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::RANDOM);
+    let random_bounded = capabilities.contains_key(&Capability::BOUNDED_RANDOM_UNIFORM);
+    let random_integer =
+        capabilities.contains_key(&Capability::LEGACY_RANDOM_UNIFORM) || random_bounded;
     let regex_replace = program
         .reachability
         .capabilities
-        .contains_key("regex-replace");
+        .contains_key(&Capability::REGEX_REPLACE);
     let regex_split = program
         .reachability
         .capabilities
-        .contains_key("regex-split");
-    let regex_scan = program.reachability.capabilities.contains_key("regex-scan");
+        .contains_key(&Capability::REGEX_SPLIT);
+    let regex_scan = program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::REGEX_SCAN);
     let regex_escape = program
         .reachability
         .capabilities
-        .contains_key("regex-escape");
+        .contains_key(&Capability::REGEX_ESCAPE);
     let float_text = program.uses_float_text();
     let float_parsing = program
         .reachability
         .capabilities
-        .contains_key("float-parsing");
-    let strict_float_parsing = capabilities.contains_key("strict-float-parsing");
-    let repair_utf8 = capabilities.contains_key("utf8-string-repair");
-    let byte_slice_utf8 = capabilities.contains_key("utf8-byte-slice");
-    let utf8_traits = capabilities.contains_key("utf8-character-traits");
+        .contains_key(&Capability::FLOAT_PARSING);
+    let strict_float_parsing = capabilities.contains_key(&Capability::STRICT_FLOAT_PARSING);
+    let repair_utf8 = capabilities.contains_key(&Capability::UTF8_STRING_REPAIR);
+    let byte_slice_utf8 = capabilities.contains_key(&Capability::UTF8_BYTE_SLICE);
+    let utf8_traits = capabilities.contains_key(&Capability::UTF8_CHARACTER_TRAITS);
     let float_round = program
         .reachability
         .capabilities
-        .contains_key("float-round");
+        .contains_key(&Capability::FLOAT_ROUND);
     let binary_part = program
         .reachability
         .capabilities
-        .contains_key("binary-part");
+        .contains_key(&Capability::BINARY_PART);
     let binary_copy = program
         .reachability
         .capabilities
-        .contains_key("binary-copy");
+        .contains_key(&Capability::BINARY_COPY);
     let codepoints = program
         .reachability
         .capabilities
-        .contains_key("utf8-codepoints");
+        .contains_key(&Capability::UTF8_CODEPOINTS);
     let grapheme_slices = program
         .reachability
         .capabilities
-        .contains_key("grapheme-slices");
-    let bit_writer = program.reachability.capabilities.contains_key("bit-writer");
+        .contains_key(&Capability::GRAPHEME_SLICES);
+    let bit_writer = program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::BIT_WRITER);
     let bit_runtime = bit_writer
         || program
             .reachability
             .capabilities
-            .contains_key("bit-segments");
+            .contains_key(&Capability::BIT_SEGMENTS);
     let parsing = program
         .reachability
         .capabilities
-        .contains_key("integer-parsing");
+        .contains_key(&Capability::INTEGER_PARSING);
     let integer_prefix = program
         .reachability
         .capabilities
-        .contains_key("integer-prefix");
+        .contains_key(&Capability::INTEGER_PREFIX);
     let formatting = program
         .reachability
         .capabilities
-        .contains_key("integer-formatting");
+        .contains_key(&Capability::INTEGER_FORMATTING);
     let chardata = program
         .reachability
         .capabilities
-        .contains_key("utf8-chardata");
+        .contains_key(&Capability::UTF8_CHARDATA);
     let scalar_inspection = filename_chardata
         || program
             .reachability
             .capabilities
-            .contains_key("scalar-inspection");
+            .contains_key(&Capability::SCALAR_INSPECTION);
     let exception_message = program
         .reachability
         .capabilities
-        .contains_key("exception-message");
+        .contains_key(&Capability::EXCEPTION_MESSAGE);
     let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
-    let binary_atoms = capabilities.contains_key("binary-atom-parsing");
-    let charlist_atoms = capabilities.contains_key("charlist-atom-parsing");
+    let binary_atoms = capabilities.contains_key(&Capability::BINARY_ATOM_PARSING);
+    let charlist_atoms = capabilities.contains_key(&Capability::CHARLIST_ATOM_PARSING);
     let atom_table = ets_projection || charlist_atoms || binary_atoms;
     let interned_atom_words = atom_table && finite_atom_words;
     let handlers = certain_rescue::Handlers::collect(program);
@@ -562,10 +579,10 @@ pub fn package(
         })
         .collect();
     let warning_callers = capabilities
-        .contains_key("time-unit-warning")
+        .contains_key(&Capability::TIME_UNIT_WARNING)
         .then(|| time_warnings::collect(program));
-    let nested_graphemes = capabilities.contains_key("nested-unicode-grapheme");
-    let improper_codepoints = capabilities.contains_key("improper-unicode-codepoint");
+    let nested_graphemes = capabilities.contains_key(&Capability::NESTED_UNICODE_GRAPHEME);
+    let improper_codepoints = capabilities.contains_key(&Capability::IMPROPER_UNICODE_CODEPOINT);
     let parameters: BTreeMap<FunctionId, Vec<Type>> = program
         .functions
         .iter()
@@ -592,13 +609,13 @@ pub fn package(
             || chardata
             || nested_graphemes
             || improper_codepoints
-            || capabilities.contains_key("raw-file")
+            || capabilities.contains_key(&Capability::RAW_FILE)
             || file_info
-            || capabilities.contains_key("iodata")
+            || capabilities.contains_key(&Capability::IODATA)
             || program
                 .reachability
                 .capabilities
-                .contains_key("os-process-id-binary")
+                .contains_key(&Capability::OS_PROCESS_ID_BINARY)
             || ets_projection
             || program.uses_network()
             || program
@@ -608,30 +625,30 @@ pub fn package(
             || program
                 .reachability
                 .capabilities
-                .contains_key("etf-owned-binary")
+                .contains_key(&Capability::ETF_OWNED_BINARY)
             || scalar_inspection
             || exception_message
             || program
                 .reachability
                 .capabilities
-                .contains_key("catch-error")
+                .contains_key(&Capability::CATCH_ERROR)
             || finite_atom_words
             || split_words
             || filenames
-            || capabilities.contains_key("packet-decoding")
-            || capabilities.contains_key("working-directory-binary")
-            || capabilities.contains_key("home-directory-binary")
-            || capabilities.contains_key("read-file")
-            || capabilities.contains_key("standard-input")
-            || capabilities.contains_key("registry-lock-identity")
-            || capabilities.contains_key("list-directory")
-            || capabilities.contains_key("filesystem-mutation")
-            || capabilities.contains_key("write-file")
-            || capabilities.contains_key("copy-file")
-            || capabilities.contains_key("filesystem-type")
-            || capabilities.contains_key("filesystem-read-link")
-            || capabilities.contains_key("filesystem-create-link")
-            || capabilities.contains_key("filesystem-rename")
+            || capabilities.contains_key(&Capability::PACKET_DECODING)
+            || capabilities.contains_key(&Capability::WORKING_DIRECTORY_BINARY)
+            || capabilities.contains_key(&Capability::HOME_DIRECTORY_BINARY)
+            || capabilities.contains_key(&Capability::READ_FILE)
+            || capabilities.contains_key(&Capability::STANDARD_INPUT)
+            || capabilities.contains_key(&Capability::REGISTRY_LOCK_IDENTITY)
+            || capabilities.contains_key(&Capability::LIST_DIRECTORY)
+            || capabilities.contains_key(&Capability::FILESYSTEM_MUTATION)
+            || capabilities.contains_key(&Capability::WRITE_FILE)
+            || capabilities.contains_key(&Capability::COPY_FILE)
+            || capabilities.contains_key(&Capability::FILESYSTEM_TYPE)
+            || capabilities.contains_key(&Capability::FILESYSTEM_READ_LINK)
+            || capabilities.contains_key(&Capability::FILESYSTEM_CREATE_LINK)
+            || capabilities.contains_key(&Capability::FILESYSTEM_RENAME)
             || replace_prefix
             || repair_utf8
             || byte_slice_utf8
@@ -649,12 +666,12 @@ pub fn package(
             || program
                 .reachability
                 .capabilities
-                .contains_key("float-scientific")
+                .contains_key(&Capability::FLOAT_SCIENTIFIC)
             || float_parsing
             || integer_prefix
             || bit_runtime
             || regex_replace
-            || capabilities.contains_key("regex-version")
+            || capabilities.contains_key(&Capability::REGEX_VERSION)
             || regex_split
             || regex_escape
             || binary_part
@@ -662,23 +679,23 @@ pub fn package(
             || program
                 .reachability
                 .capabilities
-                .contains_key("regex-compile")
+                .contains_key(&Capability::REGEX_COMPILE)
             || program
                 .reachability
                 .capabilities
-                .contains_key("rescue-runtime-error")
+                .contains_key(&Capability::RESCUE_RUNTIME_ERROR)
             || program
                 .reachability
                 .capabilities
-                .contains_key("rescue-argument-error")
+                .contains_key(&Capability::RESCUE_ARGUMENT_ERROR)
             || program
                 .reachability
                 .capabilities
-                .contains_key("rescue-system-limit-error")
+                .contains_key(&Capability::RESCUE_SYSTEM_LIMIT_ERROR)
             || program
                 .reachability
                 .capabilities
-                .contains_key("rescue-regex-compile-error")
+                .contains_key(&Capability::RESCUE_REGEX_COMPILE_ERROR)
             || grapheme_slices
             || myers_difference
             || binary_jaro
@@ -686,18 +703,18 @@ pub fn package(
             || program
                 .reachability
                 .capabilities
-                .contains_key("regex-captures")
+                .contains_key(&Capability::REGEX_CAPTURES)
             || program
                 .reachability
                 .capabilities
-                .contains_key("for-binary-collection"),
+                .contains_key(&Capability::FOR_BINARY_COLLECTION),
         bigint,
         chardata,
         integer_runtime: bigint
             || program
                 .reachability
                 .capabilities
-                .contains_key("integer-arithmetic"),
+                .contains_key(&Capability::INTEGER_ARITHMETIC),
         native_arithmetic,
         float_diagnostic_text: program.uses_float_diagnostic_text(),
         shapes: &program.shapes,
@@ -710,22 +727,23 @@ pub fn package(
         asynchronous_push: false,
         actor_context,
         server_stack: actor_context
-            && capabilities.contains_key("gen-server")
+            && capabilities.contains_key(&Capability::GEN_SERVER)
             && program
                 .functions
                 .values()
                 .any(|f| f.body.uses_caught_stack()),
-        track_function: capabilities.contains_key("actor-location"),
+        track_function: capabilities.contains_key(&Capability::ACTOR_LOCATION),
         reading_process_dictionary: false,
-        hibernation: capabilities.contains_key("actor-hibernate"),
+        hibernation: capabilities.contains_key(&Capability::ACTOR_HIBERNATE),
         active_sockets: !socket_messages.is_empty(),
         record_calls: program
             .reachability
             .adapters
             .contains_key(Adapter::ActorSaveCalls.name()),
-        application_start: capabilities.contains_key("application-start"),
+        application_start: capabilities.contains_key(&Capability::APPLICATION_START),
         application_lifecycle: !program.application_lifecycle.is_empty(),
-        environment_controller: capabilities.contains_key("application-environment-controller"),
+        environment_controller: capabilities
+            .contains_key(&Capability::APPLICATION_ENVIRONMENT_CONTROLLER),
         inside_environment_controller: false,
         actor_message: program.actor_message,
         ets_row: program.ets_row,
@@ -751,47 +769,50 @@ pub fn package(
     let order = order::Order::collect(program, representation);
     let math = program.uses_math();
     let float_runtime = math
-        || ["float-arithmetic", "bit-float-construction"]
-            .iter()
-            .any(|capability| program.reachability.capabilities.contains_key(*capability));
+        || [
+            Capability::FLOAT_ARITHMETIC,
+            Capability::BIT_FLOAT_CONSTRUCTION,
+        ]
+        .iter()
+        .any(|capability| program.reachability.capabilities.contains_key(capability));
     let pattern_runtime = [
-        "ordered-case",
-        "function-clauses",
-        "with",
-        "cond",
-        "boolean-short-circuit",
-        "pattern-assignment",
-        "map-update",
-        "map-key-type-check",
-        "for-list",
-        "for-into",
-        "enum-map-join",
-        "bit-construction",
-        "bit-size-type-check",
-        "tuple-element-type-check",
-        "tuple-size-type-check",
-        "try-after",
-        "try-else",
-        "try-rescue",
-        "try-catch",
-        "raise",
-        "throw",
-        "exit",
-        "list-access",
-        "function-apply",
-        "bad-function",
-        "function-arity-test",
-        "range-step",
-        "atom-to-binary-type-check",
-        "grapheme-range",
-        "list-enumeration",
-        "improper-list-test",
-        "invalid-list-length",
-        "stream-consumption",
-        "resource-consumption",
+        Capability::ORDERED_CASE,
+        Capability::FUNCTION_CLAUSES,
+        Capability::WITH,
+        Capability::COND,
+        Capability::BOOLEAN_SHORT_CIRCUIT,
+        Capability::PATTERN_ASSIGNMENT,
+        Capability::MAP_UPDATE,
+        Capability::MAP_KEY_TYPE_CHECK,
+        Capability::FOR_LIST,
+        Capability::FOR_INTO,
+        Capability::ENUM_MAP_JOIN,
+        Capability::BIT_CONSTRUCTION,
+        Capability::BIT_SIZE_TYPE_CHECK,
+        Capability::TUPLE_ELEMENT_TYPE_CHECK,
+        Capability::TUPLE_SIZE_TYPE_CHECK,
+        Capability::TRY_AFTER,
+        Capability::TRY_ELSE,
+        Capability::TRY_RESCUE,
+        Capability::TRY_CATCH,
+        Capability::RAISE,
+        Capability::THROW,
+        Capability::EXIT,
+        Capability::LIST_ACCESS,
+        Capability::FUNCTION_APPLY,
+        Capability::BAD_FUNCTION,
+        Capability::FUNCTION_ARITY_TEST,
+        Capability::RANGE_STEP,
+        Capability::ATOM_TO_BINARY_TYPE_CHECK,
+        Capability::GRAPHEME_RANGE,
+        Capability::LIST_ENUMERATION,
+        Capability::IMPROPER_LIST_TEST,
+        Capability::INVALID_LIST_LENGTH,
+        Capability::STREAM_CONSUMPTION,
+        Capability::RESOURCE_CONSUMPTION,
     ]
     .iter()
-    .any(|capability| program.reachability.capabilities.contains_key(*capability));
+    .any(|capability| program.reachability.capabilities.contains_key(capability));
     let mut output_types = puts_types(program);
     for channel in [OutputChannel::Stdout, OutputChannel::Stderr] {
         for newline in [false, true] {
@@ -800,17 +821,18 @@ pub fn package(
             }
         }
     }
-    let checked_graphemes = capabilities.contains_key("checked-graphemes");
-    let binary_graphemes = checked_graphemes || capabilities.contains_key("raw-grapheme");
-    let charlist_graphemes = capabilities.contains_key("raw-charlist-grapheme");
+    let checked_graphemes = capabilities.contains_key(&Capability::CHECKED_GRAPHEMES);
+    let binary_graphemes =
+        checked_graphemes || capabilities.contains_key(&Capability::RAW_GRAPHEME);
+    let charlist_graphemes = capabilities.contains_key(&Capability::RAW_CHARLIST_GRAPHEME);
     // A raised exception struct is reported through the structured runtime
     // errors even when nothing else in the program needs them.
     let undefined_function = program.undefined_exports.is_some();
     let structured_errors = regex
         || undefined_function
-        || capabilities.contains_key("raise-exception")
-        || capabilities.contains_key("raise-key-error")
-        || capabilities.contains_key("raw-file")
+        || capabilities.contains_key(&Capability::RAISE_EXCEPTION)
+        || capabilities.contains_key(&Capability::RAISE_KEY_ERROR)
+        || capabilities.contains_key(&Capability::RAW_FILE)
         || etf_worker
         || !program.foreign.is_empty()
         || !program.shared_foreign.is_empty()
@@ -830,25 +852,25 @@ pub fn package(
         || repair_utf8
         || byte_slice_utf8
         || utf8_traits
-        || capabilities.contains_key("utf8-string-validation")
+        || capabilities.contains_key(&Capability::UTF8_STRING_VALIDATION)
         || parsing
-        || capabilities.contains_key("inet-address-parsing")
-        || capabilities.contains_key("packet-decoding")
+        || capabilities.contains_key(&Capability::INET_ADDRESS_PARSING)
+        || capabilities.contains_key(&Capability::PACKET_DECODING)
         || formatting
         || pattern_runtime
-        || capabilities.contains_key("dot-field-errors")
-        || capabilities.contains_key("os-environment")
-        || capabilities.contains_key("working-directory-binary")
-        || capabilities.contains_key("filename-join-list")
-        || capabilities.contains_key("native-wait")
+        || capabilities.contains_key(&Capability::DOT_FIELD_ERRORS)
+        || capabilities.contains_key(&Capability::OS_ENVIRONMENT)
+        || capabilities.contains_key(&Capability::WORKING_DIRECTORY_BINARY)
+        || capabilities.contains_key(&Capability::FILENAME_JOIN_LIST)
+        || capabilities.contains_key(&Capability::NATIVE_WAIT)
         || binary_graphemes
         || charlist_graphemes
         || nested_graphemes
         || posix_calendar
         || binary_titlecase
         || list_titlecase
-        || capabilities.contains_key("flat-unicode-codepoint")
-        || capabilities.contains_key("nested-unicode-codepoint")
+        || capabilities.contains_key(&Capability::FLAT_UNICODE_CODEPOINT)
+        || capabilities.contains_key(&Capability::NESTED_UNICODE_CODEPOINT)
         || chardata;
     let runtime_errors = structured_errors
         || output_types
@@ -909,15 +931,15 @@ pub fn package(
         rust.push_str(include_str!("runtime/path_chardata.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("filename-absolute-name") {
+    if capabilities.contains_key(&Capability::FILENAME_ABSOLUTE_NAME) {
         rust.push_str(include_str!("runtime/filename_absolute.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("os-find-executable") {
+    if capabilities.contains_key(&Capability::OS_FIND_EXECUTABLE) {
         rust.push_str(include_str!("runtime/find_executable.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("working-directory") {
+    if capabilities.contains_key(&Capability::WORKING_DIRECTORY) {
         rust.push_str(include_str!("runtime/working_directory.rs"));
         rust.push('\n');
     }
@@ -929,20 +951,20 @@ pub fn package(
         rust.push_str(include_str!("runtime/local_time.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("home-directory") {
+    if capabilities.contains_key(&Capability::HOME_DIRECTORY) {
         rust.push_str(include_str!("runtime/home_directory.rs"));
         rust.push('\n');
     }
-    let filesystem_mutation = capabilities.contains_key("filesystem-mutation");
-    let write_file = capabilities.contains_key("write-file");
-    let copy_file = capabilities.contains_key("copy-file");
-    let filesystem_type = capabilities.contains_key("filesystem-type") || file_info;
-    let read_link = capabilities.contains_key("filesystem-read-link") || safe_relative;
-    let create_link = capabilities.contains_key("filesystem-create-link");
-    let raw_file = capabilities.contains_key("raw-file");
-    let rename_file = capabilities.contains_key("filesystem-rename");
-    let filesystem_path = capabilities.contains_key("read-file")
-        || capabilities.contains_key("list-directory")
+    let filesystem_mutation = capabilities.contains_key(&Capability::FILESYSTEM_MUTATION);
+    let write_file = capabilities.contains_key(&Capability::WRITE_FILE);
+    let copy_file = capabilities.contains_key(&Capability::COPY_FILE);
+    let filesystem_type = capabilities.contains_key(&Capability::FILESYSTEM_TYPE) || file_info;
+    let read_link = capabilities.contains_key(&Capability::FILESYSTEM_READ_LINK) || safe_relative;
+    let create_link = capabilities.contains_key(&Capability::FILESYSTEM_CREATE_LINK);
+    let raw_file = capabilities.contains_key(&Capability::RAW_FILE);
+    let rename_file = capabilities.contains_key(&Capability::FILESYSTEM_RENAME);
+    let filesystem_path = capabilities.contains_key(&Capability::READ_FILE)
+        || capabilities.contains_key(&Capability::LIST_DIRECTORY)
         || filesystem_wildcard
         || filesystem_mutation
         || write_file
@@ -952,8 +974,8 @@ pub fn package(
         || rename_file
         || create_link
         || raw_file
-        || capabilities.contains_key("send-file");
-    if capabilities.contains_key("working-directory") || filesystem_path {
+        || capabilities.contains_key(&Capability::SEND_FILE);
+    if capabilities.contains_key(&Capability::WORKING_DIRECTORY) || filesystem_path {
         rust.push_str(include_str!("runtime/filesystem_error.rs"));
         rust.push('\n');
     }
@@ -961,7 +983,7 @@ pub fn package(
         rust.push_str(include_str!("runtime/filesystem_path.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("read-file") {
+    if capabilities.contains_key(&Capability::READ_FILE) {
         rust.push_str(include_str!("runtime/read_file.rs"));
         rust.push('\n');
     }
@@ -970,7 +992,7 @@ pub fn package(
         rust.push_str(include_str!("runtime/file_handle.rs"));
         rust.push_str("}\n");
     }
-    if capabilities.contains_key("standard-input") {
+    if capabilities.contains_key(&Capability::STANDARD_INPUT) {
         rust.push_str("mod standard_input {\n");
         rust.push_str(include_str!("runtime/standard_input.rs"));
         if program.target == Target::Actor {
@@ -978,7 +1000,7 @@ pub fn package(
         }
         rust.push_str("}\n");
     }
-    if capabilities.contains_key("list-directory") || filesystem_wildcard {
+    if capabilities.contains_key(&Capability::LIST_DIRECTORY) || filesystem_wildcard {
         rust.push_str(include_str!("runtime/list_directory.rs"));
         rust.push('\n');
     }
@@ -1026,7 +1048,7 @@ pub fn package(
         rust.push_str(include_str!("runtime/rename_file.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("split-pattern-list") {
+    if capabilities.contains_key(&Capability::SPLIT_PATTERN_LIST) {
         rust.push_str(include_str!("runtime/split_pattern_list.rs"));
         rust.push('\n');
     }
@@ -1047,31 +1069,31 @@ pub fn package(
         rust.push('\n');
         for (capability, data) in [
             (
-                "otp-upper",
+                Capability::OTP_UPPER,
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/otp_upper.rs")),
             ),
             (
-                "otp-lower",
+                Capability::OTP_LOWER,
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/otp_lower.rs")),
             ),
             (
-                "otp-fold",
+                Capability::OTP_FOLD,
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/otp_fold.rs")),
             ),
             (
-                "unicode-upcase",
+                Capability::UNICODE_UPCASE,
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/uppercase.rs")),
             ),
             (
-                "unicode-downcase",
+                Capability::UNICODE_DOWNCASE,
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/lowercase.rs")),
             ),
             (
-                "greek-final-sigma",
+                Capability::GREEK_FINAL_SIGMA,
                 include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/greek.rs")),
             ),
         ] {
-            if capabilities.contains_key(capability) {
+            if capabilities.contains_key(&capability) {
                 rust.push_str(data);
             }
         }
@@ -1108,7 +1130,7 @@ pub fn package(
         if program
             .reachability
             .capabilities
-            .contains_key("decoded-bit-segments")
+            .contains_key(&Capability::DECODED_BIT_SEGMENTS)
         {
             rust.push_str(include_str!("runtime/bits_decode.rs"));
             rust.push('\n');
@@ -1123,7 +1145,7 @@ pub fn package(
             if program
                 .reachability
                 .capabilities
-                .contains_key("encoded-bit-segments")
+                .contains_key(&Capability::ENCODED_BIT_SEGMENTS)
             {
                 rust.push_str(include_str!("runtime/bits_encode.rs"));
                 rust.push('\n');
@@ -1137,7 +1159,7 @@ pub fn package(
     if program
         .reachability
         .capabilities
-        .contains_key("native-wait")
+        .contains_key(&Capability::NATIVE_WAIT)
     {
         rust.push_str(
             "// A receive without clauses in a native program: nothing can arrive.\nfn native_wait(milliseconds: Option<u64>) {\n    match milliseconds {\n        Some(milliseconds) => std::thread::sleep(std::time::Duration::from_millis(milliseconds)),\n        None => loop {\n            std::thread::park();\n        },\n    }\n}\n\n",
@@ -1146,16 +1168,20 @@ pub fn package(
     if program
         .reachability
         .capabilities
-        .contains_key("float-scientific")
+        .contains_key(&Capability::FLOAT_SCIENTIFIC)
     {
         rust.push_str(include_str!("runtime/float_scientific.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("local-node-list") {
+    if capabilities.contains_key(&Capability::LOCAL_NODE_LIST) {
         rust.push_str(include_str!("runtime/local_nodes.rs"));
         rust.push('\n');
     }
-    if program.reachability.capabilities.contains_key("time") {
+    if program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::TIME)
+    {
         rust.push_str(include_str!("runtime/time.rs"));
         rust.push_str(include_str!("runtime/timer_range.rs"));
         rust.push('\n');
@@ -1164,22 +1190,22 @@ pub fn package(
             rust.push('\n');
         }
     }
-    if capabilities.contains_key("time-unit-warning") {
+    if capabilities.contains_key(&Capability::TIME_UNIT_WARNING) {
         rust.push_str(include_str!("runtime/time_unit_warning.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("vm-clock") {
+    if capabilities.contains_key(&Capability::VM_CLOCK) {
         rust.push_str(include_str!("runtime/vm_clock.rs"));
         rust.push('\n');
     }
     if program
         .reachability
         .capabilities
-        .contains_key("os-environment")
+        .contains_key(&Capability::OS_ENVIRONMENT)
     {
         rust.push_str(include_str!("runtime/os_env.rs"));
         rust.push('\n');
-        if capabilities.contains_key("os-environment-list") {
+        if capabilities.contains_key(&Capability::OS_ENVIRONMENT_LIST) {
             rust.push_str(include_str!("runtime/os_environment_list.rs"));
             rust.push('\n');
         }
@@ -1247,16 +1273,17 @@ pub fn package(
             rust.push('\n');
         }
     }
-    if capabilities.contains_key("unicode-character-conversion") {
+    if capabilities.contains_key(&Capability::UNICODE_CHARACTER_CONVERSION) {
         rust.push_str(include_str!("runtime/unicode_conversion.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("portable-term-hash") {
+    if capabilities.contains_key(&Capability::PORTABLE_TERM_HASH) {
         rust.push_str(include_str!("runtime/portable_term_hash.rs"));
         rust.push('\n');
     }
-    let nested_unicode = capabilities.contains_key("nested-unicode-character-conversion");
-    let improper_graphemes = capabilities.contains_key("improper-unicode-grapheme");
+    let nested_unicode =
+        capabilities.contains_key(&Capability::NESTED_UNICODE_CHARACTER_CONVERSION);
+    let improper_graphemes = capabilities.contains_key(&Capability::IMPROPER_UNICODE_GRAPHEME);
     if nested_unicode || improper_graphemes || improper_codepoints {
         rust.push_str(include_str!("runtime/deep_chardata.rs"));
         rust.push('\n');
@@ -1274,8 +1301,8 @@ pub fn package(
     let nested_myers = program
         .reachability
         .capabilities
-        .contains_key("list-myers-nested");
-    if myers_difference || nested_myers || capabilities.contains_key("list-myers") {
+        .contains_key(&Capability::LIST_MYERS_NESTED);
+    if myers_difference || nested_myers || capabilities.contains_key(&Capability::LIST_MYERS) {
         rust.push_str(include_str!("runtime/list_myers.rs"));
         rust.push('\n');
     }
@@ -1315,11 +1342,11 @@ pub fn package(
         rust.push_str(include_str!("runtime/utf8_character_traits.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("flat-unicode-binary-codepoint") {
+    if capabilities.contains_key(&Capability::FLAT_UNICODE_BINARY_CODEPOINT) {
         rust.push_str(include_str!("runtime/flat_codepoint.rs"));
         rust.push('\n');
     }
-    if nested_graphemes || capabilities.contains_key("nested-unicode-codepoint") {
+    if nested_graphemes || capabilities.contains_key(&Capability::NESTED_UNICODE_CODEPOINT) {
         rust.push_str(include_str!("runtime/nested_codepoint.rs"));
         rust.push('\n');
     }
@@ -1367,11 +1394,11 @@ pub fn package(
         rust.push_str(include_str!("runtime/list_titlecase.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("binary-capitalize") {
+    if capabilities.contains_key(&Capability::BINARY_CAPITALIZE) {
         rust.push_str(include_str!("runtime/binary_capitalize.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("ascii-capitalize") {
+    if capabilities.contains_key(&Capability::ASCII_CAPITALIZE) {
         rust.push_str(include_str!("runtime/ascii_capitalize.rs"));
         rust.push('\n');
     }
@@ -1395,7 +1422,7 @@ pub fn package(
     if program
         .reachability
         .capabilities
-        .contains_key("range-construction")
+        .contains_key(&Capability::RANGE_CONSTRUCTION)
     {
         rust.push_str(
             r#"fn warn_descending_range() {
@@ -1412,7 +1439,7 @@ pub fn package(
     let probes = program
         .reachability
         .capabilities
-        .contains_key("module-availability");
+        .contains_key(&Capability::MODULE_AVAILABILITY);
     if runtime_errors || probes {
         let modules: &[String] = if undefined_function || probes {
             &program.available_modules
@@ -1467,7 +1494,11 @@ pub fn package(
             );
         }
         emit_match_exception_terms(&mut rust, representation);
-        if program.reachability.capabilities.contains_key("gen-server") {
+        if program
+            .reachability
+            .capabilities
+            .contains_key(&Capability::GEN_SERVER)
+        {
             source_stack::emit_frame_arguments(&mut rust, representation);
             source_stack::emit_frame_labels(&mut rust, program);
             exit_text::emit_server(&mut rust, representation);
@@ -1493,14 +1524,14 @@ pub fn package(
             "        _ => Binary::from_buffer(inspect_atom(atom).into_bytes()),\n    }\n}\n",
         );
     }
-    if capabilities.contains_key("mfa-text") {
+    if capabilities.contains_key(&Capability::MFA_TEXT) {
         rust.push_str(include_str!("runtime/mfa_text.rs"));
         rust.push('\n');
     }
     if program
         .reachability
         .capabilities
-        .contains_key("function-clause-message")
+        .contains_key(&Capability::FUNCTION_CLAUSE_MESSAGE)
     {
         emit_function_clause_messages(&mut rust, program);
     }
@@ -1508,7 +1539,7 @@ pub fn package(
         || program
             .reachability
             .capabilities
-            .contains_key("structured-inspection")
+            .contains_key(&Capability::STRUCTURED_INSPECTION)
     {
         inspect::emit(&mut rust, program, indices, &mut mappings, representation);
     }
@@ -1551,7 +1582,7 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
         ));
         if program.uses_regex_jit() {
             rust.push_str(include_str!("runtime/regex_jit.rs"));
-        } else if capabilities.contains_key("regex-jit-fallback") {
+        } else if capabilities.contains_key(&Capability::REGEX_JIT_FALLBACK) {
             rust.push_str(include_str!("runtime/regex_fallback.rs"));
         }
         if regex_replace || regex_split || regex_scan {
@@ -1649,7 +1680,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     {
         rust.push_str("#[derive(Clone, Copy, PartialEq, Eq, Hash)]\nstruct Float(u64);\n\n");
     }
-    if program.reachability.capabilities.contains_key("for-range") {
+    if program
+        .reachability
+        .capabilities
+        .contains_key(&Capability::FOR_RANGE)
+    {
         rust.push_str(include_str!("runtime/for_range.rs"));
         rust.push('\n');
         if bigint {
@@ -1804,7 +1839,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 // A self tail call reuses its frame but starts a new source invocation.
                 process_info::enter_function(&mut rust, &function.origin, representation);
                 if representation.actor_context
-                    && capabilities.contains_key("gen-server")
+                    && capabilities.contains_key(&Capability::GEN_SERVER)
                     && let Some(api) = actor_frames::response_wait(function)
                 {
                     write!(rust, "let _client = actor_runtime::gen_server::waiting(_actor, None, actor_runtime::gen_server::CallApi::{api}, false); ").unwrap();
@@ -1836,27 +1871,27 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             source: &function.span,
         });
     }
-    if capabilities.contains_key("inet-address-parsing") {
+    if capabilities.contains_key(&Capability::INET_ADDRESS_PARSING) {
         rust.push_str("\nmod inet_parse_runtime {\n");
         rust.push_str(include_str!("runtime/inet_parse.rs"));
         rust.push_str("\n}\n");
     }
-    if capabilities.contains_key("packet-decoding") || program.uses_network() {
+    if capabilities.contains_key(&Capability::PACKET_DECODING) || program.uses_network() {
         rust.push_str("\nmod decode_packet_runtime {\n");
         rust.push_str(include_str!("runtime/decode_packet.rs"));
         rust.push_str("\n}\n");
     }
-    if capabilities.contains_key("http-packet-decoding") {
+    if capabilities.contains_key(&Capability::HTTP_PACKET_DECODING) {
         rust.push_str("\nmod decode_packet_http_runtime {\n");
         rust.push_str(include_str!("runtime/decode_packet_http.rs"));
         rust.push_str("\n}\n");
     }
-    if capabilities.contains_key("inet-address-formatting") {
+    if capabilities.contains_key(&Capability::INET_ADDRESS_FORMATTING) {
         rust.push_str("\nmod inet_format_runtime {\n");
         rust.push_str(include_str!("runtime/inet_format.rs"));
         rust.push_str("\n}\n");
     }
-    if capabilities.contains_key("host-name") {
+    if capabilities.contains_key(&Capability::HOST_NAME) {
         rust.push_str("\nmod host_name_runtime {\n");
         rust.push_str(include_str!("runtime/host_name.rs"));
         rust.push_str("\n}\n");
@@ -1871,7 +1906,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/socket_owner.rs"));
             rust.push_str(include_str!("runtime/socket_options.rs"));
             rust.push_str(include_str!("runtime/socket_traffic.rs"));
-            if capabilities.contains_key("socket-statistics") {
+            if capabilities.contains_key(&Capability::SOCKET_STATISTICS) {
                 rust.push_str(include_str!("runtime/socket_statistics.rs"));
             }
             if representation.active_sockets {
@@ -1891,10 +1926,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             if representation.active_sockets {
                 rust.push_str(include_str!("runtime/tcp_active.rs"));
             }
-            if capabilities.contains_key("tcp-host-connect") {
+            if capabilities.contains_key(&Capability::TCP_HOST_CONNECT) {
                 rust.push_str(include_str!("runtime/tcp_host.rs"));
             }
-            if capabilities.contains_key("send-file") {
+            if capabilities.contains_key(&Capability::SEND_FILE) {
                 rust.push_str(include_str!("runtime/tcp_file.rs"));
                 rust.push_str(include_str!("runtime/file_part.rs"));
             }
@@ -1908,13 +1943,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             }
             rust.push_str("\n}\n");
         }
-        if capabilities.contains_key("host-lookup") {
+        if capabilities.contains_key(&Capability::HOST_LOOKUP) {
             rust.push_str("\nmod inet_runtime {\n");
             rust.push_str(include_str!("runtime/inet.rs"));
             rust.push_str(include_str!("runtime/inet_name.rs"));
             rust.push_str("\n}\n");
         }
-        if capabilities.contains_key("ets") {
+        if capabilities.contains_key(&Capability::ETS) {
             let row = program
                 .ets_row
                 .map_or_else(|| "()".into(), |ty| representation.rust_type(ty));
@@ -1928,42 +1963,47 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if representation.active_sockets {
             rust.push_str(include_str!("runtime/actor_active_sockets.rs"));
         }
-        if capabilities.contains_key("actor-global") {
+        if capabilities.contains_key(&Capability::ACTOR_GLOBAL) {
             rust.push_str(include_str!("runtime/global_names.rs"));
         }
         if representation.track_function {
             rust.push_str(include_str!("runtime/actor_location.rs"));
         }
-        if capabilities.contains_key("actor-status") {
+        if capabilities.contains_key(&Capability::ACTOR_STATUS) {
             rust.push_str(include_str!("runtime/actor_status.rs"));
         }
-        if capabilities.contains_key("actor-saved-calls") {
+        if capabilities.contains_key(&Capability::ACTOR_SAVED_CALLS) {
             rust.push_str(include_str!("runtime/saved_calls.rs"));
         }
         if representation.hibernation {
             rust.push_str(include_str!("runtime/actor_wake.rs"));
         }
-        if capabilities.contains_key("actor-process-info") {
+        if capabilities.contains_key(&Capability::ACTOR_PROCESS_INFO) {
             rust.push_str(include_str!("runtime/process_info.rs"));
         }
-        if capabilities.contains_key("ets") {
+        if capabilities.contains_key(&Capability::ETS) {
             rust.push_str("\ntype EtsValue = super::EtsValue;\nmod ets {\n");
             rust.push_str(include_str!("runtime/ets.rs"));
             rust.push_str("\n}\n");
             rust.push_str(include_str!("runtime/actor_tables.rs"));
         }
-        if capabilities.contains_key("process-aliases") {
+        if capabilities.contains_key(&Capability::PROCESS_ALIASES) {
             rust.push_str(include_str!("runtime/process_alias.rs"));
             rust.push_str(include_str!("runtime/process_monitor.rs"));
         }
-        if capabilities.contains_key("process-timers") {
+        if capabilities.contains_key(&Capability::PROCESS_TIMERS) {
             rust.push_str(include_str!("runtime/process_timer.rs"));
         }
         let application_start = program
             .reachability
             .capabilities
-            .contains_key("application-start");
-        if application_start || program.reachability.capabilities.contains_key("supervisor") {
+            .contains_key(&Capability::APPLICATION_START);
+        if application_start
+            || program
+                .reachability
+                .capabilities
+                .contains_key(&Capability::SUPERVISOR)
+        {
             rust.push_str("\npub mod supervisor {\n");
             rust.push_str(include_str!("runtime/supervisor.rs"));
             rust.push_str("\n}\n");
@@ -1982,7 +2022,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/application_controller.rs"));
             rust.push_str("\n}\n");
         }
-        if program.reachability.capabilities.contains_key("gen-server") {
+        if program
+            .reachability
+            .capabilities
+            .contains_key(&Capability::GEN_SERVER)
+        {
             rust.push_str("\npub mod gen_server {\n");
             rust.push_str(include_str!("runtime/gen_server.rs"));
             rust.push_str(include_str!("runtime/server_client.rs"));
@@ -2071,13 +2115,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         body
     };
     let mut startup = String::new();
-    if capabilities.contains_key("time") {
+    if capabilities.contains_key(&Capability::TIME) {
         startup.push_str("    let _ = exn_monotonic_origin();\n");
     }
-    if capabilities.contains_key("home-directory") {
+    if capabilities.contains_key(&Capability::HOME_DIRECTORY) {
         startup.push_str("    initialize_home_directory();\n");
     }
-    if capabilities.contains_key("file-info") {
+    if capabilities.contains_key(&Capability::FILE_INFO) {
         startup.push_str("    #[cfg(windows)]\n    initialize_file_time_zone();\n");
     }
     if runtime_errors {
@@ -2132,7 +2176,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if program.uses_regex_jit() {
         runtime_features.push("regex-jit");
     }
-    if capabilities.contains_key("gen-server") {
+    if capabilities.contains_key(&Capability::GEN_SERVER) {
         runtime_features.push("actor-client-frames");
     }
     if representation.environment_controller {
@@ -2141,40 +2185,44 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if representation.track_function {
         runtime_features.push("actor-location");
     }
-    if program.target == crate::analysis::Target::Actor && capabilities.contains_key("random") {
+    if program.target == crate::analysis::Target::Actor
+        && capabilities.contains_key(&Capability::RANDOM)
+    {
         runtime_features.push("actor-random");
     }
     if representation.active_sockets {
         runtime_features.push("active-sockets");
     }
-    if capabilities.contains_key("actor-status") {
+    if capabilities.contains_key(&Capability::ACTOR_STATUS) {
         runtime_features.push("actor-status");
     }
-    if capabilities.contains_key("actor-saved-calls") {
+    if capabilities.contains_key(&Capability::ACTOR_SAVED_CALLS) {
         runtime_features.push("actor-saved-calls");
     }
-    if capabilities.contains_key("process-aliases") {
+    if capabilities.contains_key(&Capability::PROCESS_ALIASES) {
         runtime_features.push("actor-aliases");
     }
-    if capabilities.contains_key("actor-global") {
+    if capabilities.contains_key(&Capability::ACTOR_GLOBAL) {
         runtime_features.push("actor-global");
     }
-    if capabilities.contains_key("process-timers") {
+    if capabilities.contains_key(&Capability::PROCESS_TIMERS) {
         runtime_features.push("actor-timers");
     }
     if representation.application_start {
         runtime_features.push("actor-application-groups");
     }
-    if representation.application_start || capabilities.contains_key("process-group-leader") {
+    if representation.application_start
+        || capabilities.contains_key(&Capability::PROCESS_GROUP_LEADER)
+    {
         runtime_features.push("actor-group-leader");
     }
-    if capabilities.contains_key("kernel-group-leader") {
+    if capabilities.contains_key(&Capability::KERNEL_GROUP_LEADER) {
         runtime_features.push("actor-kernel-group-leader");
     }
-    if capabilities.contains_key("ets") {
+    if capabilities.contains_key(&Capability::ETS) {
         runtime_features.push("actor-ets");
     }
-    if capabilities.contains_key("send-file") {
+    if capabilities.contains_key(&Capability::SEND_FILE) {
         runtime_features.push("send-file");
     }
     if raw_file && actors {
@@ -2226,7 +2274,7 @@ fn may_inspect_unicode_atom(program: &Program) -> bool {
         .reachability
         .capabilities
         .keys()
-        .any(|name| !matches!(name.as_str(), "stdout" | "stderr"))
+        .any(|name| !matches!(*name, Capability::STDOUT | Capability::STDERR))
         || program.functions.iter().any(|(id, function)| {
             if [id, &function.origin]
                 .into_iter()

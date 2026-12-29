@@ -1,5 +1,6 @@
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypePredicate, TypedExpr};
+use crate::analysis::Capability;
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -281,7 +282,7 @@ impl Analyzer<'_> {
                         let data = if binary {
                             Type::Binary
                         } else {
-                            self.record_capability("typed-list", operation.name());
+                            self.record_capability(Capability::TYPED_LIST, operation.name());
                             self.shapes.list(Some(Type::Integer))
                         };
                         self.shapes.tagged_tuple(vec![Type::ATOM, data], "ok")
@@ -307,9 +308,9 @@ impl Analyzer<'_> {
                 }
             }
         };
-        self.record_capability("raw-file", operation.name());
+        self.record_capability(Capability::RAW_FILE, operation.name());
         if self.target == Target::Actor {
-            self.record_capability("actor-context", operation.name());
+            self.record_capability(Capability::ACTOR_CONTEXT, operation.name());
         }
         let error = self
             .shapes

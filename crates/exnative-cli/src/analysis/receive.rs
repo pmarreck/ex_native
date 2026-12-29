@@ -3,6 +3,7 @@ use super::{
     Analyzer, Clause, Diagnostic, Expr, ExprKind, FunctionId, Implementation, MatchFailure, Node,
     PatternNode, Span, Target, Type, TypedExpr,
 };
+use crate::analysis::Capability;
 
 impl Analyzer<'_> {
     pub(super) fn receive(
@@ -21,7 +22,7 @@ impl Analyzer<'_> {
             if let (true, Some((duration, body))) = (clauses.is_empty(), timeout) {
                 let timeout = Box::new(self.expression(duration, caller, params)?);
                 let after = Box::new(self.expression(body, caller, params)?);
-                self.record_capability("native-wait", "receive after");
+                self.record_capability(Capability::NATIVE_WAIT, "receive after");
                 return Ok((after.ty, ExprKind::NativeWait { timeout, after }));
             }
             return Err(self.actor_error("receive", &expr.span));
@@ -85,7 +86,7 @@ impl Analyzer<'_> {
             };
             let (timeout, after) = after
                 .unwrap_or_else(|| (literal("duration", "infinity"), literal("parked", "nil")));
-            self.record_capability("actor-wait", "receive after");
+            self.record_capability(Capability::ACTOR_WAIT, "receive after");
             return Ok((
                 after.ty,
                 ExprKind::ActorWait {
@@ -95,8 +96,8 @@ impl Analyzer<'_> {
                 },
             ));
         }
-        self.record_capability("actor-context", "receive");
-        self.record_capability("selective-receive", "receive");
+        self.record_capability(Capability::ACTOR_CONTEXT, "receive");
+        self.record_capability(Capability::SELECTIVE_RECEIVE, "receive");
         let select = |analyzer: &mut Self, ty| {
             let subject = TypedExpr {
                 id: format!("{}.incoming", expr.id),
