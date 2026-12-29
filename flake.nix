@@ -8049,12 +8049,13 @@
             ${pkgs.pkgsStatic.qemu-user}/bin/qemu-aarch64 ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkLinuxArm64Fixtures} "$@"
         '';
       };
-      sdkLinuxArm64SystemCheck = pkgs.runCommand "exnative-sdk-linux-arm64-system-check" {
-        nativeBuildInputs = [ pkgs.qemu pkgs.cpio pkgs.gzip ];
+      sdkLinuxArm64Guest = pkgs.runCommand "exnative-sdk-linux-arm64-guest" {
+        nativeBuildInputs = [ pkgs.cpio pkgs.gzip ];
         allowedReferences = [ ];
       } ''
         set -euo pipefail
-        kernel="${(import nixpkgs { system = "aarch64-linux"; }).linuxPackages.kernel}/Image"
+        mkdir "$out"
+        cp "${(import nixpkgs { system = "aarch64-linux"; }).linuxPackages.kernel}/Image" "$out/Image"
         mkdir -p root/{bin,dev,fixtures,home,proc,tmp,work}
         cp -a -- ${sdkLinuxArm64} 'root/portable ARM64 SDK'
         install -m755 ${pkgs.pkgsCross.aarch64-multiplatform.pkgsStatic.busybox}/bin/busybox root/bin/busybox
@@ -8063,15 +8064,29 @@
         done
         install -m755 ${./tests/m1/sdk-arm64-system-init.sh} root/init
         install -m644 ${./tests/m1/sdk-macro.ex} root/fixtures/macro.ex
+        install -m644 ${./tests/m1/sdk-jit.ex} root/fixtures/jit.ex
+        cp ${sdkLinuxArm64Fixtures}/{shared.ex,*.so} root/fixtures/
+        cp -r ${sdkLinuxArm64Fixtures}/lib root/lib
         install -m644 ${./examples/http-loopback.ex} root/fixtures/http.ex
-        (cd root; find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --owner=0:0 --quiet | gzip -1) > guest.cpio.gz
-        timeout 720s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -cpu max -smp 4 -m 4096 \
-          -monitor none -serial stdio -display none -nic none -kernel "$kernel" -initrd guest.cpio.gz \
+        (cd root; find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --owner=0:0 --quiet | gzip -1) > "$out/guest.cpio.gz"
+      '';
+      # Share the offline guest. Require HVF on Apple hardware, never TCG
+      # fallback. The Linux builder explicitly tests emulated execution.
+      linuxArm64SystemCheck = host: accelerator: cpu: host.runCommand "exnative-sdk-linux-arm64-system-check-${accelerator}" {
+        nativeBuildInputs = [ host.qemu host.coreutils ];
+        allowedReferences = [ ];
+        allowSubstitutes = false;
+      } ''
+        guest=${sdkLinuxArm64Guest}
+        timeout 1800s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -accel ${accelerator} -cpu ${cpu} -smp 4 -m 4096 \
+          -monitor none -serial stdio -display none -nic none -kernel "$guest/Image" -initrd "$guest/guest.cpio.gz" \
           -append 'console=ttyAMA0 rdinit=/init panic=1 loglevel=4' > guest.log 2>&1 || { cat guest.log >&2; exit 1; }
         tr -d '\r' < guest.log > "$out"
         cat "$out"
         grep -Fx EXN_ARM64_SYSTEM_PROBE_PASSED "$out"
       '';
+      sdkLinuxArm64SystemCheck = linuxArm64SystemCheck pkgs "tcg" "max";
+      sdkLinuxArm64HardwareCheck = linuxArm64SystemCheck darwin "hvf" "host";
       arm64CompilerProbe = pkgs.runCommand "exnative-linux-arm64-compiler-check" {
         nativeBuildInputs = [ pkgs.binutils pkgs.jq pkgs.qemu-user ];
         LANG = "C.UTF-8";
@@ -11656,6 +11671,7 @@
         sdk-linux-arm64-archive = sdkLinuxArm64Archive;
         sdk-linux-arm64-host-check = sdkLinuxArm64HostCheck;
         sdk-linux-arm64-system-check = sdkLinuxArm64SystemCheck;
+        sdk-linux-arm64-hardware-check = sdkLinuxArm64HardwareCheck;
         sdk-linux-amd64-archive = sdkLinuxAmd64Archive;
         sdk-linux-amd64-gnu-sources = sdkGnu.correspondingSources;
         sdk-linux-arm64-gnu-sources = arm64Gnu.correspondingSources;
@@ -11668,6 +11684,13 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
+        # The push matrix runs on Linux. Both inputs require a physical
+        # Apple ARM64 builder, including hardware acceleration for Linux.
+        arm64SdkExecution = pkgs.runCommand "exnative-arm64-sdk-execution" {} ''
+          grep -Fx 'shared JIT matched' ${macosSdkLinkCheck}/jit.native.txt
+          grep -Fx 'EXN_ARM64_SYSTEM_PROBE_PASSED' ${sdkLinuxArm64HardwareCheck}
+          touch "$out"
+        '';
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stringUnicodeEvidence stringRangeSliceEvidence stringUtf8Evidence;
         inherit unicodeConversionEvidence;

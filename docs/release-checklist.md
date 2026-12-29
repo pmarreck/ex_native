@@ -10,6 +10,19 @@ the remaining unverified row.
 
 ## Build and test
 
+The required `arm64SdkExecution` check uses an Apple ARM64 Nix builder
+for both the native macOS SDK and a Linux guest. The guest runs with
+four virtual CPUs and 4 GiB of memory. QEMU must use Apple's hypervisor.
+The release check also runs the same kernel and root archive in software
+emulation on Linux. Record the results separately.
+
+To run just the hardware tests from the Linux development host, use
+`nix build --no-link -L .#checks.x86_64-linux.arm64SdkExecution`.
+The Linux guest checks the relocated compiler, shared PCRE2 machine code,
+glibc shared-library calls and loopback HTTP. The macOS check builds
+signed applications with the development linker and exercises the
+compact standard library and mimalloc.
+
 - [ ] Run `./test --release` on the release revision. It runs the full
   repository suite and checks that every mandatory compatibility row is
   verified. Once the matrix passes, it runs the full ARM64 Linux guest,

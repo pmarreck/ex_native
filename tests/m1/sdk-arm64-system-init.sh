@@ -24,6 +24,19 @@ exn='/portable ARM64 SDK/bin/exn'
 printf 'café!\n' > run.expected
 diff -u run.expected run.out
 printf 'ARM64 SDK nested application exec matched expected output\n'
+"$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 --release \
+    --warnings-as-errors --workers 4 --out jit
+subject=$(printf '%032768d' 0 | tr 0 a)
+test "${#subject}" = 32768
+./jit "$subject" > jit.out
+printf 'shared JIT matched\n' > jit.expected
+diff -u jit.expected jit.out
+printf 'ARM64 SDK shared PCRE2 machine code matched in the ARM64 Linux guest\n'
+"$exn" build /fixtures/shared.ex --native --dynamic --release --out shared
+./shared '/fixtures/library one.so' '/fixtures/library two.so' > shared.out
+printf '%s\n' library value 31 32 211 33 2.5 24 54 > shared.expected
+diff -u shared.expected shared.out
+printf 'ARM64 SDK glibc shared libraries and callback passed in the ARM64 Linux guest\n'
 "$exn" build /fixtures/http.ex --actor --release --workers 1 --out http
 ./http 0 1 > port &
 server=$!
