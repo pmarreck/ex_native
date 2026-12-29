@@ -19,8 +19,25 @@ done
 ip link set lo up
 cd /work
 exn='/portable ARM64 SDK/bin/exn'
+send_file() {
+    test -s "$1"
+    sha256sum "$1"
+    echo "EXN_BEGIN $1"
+    base64 "$1"
+    echo "EXN_END $1"
+}
 case "${EXN_SDK_CHECK:?}" in
     sdk) /fixtures/tls-loopback ;;
+    capabilities)
+        cp /fixtures/sdk-capabilities.ex .
+        "$exn" build sdk-capabilities.ex --native --release --out probe --print-reachability > graph
+        ./probe missing > missing
+        ./probe present > present
+        for file in graph missing present; do
+            send_file "$file"
+        done
+        echo EXN_CAPABILITIES_LINUX_ARM64
+        exit 0 ;;
     wasi)
         "$exn" build /fixtures/text.ex --native --release --platform wasm32-wasip1 --out text.wasm
         # Return the guest's actual artifact over the offline serial port.
@@ -57,12 +74,13 @@ printf 'café!\n' > run.expected
 diff -u run.expected run.out
 printf 'ARM64 SDK nested application exec matched expected output\n'
 "$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 --release \
-    --warnings-as-errors --workers 4 --out jit
+    --warnings-as-errors --workers 4 --out jit --print-reachability > jit-graph
 subject=$(printf '%032768d' 0 | tr 0 a)
 test "${#subject}" = 32768
 ./jit "$subject" > jit.out
 printf 'shared JIT matched\n' > jit.expected
 diff -u jit.expected jit.out
+send_file jit-graph
 printf 'ARM64 SDK shared PCRE2 machine code matched in the ARM64 Linux guest\n'
 "$exn" build /fixtures/shared.ex --native --dynamic --release --out shared
 ./shared '/fixtures/library one.so' '/fixtures/library two.so' > shared.out

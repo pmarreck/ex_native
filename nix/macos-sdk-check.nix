@@ -87,6 +87,16 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   printf '%s\n' 'café!' | diff -u - "$out/argv.txt"
   development "$exn" run runtime.ex --native --release -- café > "$out/runtime.txt"
   printf '%s\n' true 1.25 | diff -u - "$out/runtime.txt"
+  cp ${../tests/m1/sdk-capabilities.ex} sdk-capabilities.ex
+  mkdir "$out/capabilities"
+  development "$exn" build sdk-capabilities.ex --native --release --out probe \
+    --print-reachability > "$out/capabilities/graph"
+  /usr/bin/codesign --verify --strict probe
+  file -b probe | grep -E 'Mach-O.*arm64'
+  for input in missing present; do
+    clean ./probe "$input" > "$out/capabilities/$input"
+  done
+  echo macos-arm64 > "$out/capabilities/platform"
   for profile in small fast; do
     development "$exn" build runtime.ex --native "--$profile" --out "$profile-app"
     /usr/bin/codesign --verify --strict "$profile-app"
@@ -131,7 +141,8 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
     diff -u "$out/tls.native.txt" "$out/tls.$profile.txt"
   done
   cp -p ${files.jit} jit.ex
-  development "$exn" build jit.ex --actor --entry SdkJit.main/0 --warnings-as-errors --workers 4 --out jit-app
+  development "$exn" build jit.ex --actor --entry SdkJit.main/0 --warnings-as-errors --workers 4 --out jit-app \
+    --print-reachability > "$out/capabilities/jit-graph"
   /usr/bin/codesign --verify --strict jit-app
   printf -v repeated '%032768d' 0
   clean ./jit-app "''${repeated//0/a}" > "$out/jit.native.txt"

@@ -8125,6 +8125,7 @@
         install -m755 ${./tests/m1/sdk-arm64-system-init.sh} root/init
         install -m644 ${./tests/m1/sdk-macro.ex} root/fixtures/macro.ex
         install -m644 ${./tests/m1/sdk-jit.ex} root/fixtures/jit.ex
+        install -m644 ${./tests/m1/sdk-capabilities.ex} root/fixtures/sdk-capabilities.ex
         cp -r ${./tests/tls/startup} root/fixtures/tls-startup
         install -m755 ${linuxArm64TlsLoopback} root/fixtures/tls-loopback
         cp ${sdkLinuxArm64Fixtures}/{text.ex,shared.ex,*.so} root/fixtures/
@@ -8135,7 +8136,7 @@
       # Share the offline guest. Require HVF on Apple hardware, never TCG
       # fallback. The Linux builder explicitly tests emulated execution.
       linuxArm64SystemCheck = host: accelerator: cpu: host.runCommand "exnative-sdk-linux-arm64-system-check-${accelerator}" {
-        outputs = [ "out" "wasm" ];
+        outputs = [ "out" "wasm" "capabilities" ];
         nativeBuildInputs = [ host.qemu host.coreutils host.openssl host.cpio host.gzip ];
         allowedReferences = [ ];
         allowSubstitutes = false;
@@ -8150,10 +8151,19 @@
         chmod u+w initrd.gz
         printf '%s\n' work/ca.pem work/server.pem work/server.key |
           cpio --create --format=newc --owner=0:0 --quiet | gzip -1 >> initrd.gz
-        # Each TLS build starts with a clean offline filesystem and the
-        # same backstop as the original SDK suite. Keep console output in
-        # the build log and publish only the deterministic success markers.
-        for check in sdk release dynamic small fast jit-gnu wasi; do
+        mkdir "$capabilities"
+        receive_file() {
+          local file=$1 log=$2
+          test "$(grep -Fxc "EXN_BEGIN $file" "$log")" = 1
+          test "$(grep -Fxc "EXN_END $file" "$log")" = 1
+          sed -n "/^EXN_BEGIN $file$/,/^EXN_END $file$/p" "$log" |
+            sed '1d;$d' | base64 -d > "$file"
+          sha256sum "$file" | grep -Fxf - "$log"
+          mv "$file" "$capabilities/"
+        }
+        # Each build boots a clean offline filesystem. Keep console noise
+        # in the log and publish deterministic results from the guest.
+        for check in sdk release dynamic small fast jit-gnu wasi capabilities; do
           echo "Running ARM64 $check with ${accelerator}"
           timeout 1800s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -accel ${accelerator} -cpu ${cpu} -smp 4 -m 4096 \
             -monitor none -serial stdio -display none -nic none -kernel "$guest/Image" -initrd initrd.gz \
@@ -8163,10 +8173,17 @@
               exit 1
             }
           tr -d '\r' < "$check.log" > "$check.txt"
-          sed '/^EXN_WASI_BEGIN$/,/^EXN_WASI_END$/d' "$check.txt"
+          sed '/^EXN_WASI_BEGIN$/,/^EXN_WASI_END$/d; /^EXN_BEGIN /,/^EXN_END /d' "$check.txt"
           if test "$check" = sdk; then
             grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' "$check.txt" >> "$out"
             grep -Fx EXN_ARM64_SYSTEM_PROBE_PASSED "$check.txt" >> "$out"
+            receive_file jit-graph "$check.txt"
+          elif test "$check" = capabilities; then
+            test "$(grep -Fxc EXN_CAPABILITIES_LINUX_ARM64 "$check.txt")" = 1
+            for file in graph missing present; do
+              receive_file "$file" "$check.txt"
+            done
+            echo linux-arm64 > "$capabilities/platform"
           elif test "$check" = wasi; then
             test "$(grep -cx EXN_WASI_BEGIN "$check.txt")" = 1
             test "$(grep -cx EXN_WASI_END "$check.txt")" = 1
@@ -11793,7 +11810,12 @@
       checks.${system} = {
         # The push matrix runs on Linux. Both inputs require a physical
         # Apple ARM64 builder, including hardware acceleration for Linux.
-        arm64SdkExecution = pkgs.runCommand "exnative-arm64-sdk-execution" {} ''
+        arm64SdkExecution = pkgs.runCommand "exnative-arm64-sdk-execution" {
+          nativeBuildInputs = [ rust pkgs.jq elixir ];
+          CATALOG = ./crates/exnative-cli/src/analysis/capability/catalog.rs;
+          ERL_FLAGS = "+S 2:2";
+          LANG = "C.UTF-8";
+        } ''
           grep -Fx 'shared JIT matched' ${macosSdkLinkCheck}/jit.native.txt
           grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' ${macosSdkLinkCheck}/tls-loopback.txt
           grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' ${sdkLinuxArm64HardwareCheck}
@@ -11801,7 +11823,15 @@
           grep -Fx EXN_ARM64_GNU_JIT_PASSED ${sdkLinuxArm64HardwareCheck}
           XDG_CACHE_HOME="$PWD/cache" ${pkgs.wasmtime}/bin/wasmtime run ${sdkLinuxArm64HardwareCheck.wasm} café🍊 > result
           printf 'true\n1.25\n' | diff -u - result
-          touch "$out"
+          rustc --edition=2024 --crate-name catalog -D warnings ${./tests/m1/capability-catalog.rs} -o catalog
+          mkdir "$out" reference
+          ./catalog > "$out/names"
+          for input in missing present; do
+            elixir -r ${./tests/m1/sdk-capabilities.ex} -e 'SdkCapabilities.main()' -- "$input" > "reference/$input"
+          done
+          bash ${./tests/m1/check-capability-reports.sh} ${./tests/m1/arm64-capabilities.sh} \
+            "$out/names" reference ${sdkLinuxArm64HardwareCheck.capabilities} ${macosSdkLinkCheck}/capabilities \
+            ${./tests/m1/arm64-coverage-pending.txt} > "$out/sdk-capabilities.tsv"
         '';
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stringUnicodeEvidence stringRangeSliceEvidence stringUtf8Evidence;
