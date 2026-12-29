@@ -21,6 +21,22 @@ cd /work
 exn='/portable ARM64 SDK/bin/exn'
 case "${EXN_SDK_CHECK:?}" in
     sdk) /fixtures/tls-loopback ;;
+    wasi)
+        "$exn" build /fixtures/text.ex --native --release --platform wasm32-wasip1 --out text.wasm
+        # Return the guest's actual artifact over the offline serial port.
+        # Check its digest before running it on the verification host.
+        sha256sum text.wasm
+        gzip -c < text.wasm > text.gz
+        echo EXN_WASI_BEGIN
+        base64 text.gz
+        echo EXN_WASI_END
+        exit 0 ;;
+    jit-gnu)
+        "$exn" build /fixtures/jit.ex --native --dynamic --release --warnings-as-errors \
+            --entry SdkJit.depth/0 --out jit-gnu
+        ./jit-gnu a
+        echo EXN_ARM64_GNU_JIT_PASSED
+        exit 0 ;;
     release|small|fast|dynamic)
         case "$EXN_SDK_CHECK" in
             release) set -- --release --workers 1 ;;

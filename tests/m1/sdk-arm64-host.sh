@@ -178,22 +178,13 @@ inside "$runner" "$exn" build /fixtures/macro.ex --native --small --out 'macro s
 static_elf "$scratch/work/macro small"
 expect $'café!\n' "$runner" './macro small' café
 
-cat >"$scratch/work/text.ex" <<'ELIXIR'
-defmodule PortableArm64Text do
-  def main do
-    [text] = System.argv()
-    IO.puts(Regex.match?(~r/^café/u, text))
-    IO.puts(Float.to_string(1.25))
-  end
-end
-ELIXIR
 printf '%s\n' 'Building and running the fast profile with PCRE2, OTP Ryu and mimalloc'
-inside "$runner" "$exn" build text.ex --native --fast --out text
+inside "$runner" "$exn" build /fixtures/text.ex --native --fast --out text
 static_elf "$scratch/work/text"
 expect $'true\n1.25\n' "$runner" ./text café🍊
 
 printf '%s\n' 'Building WASI offline and comparing it with the ARM64 application'
-inside "$runner" "$exn" build text.ex --native --release --platform wasm32-wasip1 --out text.wasm
+inside "$runner" "$exn" build /fixtures/text.ex --native --release --platform wasm32-wasip1 --out text.wasm
 wasmtime run "$scratch/work/text.wasm" café🍊 > "$scratch/wasi.out"
 printf 'true\n1.25\n' | diff -u - "$scratch/wasi.out"
 if grep -aqF /nix/store/ "$scratch/work/text.wasm"; then fail 'store path in WASI application'; fi
