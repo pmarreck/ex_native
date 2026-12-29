@@ -95,7 +95,8 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         let handle = self.system.tasks.lock().unwrap().tables.create(NewTable {
             identity: reference.value,
             owner: self.pid().process,
-            name: options.named.then_some(name),
+            name,
+            named: options.named,
             kind: options.kind,
             keypos: options.keypos,
             protection: options.protection,
@@ -255,10 +256,10 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         }))
     }
 
-    pub fn table_info(&self, table: TableIdentifier) -> Option<(ActorId, usize, usize)> {
+    pub fn table_info(&self, table: TableIdentifier) -> Option<(ActorId, usize, usize, &'static str)> {
         let handle = table.handle(self.system.identity).ok()?;
         let tasks = self.system.tasks.lock().unwrap();
-        let (owner, size, keypos) = tasks.tables.info(handle)?;
+        let (owner, size, keypos, name) = tasks.tables.info(handle)?;
         Some((
             ActorId {
                 runtime: self.system.identity,
@@ -266,6 +267,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             },
             size,
             keypos,
+            name,
         ))
     }
 }

@@ -334,13 +334,15 @@ fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
         write!(fields, "Some(\"owner\") => {owner}, ").unwrap();
     }
     let missing = rep.shapes.convert("\"undefined\"", Type::ATOM, result);
+    let name = rep.shapes.convert("name", Type::ATOM, result);
+    write!(fields, "Some(\"name\") => {name}, ").unwrap();
     let item = rep.project_operand("_ets_arg1", call.args[1].ty, Type::ATOM);
     let [owner, size, keypos] =
         ["owner", "size", "keypos"].map(|name| unread::or_wildcard(name, &fields));
     format!(
         "match _actor.table_info(table) {{
             None => {missing},
-            Some(({owner}, {size}, {keypos})) => match {item} {{
+            Some(({owner}, {size}, {keypos}, name)) => match {item} {{
                 {fields}
                 _ => return Err(RuntimeError::BifArgument(\"  * 2nd argument: invalid ETS information item\\n\")),
             }},

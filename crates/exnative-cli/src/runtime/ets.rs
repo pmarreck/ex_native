@@ -30,6 +30,7 @@ pub(super) struct Tables<K, V> {
 }
 
 pub(super) struct OwnedTable<K, V> {
+    name: &'static str,
     owner: u64,
     handle: TableHandle,
     protection: Protection,
@@ -40,7 +41,8 @@ pub(super) struct NewTable {
     pub keypos: usize,
     pub identity: u64,
     pub owner: u64,
-    pub name: Option<&'static str>,
+    pub name: &'static str,
+    pub named: bool,
     pub kind: TableKind,
     pub protection: Protection,
 }
@@ -59,7 +61,8 @@ impl<K: Ord, V: PartialEq> Tables<K, V> {
             !self.entries.contains_key(&new.identity),
             "table identity reused"
         );
-        let handle = if let Some(name) = new.name {
+        let handle = if new.named {
+            let name = new.name;
             if self.names.contains_key(name) {
                 return Err(TableError::NameTaken);
             }
@@ -71,6 +74,7 @@ impl<K: Ord, V: PartialEq> Tables<K, V> {
         self.entries.insert(
             new.identity,
             OwnedTable {
+                name: new.name,
                 handle,
                 owner: new.owner,
                 protection: new.protection,
@@ -145,10 +149,10 @@ impl<K: Ord, V: PartialEq> Tables<K, V> {
         identities.into_iter().map(|id| self.detach(id)).collect()
     }
 
-    pub(super) fn info(&self, handle: TableHandle) -> Option<(u64, usize, usize)> {
+    pub(super) fn info(&self, handle: TableHandle) -> Option<(u64, usize, usize, &'static str)> {
         let identity = self.identity(handle).ok()?;
         let table = &self.entries[&identity];
-        Some((table.owner, table.data.len(), table.data.keypos))
+        Some((table.owner, table.data.len(), table.data.keypos, table.name))
     }
 
     fn identity(&self, handle: TableHandle) -> Result<u64, TableError> {
@@ -285,7 +289,8 @@ mod tests {
     fn spec(identity: u64, name: Option<&'static str>, protection: Protection) -> NewTable {
         NewTable {
             identity,
-            name,
+            name: name.unwrap_or("anonymous"),
+            named: name.is_some(),
             owner: 1,
             keypos: 1,
             kind: TableKind::Set,
@@ -305,9 +310,19 @@ mod tests {
         replacement.owner = 2;
         tables.create(replacement).unwrap();
         assert_eq!(tables.remove_owner(1).len(), 1);
-        assert_eq!(tables.info(handle), Some((2, 0, 1)));
+        assert_eq!(tables.info(handle), Some((2, 0, 1, "items")));
         tables.delete(handle, 2).unwrap();
         assert!(tables.owners.is_empty());
+    }
+
+    #[test]
+    fn anonymous_tables_keep_their_name_without_registering_it() {
+        let mut tables = Tables::<u8, u8>::new();
+        let first = tables.create(spec(1, None, Protection::Private)).unwrap();
+        let second = tables.create(spec(2, None, Protection::Private)).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(tables.info(first), Some((1, 0, 1, "anonymous")));
+        assert_eq!(tables.info(TableHandle::Named("anonymous")), None);
     }
 
     #[test]

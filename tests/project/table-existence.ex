@@ -20,6 +20,10 @@ defmodule TableExists do
     :ets.new(:exn_open, [:named_table, :public])
     :ets.insert(:exn_open, {:key, 1})
     reference = :ets.new(:exn_unnamed, [:public])
+    :exn_open = :ets.info(:exn_open, :name)
+    :exn_private = :ets.info(:exn_private, :name)
+    :exn_unnamed = :ets.info(reference, :name)
+    :undefined = :ets.info(:exn_unnamed, :name)
 
     IO.inspect(cache(:exn_open, :key))
     IO.inspect(outcome(fn -> cache(:exn_missing, :key) end))
@@ -30,6 +34,7 @@ defmodule TableExists do
     IO.inspect(exists(:exn_missing))
     IO.inspect(exists(reference))
     :ets.delete(reference)
+    :undefined = :ets.info(reference, :name)
     IO.inspect(exists(reference))
     IO.inspect(outcome(fn -> exists("text") end))
     IO.inspect(outcome(fn -> exists(1) end))

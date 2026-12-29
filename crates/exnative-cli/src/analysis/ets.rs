@@ -199,6 +199,7 @@ impl Analyzer<'_> {
             }
             EtsOperation::Exists => Type::ATOM,
             EtsOperation::Info => match &args[1].kind {
+                ExprKind::Atom(name) if name == "name" => Type::ATOM,
                 ExprKind::Atom(name) if matches!(name.as_str(), "size" | "keypos") => {
                     self.shapes.union([Type::ATOM, Type::Integer])
                 }
@@ -209,7 +210,7 @@ impl Analyzer<'_> {
                 ExprKind::Atom(_) => {
                     return Err(self.reject(
                         "EXN-UNSUPPORTED",
-                        "ETS info supports :size, :keypos and :owner",
+                        "ETS info supports :name, :size, :keypos and :owner",
                         &args[1].span,
                     ));
                 }
