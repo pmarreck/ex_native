@@ -1,4 +1,4 @@
-{ pkgs, rust, elixir, erlang }:
+{ pkgs, rust, elixir, erlang, tlsStartup }:
 let
   cc = pkgs.pkgsMusl.stdenv.cc;
   vendor = pkgs.rustPlatform.importCargoLock {
@@ -40,6 +40,7 @@ in pkgs.runCommand "exnative-tls-policy" {
 } ''
   # Test credentials live only in this builder. No keys in store outputs.
   umask 077
+  test -f ${tlsStartup}
   export ERL_FLAGS="+S 2:2 +SDcpu 1 +SDio 1 +fnu"
   bash ${../tests/tls/certificates.sh}
   ${peers}/listener 13 direct server.pem ip.key localhost mismatched_key

@@ -1,5 +1,6 @@
 { pkgs, rust, allocatorSource }:
-{ src, release ? true, dynamic ? false, wasi ? false, windows ? null, cargoVendor ? null, actorVendor ? null, mathVendor ? null, libcVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
+{ src, release ? true, dynamic ? false, wasi ? false, windows ? null, cargoVendor ? null, actorVendor ? null, tls ? false, mathVendor ? null, libcVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
+assert !tls || actorVendor != null;
 assert smallSysroot == null || release;
 assert fastAllocator == null || (release && smallSysroot == null);
 assert smallAllocatorVendor == null || smallSysroot != null;
@@ -66,7 +67,10 @@ environment.mkDerivation ({
   version = "0.0.0";
   inherit src;
   nativeBuildInputs = [ rust ] ++ pkgs.lib.optional (mathVendor != null && !dynamic) pkgs.stdenv.cc
+    ++ pkgs.lib.optionals tls [ pkgs.cmake pkgs.perl pkgs.stdenv.cc ]
     ++ pkgs.lib.optional (windows != null) windowsTools.cc;
+  CC_x86_64_unknown_linux_musl = if tls && !dynamic then "${pkgs.pkgsMusl.stdenv.cc}/bin/cc" else null;
+  AR_x86_64_unknown_linux_musl = if tls && !dynamic then "${pkgs.pkgsMusl.stdenv.cc}/bin/ar" else null;
   NIX_NO_SELF_RPATH = if dynamic then "1" else null;
   EXN_ACTOR_DEFAULT_WORKERS = actorWorkers;
   outputs = [ "out" "evidence" ];
@@ -108,6 +112,9 @@ environment.mkDerivation ({
     cp src/main.rs "$evidence/main.rs"
     runHook postInstall
   '';
+} // pkgs.lib.optionalAttrs tls {
+  # CMake builds AWS-LC under Cargo. The generated application itself is Rust.
+  dontUseCmakeConfigure = true;
 } // pkgs.lib.optionalAttrs (windows != null) {
   __structuredAttrs = true;
   outputChecks.out.allowedReferences = [ ];

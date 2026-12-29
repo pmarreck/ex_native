@@ -1,5 +1,4 @@
 use super::{ConfigError, Versions, validate_alpn};
-use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::NoServerSessionStorage;
 use rustls::{ServerConfig, ServerConnection};
@@ -20,7 +19,7 @@ impl ServerPolicy {
         alpn: &[Vec<u8>],
     ) -> Result<Self, ConfigError> {
         validate_alpn(alpn)?;
-        let provider = Arc::new(aws_lc_rs::default_provider());
+        let provider = Arc::clone(&super::PROVIDER);
         let mut config = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(versions.supported())
             .map_err(ConfigError::Backend)?

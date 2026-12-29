@@ -13,6 +13,9 @@ pub(in crate::direct) fn public_name(module: &str) -> Option<&str> {
         "Elixir.ExNative.Std.GenServer" => "Elixir.GenServer",
         "Elixir.ExNative.Std.Erlang.GenServer" => "gen_server",
         "Elixir.ExNative.Std.Erlang.RuntimeTools" => "runtime_tools",
+        "Elixir.ExNative.Std.Erlang.Ssl" => "ssl",
+        "Elixir.ExNative.Std.Erlang.SslApp" => "ssl_app",
+        "Elixir.ExNative.Std.Erlang.SslManager" => "ssl_manager",
         "Elixir.ExNative.Std.Erlang.TtbAutostart" => "ttb_autostart",
         "Elixir.ExNative.Std.Erlang.Global" => "global",
         "Elixir.ExNative.Std.FunctionClauseError" => "Elixir.FunctionClauseError",
@@ -92,6 +95,7 @@ pub(in crate::direct) fn provider(module: &str) -> Option<Helper> {
         "Elixir.ExNative.Native.RegistryLockServer" => RegistryLock,
         "logger" | "Elixir.ExNative.Native.LoggerHandlerController" => Logger,
         "runtime_tools" | "ttb_autostart" => RuntimeTools,
+        "ssl" | "ssl_app" | "ssl_manager" | "Elixir.ExNative.Native.TlsOptions" => Ssl,
         "Elixir.Logger" => LoggerApi,
         "Elixir.ExNative.Native.LoggerFilters" | "Elixir.ExNative.Native.LoggerConfig" => {
             LoggerConfig

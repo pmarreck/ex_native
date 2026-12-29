@@ -372,6 +372,7 @@ pub enum Adapter {
     },
     ActorSelf,
     ActorYield,
+    TlsProviderReady,
     ActorGroupLeader {
         kernel: bool,
     },
@@ -1107,6 +1108,7 @@ impl Adapter {
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang", "yield", 0) => Some(Self::ActorYield),
+            ("exnative_bif", "tls_provider_ready", 0) => Some(Self::TlsProviderReady),
             ("erlang", "decode_packet", 3) => Some(Self::DecodePacket),
             ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader { kernel: false }),
             ("exnative_bif", "kernel_group_leader", 0) => {
@@ -2396,6 +2398,7 @@ impl Adapter {
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorYield => "erlang.yield/0",
+            Self::TlsProviderReady => "exnative_bif.tls_provider_ready/0",
             Self::ActorGroupLeader { kernel: false } => "erlang.group_leader/0",
             Self::ActorGroupLeader { kernel: true } => "exnative_bif.kernel_group_leader/0",
             Self::IoInputDevice => "exnative_bif.io_input_device/1",
@@ -2740,7 +2743,7 @@ impl Adapter {
     /// the exhaustive capability grouping so that a new actor adapter is
     /// covered by being grouped there.
     pub fn requires_actor_runtime(self) -> bool {
-        self.capability() == "actor-context"
+        matches!(self.capability(), "actor-context" | "tls")
     }
 
     pub fn capability(self) -> &'static str {
@@ -2864,6 +2867,7 @@ impl Adapter {
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::EtfServe(_) => "etf-worker",
+            Self::TlsProviderReady => "tls",
             Self::Random(_) => "random",
             Self::Extremum { .. } => "comparison",
             Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
@@ -3493,6 +3497,10 @@ impl Program {
         self.reachability.capabilities.contains_key("tcp")
     }
 
+    pub fn uses_tls(&self) -> bool {
+        self.reachability.capabilities.contains_key("tls")
+    }
+
     pub fn uses_udp(&self) -> bool {
         self.reachability.capabilities.contains_key("udp")
     }
@@ -3606,6 +3614,7 @@ impl TypedExpr {
             ExprKind::ActorHibernate { .. }
             | ExprKind::ActorWait { .. }
             | ExprKind::ActorYield
+            | ExprKind::TlsProviderReady
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
             | ExprKind::StandardInput {
@@ -4270,6 +4279,7 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
             | ExprKind::ActorYield
+            | ExprKind::TlsProviderReady
             | ExprKind::ActorGroupLeader { .. }
             | ExprKind::ActorList { .. }
             | ExprKind::ActorMakeRef
@@ -5022,6 +5032,7 @@ pub enum ExprKind {
     },
     ActorSelf,
     ActorYield,
+    TlsProviderReady,
     ActorGroupLeader {
         kernel: bool,
     },
@@ -6331,6 +6342,12 @@ pub fn analyze(
     }
     if program.uses_network() {
         program.reachability.dependencies.push("socket2".to_owned());
+    }
+    if program.uses_tls() {
+        program
+            .reachability
+            .dependencies
+            .push("exnative-tls".to_owned());
     }
     if program.uses_udp() || program.uses_local_calendar() {
         program.reachability.dependencies.push("libc".to_owned());
@@ -12682,6 +12699,17 @@ impl Analyzer<'_> {
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
             Adapter::ActorYield => (self.shapes.atom("true"), ExprKind::ActorYield),
+            Adapter::TlsProviderReady => {
+                let source = &self.stack.last().expect("lowering TLS startup").source;
+                if source.module != "ssl_manager" || !self.definitions[source].native_helper {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        "TLS provider initialization is private to the native SSL manager",
+                        span,
+                    ));
+                }
+                (Type::ATOM, ExprKind::TlsProviderReady)
+            }
             Adapter::ActorGroupLeader { kernel } => {
                 if kernel {
                     self.record_capability("kernel-group-leader", adapter.name());

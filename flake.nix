@@ -250,7 +250,7 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, regexJit ? false, floatText ? false, math ? false, actors ? false, network ? false, libcRuntime ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, regexJit ? false, floatText ? false, math ? false, actors ? false, network ? false, tls ? false, libcRuntime ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs regexJit; erlang = pkgs.beam28Packages.erlang; };
@@ -262,7 +262,7 @@
           allocatorSource = ${allocatorSource};
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
-          inherit release dynamic wasi windows actorWorkers;
+          inherit release dynamic wasi windows actorWorkers tls;
           fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
           smallAllocatorVendor = if smallAllocator then builtins.storePath "${smallAllocatorVendor}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
@@ -273,11 +273,12 @@
           ryu = if !floatText then null else if wasi then cRuntime.buildFloatShort pkgs.pkgsCross.wasi32
             else if dynamic then cRuntime.buildFloatShort pkgs
             else builtins.storePath "${floatShort}";
-          actorVendor = if network then builtins.storePath "${networkVendor}"
+          actorVendor = if tls then builtins.storePath "${tlsVendor}"
+            else if network then builtins.storePath "${networkVendor}"
             else if actors then builtins.storePath "${actorVendor}"
             else null;
           mathVendor = if math then builtins.storePath "${mathVendor}" else null;
-          libcVendor = if libcRuntime && !network then builtins.storePath "${libcVendor}" else null;
+          libcVendor = if libcRuntime && !network && !tls then builtins.storePath "${libcVendor}" else null;
           cArchives = map (archive: builtins.path {
             path = /. + archive;
             name = "exnative-foreign.a";
@@ -308,6 +309,8 @@
         fileset = pkgs.lib.fileset.unions ([
           ./Cargo.toml ./Cargo.lock ./frontend/native_helpers/list_to_string_argument.txt
           ./crates/exnative-cli ./crates/exnative-syntax
+          ./crates/exnative-tls/Cargo.toml ./crates/exnative-tls/Cargo.lock
+          ./crates/exnative-tls/src
           ./crates/exnative-eval ./crates/exnative-expander
         ] ++ (if independent then [
           ./frontend/kernel_conditionals.exs
@@ -9022,6 +9025,9 @@
       networkVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.net.lock;
       };
+      tlsVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-tls/Cargo.lock;
+      };
       networkFixtures = ./tests/networking;
       networkApplications = {
         passive-tcp = applicationTargetWith "actor" networkFixtures "passive-tcp" "NativePassiveTcp.main/0" { actorVendor = networkVendor; };
@@ -9142,7 +9148,14 @@
           cargoVendor = bigintVendor;
         };
       };
-      tlsPolicy = import ./nix/tls-policy.nix { inherit pkgs rust elixir; erlang = beam.erlang; };
+      tlsStartup = import ./nix/tls-startup.nix {
+        inherit pkgs builder bigintVendor tlsVendor independentCompiler independentGeneratedRust elixir;
+        erlang = beam.erlang;
+      };
+      tlsPolicy = import ./nix/tls-policy.nix {
+        inherit pkgs rust elixir tlsStartup;
+        erlang = beam.erlang;
+      };
       actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
         nativeBuildInputs = [ independentCompiler elixir beam.erlang pkgs.jq ];
       } ''

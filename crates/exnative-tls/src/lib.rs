@@ -9,12 +9,33 @@ mod verify;
 
 pub use owner::{Reservation, Socket, SocketOwner, SocketPool};
 use rustls::client::Resumption;
-use rustls::crypto::aws_lc_rs;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, version};
 pub use server::ServerPolicy;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 pub use stream::{TlsStream, UpgradeError};
+
+// The algorithm selection is immutable. Trust roots, credentials and
+// session state remain private to the policy that supplied them.
+static PROVIDER: LazyLock<Arc<CryptoProvider>> =
+    LazyLock::new(|| Arc::new(aws_lc_rs::default_provider()));
+
+/// Fail application startup if either advertised version cannot be
+/// configured or the provider's source of randomness is unavailable.
+pub fn provider_ready() -> bool {
+    PROVIDER.secure_random.fill(&mut [0; 32]).is_ok()
+        && [Versions::Tls12, Versions::Tls13]
+            .into_iter()
+            .all(|version| {
+                ClientConfig::builder_with_provider(Arc::clone(&PROVIDER))
+                    .with_protocol_versions(version.supported())
+                    .is_ok()
+                    && rustls::ServerConfig::builder_with_provider(Arc::clone(&PROVIDER))
+                        .with_protocol_versions(version.supported())
+                        .is_ok()
+            })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Versions {
@@ -100,7 +121,7 @@ impl ClientPolicy {
                 .map_err(|_| ConfigError::InvalidAuthority(index))?;
         }
         validate_alpn(alpn)?;
-        let provider = Arc::new(aws_lc_rs::default_provider());
+        let provider = Arc::clone(&PROVIDER);
         let verifier =
             verify::verified_peer(roots, authorities_info, Arc::clone(&provider), hostnames)?;
         let mut config = ClientConfig::builder_with_provider(provider)

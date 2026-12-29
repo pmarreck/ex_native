@@ -78,6 +78,7 @@ mod system_info;
 mod tail;
 mod tcp;
 mod time_warnings;
+mod tls;
 mod tuple_set;
 mod udp;
 mod unicode_conversion;
@@ -2189,6 +2190,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         PlatformDependencies {
             regex,
             tcp: program.uses_tcp(),
+            tls: program.uses_tls(),
             udp: program.uses_udp(),
             local_calendar,
         },
@@ -2200,6 +2202,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     };
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
+    if program.uses_tls() {
+        tls::write_sources(directory)?;
+    }
     for library in &math_libraries {
         math::write_sources(*library, directory, core_math)?;
     }
@@ -2496,6 +2501,7 @@ fn emit_runtime_template(rust: &mut String, source: &str, fragments: &[(&str, &s
 struct PlatformDependencies {
     regex: bool,
     tcp: bool,
+    tls: bool,
     udp: bool,
     local_calendar: bool,
 }
@@ -2510,6 +2516,7 @@ fn runtime_package(
     PlatformDependencies {
         regex,
         tcp,
+        tls,
         udp,
         local_calendar,
     }: PlatformDependencies,
@@ -2527,13 +2534,24 @@ fn runtime_package(
             BIGINT_DEPENDENCY,
             include_str!("runtime/Cargo.bigint.lock"),
         )),
-        (actors && !network).then_some((
+        (actors && !network && !tls).then_some((
             "tokio",
             TOKIO_DEPENDENCY,
             include_str!("runtime/Cargo.actors.lock"),
         )),
-        network.then_some(("tokio", TOKIO_NET_DEPENDENCY, NETWORK_LOCK)),
-        network.then_some(("socket2", SOCKET2_DEPENDENCY, NETWORK_LOCK)),
+        // The TLS lock includes the complete network runtime, with both
+        // versions of windows-sys fully qualified.
+        (network || tls).then_some((
+            "tokio",
+            TOKIO_NET_DEPENDENCY,
+            if tls { tls::LOCK } else { NETWORK_LOCK },
+        )),
+        network.then_some((
+            "socket2",
+            SOCKET2_DEPENDENCY,
+            if tls { tls::LOCK } else { NETWORK_LOCK },
+        )),
+        tls.then_some(("exnative-tls", tls::DEPENDENCY, tls::LOCK)),
         (udp || local_calendar).then_some((
             "libc",
             LIBC_DEPENDENCY,
@@ -4377,6 +4395,9 @@ fn expression<'a>(
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
         ExprKind::ActorYield => rust.push_str(r#"{ tokio::task::yield_now().await; "true" }"#),
+        ExprKind::TlsProviderReady => {
+            rust.push_str(r#"if exnative_tls::provider_ready() { "true" } else { "false" }"#)
+        }
         ExprKind::ActorGroupLeader { kernel: false } => rust.push_str("_actor.group_leader()"),
         ExprKind::ActorGroupLeader { kernel: true } => {
             rust.push_str("_actor.kernel_group_leader()")

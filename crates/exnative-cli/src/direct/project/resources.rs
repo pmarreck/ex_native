@@ -126,7 +126,12 @@ fn resource(
     };
     let dependencies = atoms_in(deps);
     let modules = atoms_in(names);
-    let callback = (app == "runtime_tools").then(|| (app.to_owned(), Term::list(vec![])));
+    let callback = match app {
+        "runtime_tools" => Some("runtime_tools"),
+        "ssl" => Some("ssl_app"),
+        _ => None,
+    }
+    .map(|module| (module.to_owned(), Term::list(vec![])));
     let mut metadata = metadata(app, version, &dependencies, &[], &[], &callback, &span)?;
     for (key, term) in [
         ("description", charlist(description)),

@@ -8,7 +8,7 @@ names = fn atoms ->
   end)
 end
 
-for app <- [:asn1, :crypto, :eex, :public_key, :runtime_tools, :xmerl] do
+for app <- [:asn1, :crypto, :eex, :public_key, :runtime_tools, :ssl, :xmerl] do
   path = :code.where_is_file(~c"#{app}.app")
   {:ok, [{:application, ^app, fields}]} = :file.consult(path)
   [] = Keyword.drop(fields, [:vsn, :description, :registered, :applications, :modules,
@@ -16,7 +16,11 @@ for app <- [:asn1, :crypto, :eex, :public_key, :runtime_tools, :xmerl] do
   [] = Keyword.get(fields, :optional_applications, [])
   # These fields require native behavior. A change must be reviewed,
   # even if someone regenerates the table during an OTP upgrade.
-  callback = if app == :runtime_tools, do: {:runtime_tools, []}, else: []
+  callback = case app do
+    :runtime_tools -> {:runtime_tools, []}
+    :ssl -> {:ssl_app, []}
+    _ -> []
+  end
   ^callback = Keyword.get(fields, :mod, [])
   defaults = if app == :crypto, do: [fips_mode: false, rand_cache_size: 896], else: []
   ^defaults = Enum.sort(Keyword.get(fields, :env, []))

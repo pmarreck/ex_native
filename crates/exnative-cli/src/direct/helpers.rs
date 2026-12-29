@@ -44,6 +44,7 @@ sources! {
     ServerReport => "gen_server_report",
     Supervisor => "supervisor",
     RuntimeTools => "runtime_tools",
+    Ssl => "ssl",
     Registry => "registry",
     RegistryStartup => "registry_startup",
     RegistryLock => "registry_lock",

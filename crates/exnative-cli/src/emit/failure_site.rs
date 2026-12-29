@@ -306,6 +306,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::ForeignResource
         | ExprKind::ActorSelf
         | ExprKind::ActorYield
+        | ExprKind::TlsProviderReady
         | ExprKind::ActorGroupLeader { .. }
         | ExprKind::ActorIoInputDevice { .. }
         | ExprKind::ActorMakeRef

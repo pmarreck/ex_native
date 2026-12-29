@@ -57,6 +57,15 @@ pub(crate) fn build(
         archives,
     } = options;
     let dynamic = link_target == LinkTarget::Dynamic;
+    if program.uses_tls() && (sdk.is_some() || matches!(link_target, LinkTarget::Cross(_))) {
+        return Err((
+            1,
+            Diagnostic::error(
+                "EXN-TLS",
+                "ExNative does not yet support native :ssl in the SDK or on WASI and Windows targets",
+            ),
+        ));
+    }
     if !dynamic && !program.shared_foreign.is_empty() {
         return Err((
             1,
@@ -251,6 +260,9 @@ pub(crate) fn build(
             "--out-link",
         ])
         .arg(path);
+    if program.uses_tls() {
+        command.args(["--arg", "tls", "true"]);
+    }
     match link_target {
         LinkTarget::Cross(CrossTarget::Wasi) => {
             command.args(["--arg", "wasi", "true"]);

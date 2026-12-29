@@ -817,6 +817,7 @@ impl Proof<'_> {
             }
             ExprKind::ActorSelf
             | ExprKind::ActorYield
+            | ExprKind::TlsProviderReady
             | ExprKind::ActorGroupLeader { .. }
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
