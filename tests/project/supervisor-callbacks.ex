@@ -54,5 +54,8 @@ defmodule InitChecks do
   def run do
     ChildInit.run()
     MixedInit.run()
+    children = [ChildA, {ChildB, IO.inspect(:bound_argument)}]
+    {:ok, {flags, [a, b]}} = Supervisor.init(children, strategy: IO.inspect(:one_for_one))
+    IO.inspect({flags.strategy, a.id, b.id, a.start, b.start})
   end
 end

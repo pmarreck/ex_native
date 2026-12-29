@@ -53,28 +53,31 @@ pub(super) fn ready<'a>(
     };
     let strategy = option("strategy", Type::ATOM, r#""one_for_one""#);
     let shutdown = option("auto_shutdown", Type::ATOM, r#""never""#);
-    let number = |key, default| {
+    let number = |key: &str, value: String, category: &str, positive: bool| {
+        let invalid = repr.shapes.convert("raw", Type::Integer, init.field);
+        // The supervisor accepts nonnegative integers of any width. Values
+        // beyond u64 also exceed OTP's receive timeout limit on shutdown.
+        let narrow = if repr.bigint {
+            "match &raw { Integer::Small(n) => u64::try_from(*n).ok(), Integer::Big(n) if **n > IBig::from(0) => Some(u64::try_from(&**n).unwrap_or(u64::MAX)), _ => None }"
+        } else {
+            "u64::try_from(raw).ok()"
+        };
+        let guard = if !positive { "" } else { " if n > 0" };
+        format!(
+            r#"{{ let raw = {value}; match {narrow} {{ Some(n){guard} => n, _ => return Err(failure("{category}", "invalid_{key}", {invalid})) }} }}"#
+        )
+    };
+    let flag = |key, default| {
         let default = if repr.bigint {
             format!("Integer::Small({default})")
         } else {
             format!("{default}i64")
         };
         let value = option(key, Type::Integer, &default);
-        let invalid = repr.shapes.convert("raw", Type::Integer, init.field);
-        // OTP accepts unbounded counts and seconds. Values above the
-        // native counter range cover every representable count or time.
-        let narrow = if repr.bigint {
-            "match &raw { Integer::Small(n) => u64::try_from(*n).ok(), Integer::Big(n) if **n > IBig::from(0) => Some(u64::try_from(&**n).unwrap_or(u64::MAX)), _ => None }"
-        } else {
-            "u64::try_from(raw).ok()"
-        };
-        let min = u8::from(key == "period");
-        format!(
-            r#"{{ let raw = {value}; match {narrow} {{ Some(n) if n >= {min} => n, _ => return Err(failure("supervisor_data", "invalid_{key}", {invalid})) }} }}"#
-        )
+        number(key, value, "supervisor_data", key == "period")
     };
-    let intensity = number("intensity", 1);
-    let period = number("period", 5);
+    let intensity = flag("intensity", 1);
+    let period = flag("period", 5);
     let reason = repr.shapes.convert(
         "crate::ExnShared::new((kind, crate::ExnShared::new((detail, value))))",
         init.error,
@@ -135,6 +138,20 @@ pub(super) fn ready<'a>(
         }
         let start = read(layout, "child", "start", None, repr);
         let id = read(layout, "child", "id", Some(Type::ATOM), repr);
+        if factories.clone().next().is_some_and(|index| {
+            matches!(
+                plan.children[index].shutdown,
+                crate::analysis::ChildShutdown::FromSpec { .. }
+            )
+        }) {
+            let raw = read(layout, "child", "shutdown", Some(Type::Integer), repr);
+            let value = number("shutdown", raw, "start_spec", false);
+            write!(
+                rust,
+                "let _shutdown = supervisor::Shutdown::Graceful(Some({value})); "
+            )
+            .unwrap();
+        }
         let duplicate = atom("_child_id");
         write!(rust, "let _child_id = {id}; if !ids.insert(_child_id) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ").unwrap();
         let select = factories.len() > 1;

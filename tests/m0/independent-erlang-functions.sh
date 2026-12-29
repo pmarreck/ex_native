@@ -510,6 +510,14 @@ defmodule Folding do
     :ok = :gen_server.stop(server)
     IO.inspect({:released, Process.whereis(:telemetry_handler_table),
       :ets.info(tid, :size), :persistent_term.get(:telemetry, :erased) === :erased})
+    {:ok, supervisor} = :telemetry_sup.start_link()
+    {:telemetry_ets, _, table} = :persistent_term.get(:telemetry)
+    child = Process.whereis(:telemetry_handler_table)
+    IO.inspect({:supervised, Process.whereis(:telemetry_sup) === supervisor,
+      is_pid(child), :ets.info(table, :owner) === child})
+    :ok = Supervisor.stop(supervisor)
+    IO.inspect({:stopped, Process.whereis(:telemetry_sup),
+      Process.whereis(:telemetry_handler_table), :ets.info(table, :size)})
     ref = make_ref()
     expected = {[:alpha, :beta], ref, %{value: 42}, %{tag: :event}}
     sent = :telemetry_test.handle_event([:alpha, :beta], %{value: 42}, %{tag: :event},
@@ -643,6 +651,7 @@ else
   jq -e '.original == {} and .original_macro_expansions == {} and
     .unmeasured_macro_functions == [] and
     (.functions | has("telemetry_ets.list_by_prefix/2") and
+      has("telemetry_sup.start_link/0") and has("telemetry_sup.init/1") and
       has("telemetry_ets.list_for_event/2") and has("telemetry_handler_table.start_link/0") and
       has("telemetry_handler_table.list_for_event/1") and has("telemetry_ets.insert/5") and
       has("telemetry_ets.delete/2") and
@@ -665,6 +674,8 @@ grep -Fx "{:echoed, {:inner, 7}}" "$out/messages"
 grep -Fx '{:left, {:other, 1}}' "$out/messages"
 grep -Fx "{:registered, true, true}" "$out/messages"
 grep -Fx "{:released, nil, :undefined, true}" "$out/messages"
+grep -Fx "{:supervised, true, true, true}" "$out/messages"
+grep -Fx "{:stopped, nil, nil, :undefined}" "$out/messages"
 grep -Fx "{:event_key, true}" "$out/messages"
 grep -Fx "{:handler_table, 3, true}" "$out/messages"
 grep -Fx "{:retrieved, true, true}" "$out/messages"

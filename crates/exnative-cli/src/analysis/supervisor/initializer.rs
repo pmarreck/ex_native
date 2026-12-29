@@ -265,13 +265,38 @@ impl Analyzer<'_> {
             return Err(unsupported());
         }
         let mut policy = std::collections::BTreeMap::new();
+        let mut integer_shutdown = false;
         for (key, ty) in fields {
+            // OTP validates module metadata for release upgrades. It does
+            // not participate in starting, restarting or stopping the child.
+            if key == "modules" {
+                if self.shapes.singleton_atom(*ty) == Some("dynamic")
+                    || self
+                        .shapes
+                        .list_element(*ty)
+                        .is_some_and(|item| item.is_none_or(Type::is_atom))
+                {
+                    continue;
+                }
+                return Err(self.reject(
+                    "EXN-SUPERVISOR",
+                    "child modules must be :dynamic or a list of atoms",
+                    span,
+                ));
+            }
+            if key == "shutdown" && matches!(ty, Type::Integer) {
+                integer_shutdown = true;
+                continue;
+            }
             if key != "start" && key != "id" {
                 let name = self.shapes.singleton_atom(*ty).ok_or_else(unsupported)?;
                 policy.insert(key.as_str(), ExprKind::Atom(name.to_owned()));
             }
         }
-        let policy = self.child_options(policy.iter().map(|(&k, v)| (k, v)).collect(), span)?;
+        let mut policy = self.child_options(policy.iter().map(|(&k, v)| (k, v)).collect(), span)?;
+        if integer_shutdown {
+            policy.1 = super::ChildShutdown::FromSpec { wide: true };
+        }
         let Some(Shape::Tuple(start)) = self
             .shapes
             .get(*fields.get("start").ok_or_else(unsupported)?)
@@ -392,6 +417,17 @@ impl Analyzer<'_> {
         let item = self.shapes.list_element(ty).flatten().unwrap_or(ty);
         if (initializer(id) || self.stack.iter().any(|frame| initializer(&frame.source)))
             && self.shapes.alternatives(&item).iter().all(|&item| {
+                // A list held in a variable still names the callbacks
+                // invoked by Supervisor.init_child. Preserve the receiver
+                // across Enum.map without replaying argument expressions.
+                if self.shapes.singleton_atom(item).is_some() {
+                    return true;
+                }
+                if let Some(Shape::Tuple(fields)) = self.shapes.get(item)
+                    && let [module, _] = fields.as_slice()
+                {
+                    return self.shapes.singleton_atom(*module).is_some();
+                }
                 let Some(Shape::Map(_, Some(fields))) = self.shapes.get(item) else {
                     return false;
                 };
