@@ -307,7 +307,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                     PathBuf::from(name)
                 }
             };
-            build(
+            let report = build(
                 &program,
                 &path,
                 toolchain::BuildOptions {
@@ -320,6 +320,19 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 json,
                 options.preference,
             )?;
+            if options.print_reachability {
+                use std::io::Write;
+                let mut output = std::io::stdout().lock();
+                output
+                    .write_all(&report)
+                    .and_then(|()| writeln!(output))
+                    .map_err(|error| {
+                        build_error(format!(
+                            "built {}, but could not print its reachability report: {error}",
+                            path.display()
+                        ))
+                    })?;
+            }
         }
         Action::Run => {
             #[expect(

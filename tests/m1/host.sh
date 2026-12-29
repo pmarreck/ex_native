@@ -361,6 +361,8 @@ output $'9223372036854775808\n'
 
 cat >map.ex <<'ELIXIR'
 defmodule MapBuild do
+  IO.puts("compiling MapBuild")
+
   def main do
     [argument] = System.argv()
     value = String.to_integer(argument)
@@ -369,7 +371,9 @@ defmodule MapBuild do
   end
 end
 ELIXIR
-run 0 exn build map.ex --entry MapBuild.main/0 --native --small --out 'small map'
+run 0 exn build map.ex --entry MapBuild.main/0 --native --small --out 'small map' --print-reachability
+contains "$stderr" 'compiling MapBuild'
+graph '.entry == "MapBuild.main/0" and (.dependencies | index("dlmalloc") != null)' "$stdout"
 small_map=$(realpath -e 'small map') || fail 'missing map executable'
 standalone "$small_map"
 run 0 "$small_map" 9223372036854775808
@@ -450,6 +454,10 @@ output "$actor_output"
 printf 'retain me' >existing
 run 1 exn "${hello[@]}" --out existing --diagnostics json
 graph '.code == "EXN-BUILD" and (.message | contains("already exists"))' "$stderr"
+run 1 exn "${hello[@]}" --out existing --print-reachability
+[[ ! -s $stdout ]] || fail 'rejected build printed a reachability report'
+run 2 exn check hello.ex --native --print-reachability
+run 2 exn "${hello[@]}" --print-reachability --print-reachability
 [[ $(<existing) == 'retain me' ]] || fail 'build replaced the existing output'
 
 ln -s "$ffi_fixture/libexnative-fixture.a" 'foreign library.a' || fail 'could not link FFI archive'

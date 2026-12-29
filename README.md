@@ -34,7 +34,12 @@ work=$(mktemp -d)
 ./bin/exn run examples/binary-codec.ex --native --small -- roundtrip café
 ```
 
-`exn build` creates an executable. `exn run` builds and runs the program and
+`exn build` creates an executable. Add `--print-reachability` to print the
+generated package's JSON report to stdout after the build succeeds. It lists
+reachable functions, capabilities and dependencies, including those selected
+by the build profile. Redirect stdout to save it alongside the executable.
+
+`exn run` builds and runs the program and
 passes arguments after `--` to `System.argv/0`. Sources can use `.ex`, `.exs`,
 or `.exn`. In `.ex` and `.exs`, top-level statements select the
 entry, followed by a unique public `main/0` when there are no statements.

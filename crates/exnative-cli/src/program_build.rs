@@ -50,7 +50,7 @@ pub(crate) fn build(
     sdk: Option<&toolchain::Toolchain>,
     json: bool,
     preference: runtime_alternatives::Preference,
-) -> Result<(), Failure> {
+) -> Result<Vec<u8>, Failure> {
     let toolchain::BuildOptions {
         profile,
         link_target,
@@ -119,7 +119,9 @@ pub(crate) fn build(
                 .capabilities
                 .contains_key(&Capability::ENUM_MAP_JOIN));
     let core_math = core_math_source(program, sdk)?;
-    emit::package(
+    // The emitter can add profile-specific dependencies. Use the report
+    // that went into this build, and return it only after linking succeeds.
+    let report = emit::package(
         program,
         scratch.path(),
         small_allocator,
@@ -136,7 +138,8 @@ pub(crate) fn build(
             workers,
             archives,
         };
-        return sdk.build(program, scratch, path, parent, options, json);
+        sdk.build(program, scratch, path, parent, options, json)?;
+        return Ok(report);
     }
     let builder = option_env!("EXN_APP_BUILDER")
         .and_then(|path| bundled_path("EXN_APP_BUILDER", Some(path)))
@@ -326,7 +329,7 @@ pub(crate) fn build(
             path.display()
         )));
     }
-    Ok(())
+    Ok(report)
 }
 
 pub(crate) fn static_archive(path: &Path, output: &Path) -> Result<String, Failure> {

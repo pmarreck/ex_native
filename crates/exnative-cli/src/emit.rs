@@ -263,7 +263,7 @@ pub fn package(
     preference: crate::runtime_alternatives::Preference,
     map_order: MapOrder,
     core_math: Option<&Path>,
-) -> io::Result<()> {
+) -> io::Result<Vec<u8>> {
     let indices: BTreeMap<_, _> = program
         .functions
         .keys()
@@ -2257,7 +2257,8 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         math::write_sources(*library, directory, core_math)?;
     }
     fs::write(directory.join("source-map.json"), source_map)?;
-    fs::write(directory.join("reachability.json"), report)
+    fs::write(directory.join("reachability.json"), &report)?;
+    Ok(report)
 }
 
 fn arithmetic_operands(representation: Representation<'_>) -> bool {

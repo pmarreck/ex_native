@@ -11,7 +11,7 @@ pub(crate) const HELP: &str = "ExNative compiles a static subset of Elixir throu
 
 Usage:
   exn check SOURCE [--native|--actor] [--entry Module.function/0]
-  exn build SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--prefer-safe|--prefer-unsafe|--prefer-default] [--out FILE]
+  exn build SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--prefer-safe|--prefer-unsafe|--prefer-default] [--out FILE] [--print-reachability]
   exn run SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--prefer-safe|--prefer-unsafe|--prefer-default] [-- ARGS...]
   exn emit-rust SOURCE [--native|--actor] [--entry Module.function/0] [--prefer-safe|--prefer-unsafe|--prefer-default] --out-dir DIRECTORY
   exn explain-reachability SOURCE [--native|--actor] [--entry Module.function/0]
@@ -35,6 +35,7 @@ Options:
                            used, then the measured default.
   --entry Module.function/0 Override @entry, top-level statements, or public main/0
   --diagnostics human|json   Diagnostic format (default human)
+  --print-reachability      Print the generated reachability JSON after a successful build
   --warnings-as-errors      Fail on project warnings
   --dependency-warnings-as-errors
                             Fail on dependency warnings
@@ -154,6 +155,7 @@ pub(crate) struct Options {
     pub(crate) frontend_frame: Option<PathBuf>,
     pub(crate) entry: Option<FunctionId>,
     pub(crate) output: Option<PathBuf>,
+    pub(crate) print_reachability: bool,
     pub(crate) profile: ApplicationProfile,
     pub(crate) link_target: LinkTarget,
     pub(crate) workers: Option<NonZeroUsize>,
@@ -188,6 +190,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut entry = None;
     let mut target = None;
     let mut output = None;
+    let mut print_reachability = false;
     let mut profile = None;
     let mut link_target = None;
     let mut workers = None;
@@ -228,6 +231,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
                     return Err(invocation("diagnostics must be human or json"));
                 }
                 diagnostics = Some(format);
+            }
+            "--print-reachability" if action == Action::Build && !print_reachability => {
+                print_reachability = true;
             }
             "--out" if action == Action::Build && output.is_none() => {
                 output = Some(read_value()?.into())
@@ -346,6 +352,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Options, Failure> {
         source,
         frontend_frame,
         output,
+        print_reachability,
         profile,
         link_target,
         workers,
