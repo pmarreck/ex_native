@@ -33,23 +33,33 @@ expect_rejection 'expected two platform reports' "$linux"
 expect_rejection 'unexpected platform' "$linux" "$linux"
 expect_rejection 'unexpected platform' "$mac" "$mac"
 mkdir changed
-install -m644 "$linux"/{platform,missing,present,jit-graph} changed/
+install -m644 "$linux"/{platform,missing,present,jit-graph,tls-graph} changed/
 cat "$linux/graph" "$linux/graph" > changed/graph
 expect_rejection 'graphs exactly once' changed "$mac"
 jq '.entry = "Other.main/0"' "$linux/graph" > changed/graph
 expect_rejection 'graphs exactly once' changed "$mac"
-for edit in 'del(.capabilities["mfa-text"])' '.capabilities["module-availability"] = []'; do
+for edit in 'del(.capabilities["mfa-text"])' 'del(.capabilities["typed-list"])'; do
     jq "$edit" "$linux/graph" > changed/graph
     expect_rejection 'missing capability path' changed "$mac"
 done
+jq '.capabilities["module-availability"] = []' "$linux/graph" > changed/graph
+expect_rejection 'invalid capability path from SdkCapabilities.main/0' changed "$mac"
 jq '.capabilities["unknown-name"] = ["x"]' "$linux/graph" > changed/graph
 expect_rejection 'unknown or duplicate capability' changed "$mac"
 cat "$linux/graph" > changed/graph
 jq 'del(.capabilities["regex-jit"])' "$linux/jit-graph" > changed/jit-graph
-expect_rejection 'expected regex-jit' changed "$mac"
+expect_rejection 'missing capability path from SdkJit.main/0: regex-jit' changed "$mac"
 jq '.capabilities["regex-jit-fallback"] = ["x"]' "$linux/jit-graph" > changed/jit-graph
 expect_rejection 'must not fall back' changed "$mac"
 cat "$linux/jit-graph" > changed/jit-graph
+jq 'del(.capabilities["tls"])' "$linux/tls-graph" > changed/tls-graph
+expect_rejection 'missing capability path from Service.main/0: tls' changed "$mac"
+for edit in '.capabilities.tls[0] = "Other.main/0"' '.capabilities.tls[1] = null' \
+            '.capabilities.tls[-1] = "gen-server"' '.capabilities.tls = "tls"'; do
+    jq "$edit" "$linux/tls-graph" > changed/tls-graph
+    expect_rejection 'invalid capability path from Service.main/0' changed "$mac"
+done
+cat "$linux/tls-graph" > changed/tls-graph
 compare_reports changed "$mac" > control.tsv
 : > changed/present
 expect_rejection 'empty output for present' changed "$mac"

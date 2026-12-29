@@ -129,7 +129,8 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
   cp -R ${../tests/tls/startup} tls-startup
   development CC=/unavailable CMAKE=/unavailable "$exn" build tls-startup --actor \
-    --entry Service.main/0 --release --workers 4 --out tls-app
+    --entry Service.main/0 --release --workers 4 --out tls-app \
+    --print-reachability > "$out/capabilities/tls-graph"
   /usr/bin/codesign --verify --strict tls-app
   clean ./tls-app > "$out/tls.native.txt"
   printf '%s\n' 'TLS ready' 'TLS restarted' | diff -u - "$out/tls.native.txt"
@@ -146,7 +147,7 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   /usr/bin/codesign --verify --strict jit-app
   printf -v repeated '%032768d' 0
   clean ./jit-app "''${repeated//0/a}" > "$out/jit.native.txt"
-  printf '%s\n' 'shared JIT matched' | diff -u - "$out/jit.native.txt"
+  printf '%s\n' '[2080, 2080, 2080, 2080]' 'shared JIT matched' | diff -u - "$out/jit.native.txt"
   development "$exn" build jit.ex --actor --entry SdkJit.main/0 --fast --warnings-as-errors --workers 4 --out jit-fast
   /usr/bin/codesign --verify --strict jit-fast
   clean MIMALLOC_VERBOSE=1 ./jit-fast "''${repeated//0/a}" > "$out/jit.fast.txt" 2> allocator.log

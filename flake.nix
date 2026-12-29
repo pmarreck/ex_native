@@ -8196,6 +8196,7 @@
             grep -Fx EXN_ARM64_GNU_JIT_PASSED "$check.txt" >> "$out"
           else
             grep -Fx "EXN_ARM64_TLS_PASSED $check" "$check.txt" >> "$out"
+            if test "$check" = release; then receive_file tls-graph "$check.txt"; fi
           fi
         done
       '';

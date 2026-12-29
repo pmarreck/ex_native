@@ -19,7 +19,7 @@ defmodule SdkCapabilities do
       Stream.resource(
         fn -> 0 end,
         fn n -> {if(flag, do: :missing, else: [n]), n + 1} end,
-        fn _ -> :ok end
+        fn _ -> IO.puts("stream closed") end
       )
 
     try do

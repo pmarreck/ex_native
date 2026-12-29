@@ -104,7 +104,7 @@ expect '' "$exn" build actor.ex --actor --release --workers 2 --out actor
 expect $'worker ready\nhellohello\nworker stopped\n' ./actor
 expect '' "$exn" build jit.ex --actor --entry SdkJit.main/0 --release --workers 4 --warnings-as-errors --out jit
 printf -v repeated '%032768d' 0
-expect $'shared JIT matched\n' ./jit "${repeated//0/a}"
+expect $'[2080, 2080, 2080, 2080]\nshared JIT matched\n' ./jit "${repeated//0/a}"
 expect '' "$exn" build /fixtures/tls-startup --actor --entry Service.main/0 --workers 1 --release --out tls
 expect $'TLS ready\nTLS restarted\n' ./tls
 for profile in small fast; do

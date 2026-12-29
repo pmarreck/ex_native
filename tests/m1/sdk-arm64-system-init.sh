@@ -60,10 +60,12 @@ case "${EXN_SDK_CHECK:?}" in
             small|fast) set -- "--$EXN_SDK_CHECK" --workers 4 ;;
             dynamic) set -- --dynamic --release --workers 4 ;;
         esac
-        "$exn" build /fixtures/tls-startup --actor --entry Service.main/0 "$@" --out tls
+        "$exn" build /fixtures/tls-startup --actor --entry Service.main/0 "$@" --out tls \
+            --print-reachability > tls-graph
         ./tls > tls.out
         printf '%s\n' 'TLS ready' 'TLS restarted' > tls.expected
         diff -u tls.expected tls.out
+        if test "$EXN_SDK_CHECK" = release; then send_file tls-graph; fi
         printf 'EXN_ARM64_TLS_PASSED %s\n' "$EXN_SDK_CHECK"
         exit 0 ;;
     *) exit 1 ;;
@@ -78,7 +80,7 @@ printf 'ARM64 SDK nested application exec matched expected output\n'
 subject=$(printf '%032768d' 0 | tr 0 a)
 test "${#subject}" = 32768
 ./jit "$subject" > jit.out
-printf 'shared JIT matched\n' > jit.expected
+printf '[2080, 2080, 2080, 2080]\nshared JIT matched\n' > jit.expected
 diff -u jit.expected jit.out
 send_file jit-graph
 printf 'ARM64 SDK shared PCRE2 machine code matched in the ARM64 Linux guest\n'

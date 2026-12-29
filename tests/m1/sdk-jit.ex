@@ -11,30 +11,41 @@ defmodule SdkJit do
   def main do
     {pattern, text} = depth()
     parent = self()
+    # Queue a nonmatching message first, independent of worker scheduling.
+    send(parent, {:matched, 0, -1})
 
-    for _ <- 1..4 do
+    for index <- 1..4 do
       spawn_link(fn ->
+        true = self() != parent
         true = ExNative.Regex.match?(pattern, text)
-        churn(64)
-        send(parent, :matched)
+        send(parent, {:matched, index, churn(64, 0)})
       end)
     end
 
-    for _ <- 1..4 do
-      receive do
-        :matched -> :ok
+    sums =
+      for index <- 1..4 do
+        receive do
+          {:matched, ^index, sum} -> sum
+        end
       end
+
+    receive do
+      {:matched, 0, -1} -> :ok
     end
 
+    IO.inspect(sums)
     IO.puts("shared JIT matched")
   end
 
-  defp churn(0), do: :ok
-  defp churn(n) do
+  defp churn(0, sum), do: sum
+  defp churn(n, sum) do
     digits = Integer.to_string(n)
     handle = ExNative.Regex.jit!(Regex.compile!(<<"^", digits::binary, "$">>))
     true = ExNative.Regex.match?(handle, digits)
     false = ExNative.Regex.match?(handle, "0")
-    churn(n - 1)
+    # A pattern and subject made from the same bad digits can agree.
+    expected = n == 64
+    ^expected = ExNative.Regex.match?(handle, "64")
+    churn(n - 1, sum + n)
   end
 end

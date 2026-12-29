@@ -211,7 +211,7 @@ inside "$runner" "$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 \
     --warnings-as-errors --workers 4 --release --out jit
 static_elf "$scratch/work/jit"
 printf -v repeated '%032768d' 0
-expect $'shared JIT matched\n' "$runner" ./jit "${repeated//0/a}"
+expect $'[2080, 2080, 2080, 2080]\nshared JIT matched\n' "$runner" ./jit "${repeated//0/a}"
 
 build_actor
 

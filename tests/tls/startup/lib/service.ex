@@ -1,5 +1,6 @@
 defmodule Service do
   def main do
+    false = is_pid(Process.whereis(:ssl_manager))
     nil = Process.whereis(:ssl_manager)
     {:ok, [:crypto, :asn1, :public_key, :ssl, :tools]} = Application.ensure_all_started(:tools)
     :ok = :ssl.start()

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Compare both paths of SdkCapabilities.main/0 with pinned Elixir.
 # The SDK emitted each graph when it built the tested executable. The SDK
-# tests separately require the JIT depth probe and shared-handle output.
+# tests separately require the JIT depth probe, shared-handle output,
+# TLS startup assertions and five successful manager replacements.
+# Verified means one observed path for the name. The tls path starts the
+# provider. A separate loopback test checks handshakes and data transfer.
 set -euo pipefail
 export LC_ALL=C
 reject() {
@@ -22,36 +25,53 @@ for platform in linux-arm64 macos-arm64; do
         test -s "$report/$input" || reject "empty output for $input"
         diff -u "$reference/$input" "$report/$input" >&2 || reject "different output for $input"
     done
-    jq -ers --rawfile names "$catalog" --rawfile pending "$pending" --arg platform "$platform" '
-        if length != 2 or .[0].entry != "SdkCapabilities.main/0" or .[1].entry != "SdkJit.main/0" then
-            error("expected the capability and JIT graphs exactly once")
-        else . end
-        | .[0].capabilities as $paths
-        | .[1].capabilities as $jit
-        | ($paths + $jit)
-        | ($names | split("\n") | map(select(length > 0))) as $catalog
-        | ["boolean-strict", "mfa-text", "module-availability",
-           "rescue-protocol-undefined-error"] as $tested
-        | if ($catalog | unique) != $catalog or (keys - $catalog) != [] then
+    jq -ern --rawfile names "$catalog" --rawfile pending "$pending" --arg platform "$platform" \
+        --slurpfile plain "$report/graph" --slurpfile jit "$report/jit-graph" --slurpfile tls "$report/tls-graph" '
+        ($names | split("\n") | map(select(length > 0))) as $catalog
+        # Require each path in the executable that exercised it. A path
+        # in another report cannot substitute for the runtime assertion.
+        | def witness($graphs; $entry; $expected):
+          if ($graphs | length) != 1 or $graphs[0].entry != $entry then
+              error("expected graphs exactly once for " + $entry)
+          else $graphs[0].capabilities end
+          | if type != "object" then error("invalid capabilities for " + $entry)
+          elif (keys - $catalog) != [] then
               error("unknown or duplicate capability")
           elif has("regex-jit-fallback") then
               error("ARM64 must not fall back to regex bytecode")
-          elif ($jit["regex-jit"] | type != "array" or .[0] != "SdkJit.main/0") then
-              error("expected regex-jit from SdkJit.main/0")
-          elif ($tested - ($paths | keys)) != [] or
-               any($tested[]; ($paths[.] | type != "array" or length == 0 or .[0] != "SdkCapabilities.main/0")) then
-              error("missing capability path from entry")
-          elif ($catalog - $tested - ["regex-jit","regex-jit-fallback"]) !=
+          elif ($expected - keys) != [] then
+              error("missing capability path from " + $entry + ": " + (($expected - keys) | join(", ")))
+          elif any(to_entries[]; .key as $name | .value |
+               if type != "array" then true else
+                   .[0] != $entry or .[-1] != $name or any(.[]; type != "string" or . == "")
+               end) then
+              error("invalid capability path from " + $entry)
+          else {tested: $expected, reachable: keys} end;
+        [witness($plain; "SdkCapabilities.main/0";
+            ["argv", "boolean-strict", "comparison", "io-inspection", "mfa-text", "module-availability",
+             "pattern-assignment", "rescue-protocol-undefined-error", "resource-consumption", "stdout",
+             "stream-resource", "structured-inspection", "try-rescue", "typed-list", "typed-tuple"]),
+         witness($jit; "SdkJit.main/0";
+            ["actor-context", "actors", "closure", "for-range", "integer-arithmetic", "integer-formatting",
+             "regex", "regex-compile", "regex-jit", "selective-receive"]),
+         witness($tls; "Service.main/0";
+            ["application-env", "application-metadata", "application-start", "supervisor",
+             "tls", "type-predicates"])]
+        | (map(.tested) | add) as $tested
+        | (map(.reachable) | add) as $reachable
+        | if ($catalog | unique) != $catalog or ($tested | unique | length) != ($tested | length) then
+              error("unknown or duplicate capability")
+          elif ($catalog - $tested - ["regex-jit-fallback"]) !=
                ($pending | split("\n") | map(select(length > 0))) then
               error("ARM64 coverage changed: verify new capabilities on both hosts and remove verified names from pending")
           else
               $catalog[] as $name
               | [$platform, $name,
                  (if $name == "regex-jit-fallback" then "forbidden"
-                  elif $name == "regex-jit" or ($tested | index($name)) != null then "verified"
-                  elif has($name) then "reachable"
+                  elif ($tested | index($name)) != null then "verified"
+                  elif ($reachable | index($name)) != null then "reachable"
                   else "unmeasured" end)]
               | @tsv
           end
-    ' "$report/graph" "$report/jit-graph"
+    '
 done
