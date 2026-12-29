@@ -1,4 +1,6 @@
-{ pkgs, rust, rustWithSources, target }:
+{ pkgs, rust, rustWithSources, target, linkerFlags ? [
+  "-Clinker=rust-lld" "-Clinker-flavor=ld.lld" "-Clink-self-contained=yes"
+] }:
 let
   host = pkgs.stdenv.hostPlatform.rust.rustcTarget;
   # Cargo.lock from the pinned Rust source, library/Cargo.lock at
@@ -13,11 +15,16 @@ in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "exnative-small-sysroot";
   inherit (rust) version;
-  nativeBuildInputs = [ rustWithSources pkgs.jq ];
+  nativeBuildInputs = [ rustWithSources pkgs.jq ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.stdenv.cc;
   dontUnpack = true;
   dontFixup = true;
   buildPhase = ''
     runHook preBuild
+    ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+      export DEVELOPER_DIR=${pkgs.apple-sdk}
+      export SDKROOT=${pkgs.apple-sdk.sdkroot}
+      export MACOSX_DEPLOYMENT_TARGET=${pkgs.stdenv.hostPlatform.darwinMinVersion}
+    ''}
     cmp -- ${lockFile} ${rustWithSources}/lib/rustlib/src/rust/library/Cargo.lock || {
       printf '%s\n' 'Refresh nix/rust-std.Cargo.lock from the Rust source pinned by rust-toolchain.toml.' >&2
       exit 1
@@ -45,7 +52,7 @@ pkgs.stdenvNoCC.mkDerivation {
     directory = "${vendor}"
     EOF
     rustflags=(
-      -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes
+      ${pkgs.lib.escapeShellArgs linkerFlags}
       "--remap-path-prefix=${rustWithSources}=/exnative-rust-std"
       "--remap-path-prefix=${vendor}=/exnative-rust-std/vendor"
       "--remap-path-prefix=$PWD=/exnative-rust-std/build"
@@ -84,8 +91,12 @@ pkgs.stdenvNoCC.mkDerivation {
     while IFS= read -r artifact; do
       cp -- "$artifact" "$targetLib/"
     done < artifacts
-    ln -s "${rust}/lib/rustlib/${target}/lib/self-contained" "$targetLib/self-contained"
-    ln -s "${rust}/lib/rustlib/${host}" "$out/lib/rustlib/${host}"
+    ${pkgs.lib.optionalString (!pkgs.stdenv.hostPlatform.isDarwin) ''
+      ln -s "${rust}/lib/rustlib/${target}/lib/self-contained" "$targetLib/self-contained"
+    ''}
+    ${pkgs.lib.optionalString (host != target) ''
+      ln -s "${rust}/lib/rustlib/${host}" "$out/lib/rustlib/${host}"
+    ''}
     runHook postInstall
   '';
 }

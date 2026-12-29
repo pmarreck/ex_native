@@ -1,6 +1,6 @@
 {
   pkgs, compiler, validator, rust, vendor, coreMath, pcre2, ryu, notices, compilerNotices,
-  rustflags, jitPcre2,
+  rustflags, jitPcre2, smallSysroot, fastAllocator,
 }:
 let
   layout = pkgs.writeText "exnative-macos-arm64-toolchain.json" (builtins.toJSON {
@@ -14,6 +14,8 @@ let
       inherit rustflags;
       pcre2 = "pcre2/lib";
       pcre2_jit = "jit-pcre2/lib";
+      small_sysroot = "small-sysroot";
+      fast_allocator = "fast-allocator/lib/libmimalloc.a";
       ryu = "ryu/lib";
     };
   });
@@ -25,6 +27,8 @@ pkgs.runCommand "exnative-sdk-macos-arm64" {
   install -Dm755 ${compiler}/bin/exn "$out/bin/exn"
   install -Dm644 ${layout} "$sdk/toolchain.json"
   cp -pR ${rust} "$sdk/rust"
+  cp -pR ${smallSysroot} "$sdk/small-sysroot"
+  install -Dm644 ${fastAllocator}/lib/libmimalloc.a "$sdk/fast-allocator/lib/libmimalloc.a"
   cp -pRL ${vendor} "$sdk/vendor"
   cp -pR ${coreMath} "$sdk/core-math"
   install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"

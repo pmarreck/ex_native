@@ -7627,6 +7627,20 @@
       };
       macosSdk = import ./nix/sdk-macos-arm64.nix {
         pkgs = darwin;
+        smallSysroot = import ./nix/small-sysroot.nix {
+          pkgs = darwin;
+          target = macosArm64Target;
+          linkerFlags = macosRustFlags;
+          rust = macosRust;
+          rustWithSources = darwin.rust-bin.fromRustupToolchain (rustSpec // {
+            targets = [ macosArm64Target ];
+            components = rustSpec.components ++ [ "rust-src" ];
+          });
+        };
+        fastAllocator = darwin.mimalloc.overrideAttrs (old: {
+          cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" "-DMI_BUILD_SHARED=OFF" "-DMI_BUILD_TESTS=OFF" ];
+          doCheck = false;
+        });
         inherit compilerNotices;
         compiler = macosArm64Compiler;
         validator = macosValidator;

@@ -128,7 +128,7 @@ store unavailable. A development build can publish an output link into the
 Nix store. To copy that application for deployment, copy the executable
 bytes with `cp -L`.
 
-Use `--release` for an optimized build. On supported Linux targets, `--small`
+Use `--release` for an optimized build. On Linux and macOS ARM64, `--small`
 uses a compact Rust standard library. `--fast` optimizes for execution speed
 and uses mimalloc, with a possible increase in executable size.
 Linux applications link musl by default. In the Linux AMD64 and ARM64 SDKs,

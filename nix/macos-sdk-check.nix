@@ -87,6 +87,17 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   printf '%s\n' 'café!' | diff -u - "$out/argv.txt"
   development "$exn" run runtime.ex --native --release -- café > "$out/runtime.txt"
   printf '%s\n' true 1.25 | diff -u - "$out/runtime.txt"
+  for profile in small fast; do
+    development "$exn" build runtime.ex --native "--$profile" --out "$profile-app"
+    /usr/bin/codesign --verify --strict "$profile-app"
+    file -b "$profile-app" | grep -E 'Mach-O.*arm64'
+    if grep -aFq '/nix/store/' "$profile-app"; then
+      printf 'A store path escaped into the %s application\n' "$profile" >&2
+      exit 1
+    fi
+    clean "./$profile-app" café > "$out/$profile.txt"
+    diff -u "$out/runtime.txt" "$out/$profile.txt"
+  done
   /usr/bin/codesign --verify --strict macro-app
   file -b macro-app | grep -E 'Mach-O.*arm64' > "$out/app.format.txt"
   otool -L macro-app | tail -n +2 > "$out/app.dylibs.txt"
@@ -112,6 +123,11 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   printf -v repeated '%032768d' 0
   clean ./jit-app "''${repeated//0/a}" > "$out/jit.native.txt"
   printf '%s\n' 'shared JIT matched' | diff -u - "$out/jit.native.txt"
+  development "$exn" build jit.ex --actor --entry SdkJit.main/0 --fast --warnings-as-errors --workers 4 --out jit-fast
+  /usr/bin/codesign --verify --strict jit-fast
+  clean MIMALLOC_VERBOSE=1 ./jit-fast "''${repeated//0/a}" > "$out/jit.fast.txt" 2> allocator.log
+  diff -u "$out/jit.native.txt" "$out/jit.fast.txt"
+  grep -q 'mimalloc:' allocator.log || { cat allocator.log >&2; exit 1; }
   clean ./udp-app "$size" > "$out/udp.native.txt"
   printf '%s\n' '{:error, :emsgsize}' 'received ok' | diff -u - "$out/udp.native.txt"
   /usr/bin/codesign --verify --strict udp-app
