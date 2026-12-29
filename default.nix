@@ -7,6 +7,11 @@
 { pkgs, tools, browser, compiler }:
 let
   elm = pkgs.elmPackages.elm;
+  # GitHub archive inputs provide the revision but omit its history.
+  # A new pin must supply its own yolo commit count.
+  counts = builtins.fromJSON (builtins.readFile ./nix/compiler-count.json);
+  count = counts.${compiler.rev} or (throw "Missing yolo commit count for ${compiler.rev}");
+  compilerBuild = "r${toString count}-${builtins.substring 0 6 compiler.rev}";
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "exnative-playground";
@@ -28,6 +33,9 @@ pkgs.stdenvNoCC.mkDerivation {
     mkdir -p $out
     cp elm.min.js $out/
     cp -R ${./static}/. $out/
+    substitute ${./index.html.in} "$out/index.html" \
+      --replace-fail '@compilerRevision@' '${compiler.rev}' \
+      --replace-fail '@compilerBuild@' '${compilerBuild}'
     cp -R ${import ./assets.nix { inherit pkgs tools browser compiler; }} $out/assets
     # Bundle WASI with the restartable runner so it works offline after termination.
     (cd "$out" && ${pkgs.esbuild}/bin/esbuild --bundle --minify --outfile=runner.js < ${./runner.js})

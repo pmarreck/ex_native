@@ -12,9 +12,13 @@ export function observeJobs() {
       if (String(url).startsWith('blob:')) counts.runners.push(url);
     }
     postMessage(job, ...rest) {
-      if (typeof job.source === 'string') counts.builds++;
+      if (typeof job.source === 'string') {
+        counts.builds++;
+        counts.runId = job.id;
+      }
       if (job.program instanceof WebAssembly.Module) {
         counts.runs++;
+        counts.runId = job.id;
         if (!programs.has(job.program)) {
           programs.add(job.program);
           counts.modules++;
@@ -58,8 +62,11 @@ export async function liveGreeting(page, run) {
   await measured(page, 'cached');
   const {builds, runs, modules} = await page.evaluate(() => window.jobs);
   assert.deepEqual({builds, runs, modules}, {builds: 1, runs: 5, modules: 1});
+  const previous = await page.locator('[data-run-id]').getAttribute('data-run-id');
+  assert.equal(previous, String(await page.evaluate(() => window.jobs.runId)));
   await arg.press('Control+Enter');
   await page.waitForFunction(() => window.jobs.runs === 6);
+  assert.notEqual(previous, String(await page.evaluate(() => window.jobs.runId)));
   await run('Hello, 雪 & café!');
   await measured(page, 'cached');
   assert.equal(await page.evaluate(() => window.jobs.builds), 1);

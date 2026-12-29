@@ -29,14 +29,26 @@ try {
   page.on('pageerror',err=>errors.push(err.message));
   page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text())});
   page.setDefaultTimeout(25000);
-  const result = page.locator('pre.out');
   const shot = async name => {
     if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,name+'.png'),fullPage:true});
   };
-  const run = async expected=>{
+  const run = async (expected, target = page)=>{
     console.log('Checking',expected.slice(0,45));
-    await page.waitForFunction(value => document.querySelector("pre.out")?.innerText.trim() === value || document.querySelector(".error, [role=alert]"), expected);
-    if (!await result.count()) throw Error(await page.locator('body').innerText());
+    // Elm may still be displaying the previous frame when the runner
+    // receives a new job. Both jobs can print exactly the same text.
+    await target.waitForFunction(value => {
+      if (document.querySelector('[role=alert]')) return true;
+      const jobs = window.jobs;
+      const panel = document.querySelector('[data-run-id]');
+      if (!panel || panel.dataset.runId !== String(jobs.runId) || jobs.checked === jobs.runId) return false;
+      if (panel.querySelector('.error')) return true;
+      const out = document.querySelector("pre.out");
+      if (!out || out.innerText.trim() !== value) return false;
+      jobs.checked = jobs.runId;
+      return true;
+    }, expected);
+    const result = target.locator('pre.out');
+    if (!await result.count()) throw Error(await target.locator('body').innerText());
     assert.equal((await result.innerText()).trim(),expected);
   };
   const transfers = [];
@@ -50,6 +62,16 @@ try {
     await target.waitForSelector('progress',{state:'detached',timeout:120000});
   };
   await boot(page);
+  const lock = JSON.parse(await readFile(new URL('../flake.lock', import.meta.url), 'utf8'));
+  const revision = lock.nodes[lock.nodes[lock.root].inputs.compiler].locked.rev;
+  const counts = JSON.parse(await readFile(new URL('../nix/compiler-count.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(counts), [revision]);
+  assert(Number.isSafeInteger(counts[revision]) && counts[revision] > 0);
+  const metadata = JSON.parse(await page.locator('#frontmatter').textContent());
+  assert.equal(metadata.revision, revision);
+  const sourceLink = page.locator('footer a').first();
+  assert.equal(await sourceLink.getAttribute('href'), 'https://github.com/pmarreck/ex_native/tree/' + revision);
+  assert.equal(await sourceLink.textContent(), 'ExNative r' + counts[revision] + '-' + revision.slice(0,6));
   await run('Hello, Ada!');
   await shot('desktop');
   await measured(page);
@@ -63,7 +85,7 @@ try {
   const cost = page.getByRole('tooltip');
   await page.getByText('Auto-promote integers to bignums',{exact:true}).hover();
   await cost.waitFor();
-  assert.match(await cost.innerText(),/64 bits.*bignums.*887,485-byte Wasm/);
+  assert.match(await cost.innerText(),/64 bits.*bignums.*966,978-byte Wasm/);
   await shot('cost');
   await page.mouse.move(0,0);
   await cost.waitFor({state:'hidden'});
@@ -111,7 +133,7 @@ try {
   await shot('hundred');
   const big = await download('93');
   assert.equal(big.output,'12200160415121876738\n');
-  assert.equal(big.bytes.length,887485);
+  assert.equal(big.bytes.length,966978);
   await compile(raised.replace('@max 100','@max 1000'));
   await run('354224848179261915075');
   fibonacci((await download('1000')).path);
@@ -387,6 +409,7 @@ end`);
   assert.match(await quiet.locator("body").innerText(),/exn build main.ex/);
   const phone = await browser.newPage({viewport:{width:320,height:740},hasTouch:true,isMobile:true});
   phone.on('pageerror',e=>errors.push(e.message));
+  await phone.addInitScript(observeJobs);
   await phone.goto(url+'#fibonacci');
   await phone.waitForSelector('.out');
   await measured(phone);
@@ -395,10 +418,10 @@ end`);
   assert(await phone.evaluate(()=>document.body.scrollWidth<=innerWidth));
   const go = phone.getByRole('button',{name:/Run/});
   await phone.locator('#arg').fill('11');
-  await phone.locator('.out').filter({hasText:'89'}).waitFor();
+  await run('89',phone);
   await measured(phone,'cached');
   await go.tap();
-  await phone.locator('.out').filter({hasText:'89'}).waitFor();
+  await run('89',phone);
   await phone.locator('.samples a').first().tap();
   await phone.locator('.out').filter({hasText:'Hello, Ada!'}).waitFor();
   await phone.close();
@@ -438,7 +461,7 @@ end`);
     await run('Hello, Ada!');
     await page.evaluate(()=>{document.body.style.zoom='200%'});
     await page.getByText(/Reset/).click();
-    await page.waitForSelector('.out');
+    await run('Hello, Ada!');
   }
   assert.deepEqual(errors,[]);
   console.log('Verified examples, Unicode, offline compilation, standalone downloads with new inputs, compiler, backend and runtime errors, recovery, history and layout.');

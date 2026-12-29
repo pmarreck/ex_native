@@ -17,8 +17,8 @@ export function memory(bytes, cases) {
 // Pinned Wasmtime counts. Binary search only when intentionally updating.
 // Check the complete answer and prove that even one unit less traps.
 export function fibonacci(path) {
-  const samples = [[20,75624],[40,125327],[80,224885],[90,249827],[100,418762],
-    [200,1769997],[400,4684285],[800,11520468],[1000,15266027]];
+  const samples = [[0,27271],[1,27623],[2,30112],[20,75701],[40,125704],[80,225862],
+    [90,250954],[100,418569],[200,1755062],[400,4639540],[800,11415975],[1000,15131808]];
   for (const [n, cost] of samples) {
     let a = 0n, b = 1n;
     for (let i = 0; i < n; i++) [a,b] = [b,a+b];

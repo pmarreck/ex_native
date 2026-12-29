@@ -30,7 +30,7 @@ The deployment pins [rust_wasm v3.0.0](https://github.com/oligamiq/rust_wasm/rel
 | --- | ---: | --- |
 | Rust compiler with LLVM and linker | 30,041,729 | gzip |
 | WASI libraries, runtime dependencies and math sources | 28,737,002 | gzip |
-| ExNative | 9,731,670 | Wasm before HTTP compression |
+| ExNative | 13,254,696 | Wasm before HTTP compression |
 
 The progress bar tracks the two Rust archives. Both are verified against the deployment manifest using SHA-256, including on cache hits. Cache storage is optional. The deployment omits the Rust test harness, procedural macro library and reactor startup object. The compiler itself is the upstream optimized binary.
 
@@ -49,7 +49,7 @@ The editor accepts up to 32,768 source characters and 1,024 argument characters.
 
 ## Integers and memory
 
-Try [Fibonacci](https://pmarreck.github.io/ex_native/#fibonacci) with `@max 100` and argument `100`. The answer is `354224848179261915075`. The generated runtime uses checked 64-bit arithmetic with automatic promotion to `ibig` on overflow. Larger numbers can require more time and memory. The same 887,485-byte program handles F(90) and F(100).
+Try [Fibonacci](https://pmarreck.github.io/ex_native/#fibonacci) with `@max 100` and argument `100`. The answer is `354224848179261915075`. The generated runtime uses checked 64-bit arithmetic with automatic promotion to `ibig` on overflow. Larger numbers can require more time and memory. The same 966,978-byte program handles F(90) and F(100).
 
 Programs use the SDK's Rust ownership and reference counting. The old direct emitter's integer and garbage collection settings do not apply. Wasm memory can be reused after a value is released. A fresh program instance starts each run. These measured high-water marks include allocator slack and exclude compilation.
 
@@ -85,6 +85,8 @@ The browser tests compile an argument parser with no trigonometry, sine only, co
 
 ## Build and verify
 
-Use the `gh-pages` branch on Linux AMD64. Run `nix build` for the static site. Deploy the resulting tree as `docs/` on this branch. No user programs are precompiled for delivery. During verification only, the build compiles the examples with the browser toolchain and the SDK and compares their output. It also requires a deliberate Rust type error to produce E0308.
+Use the `gh-pages` branch on Linux AMD64. Run `nix build` for the static site or `nix build .#dist` for a tar archive. Extract the archive into a fresh directory and compare it with `docs/` before replacing the published tree. GitHub Pages serves `docs/` on this branch.
+
+The footer links to the exact ExNative revision in `flake.lock`. When updating the compiler, record its commit count in `nix/compiler-count.json` under the full revision. The build compares generated Rust, reachability reports and diagnostics from that revision's WASI and native compilers. It also requires a deliberate Rust type error to produce E0308. All example programs compile in the browser when you run them.
 
 Run `./test` for the full local gate, including Elm checks, byte comparison of the site, Chromium, offline editing, downloaded programs with new inputs, exact Wasmtime fuel boundaries, memory bounds and independent Elixir comparisons. Set `CHROME` to override pinned Chromium. The historical integer and collector tests use a fixed copy of the previous release in the test environment. No part of that emitter ships with the playground.

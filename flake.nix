@@ -1,7 +1,7 @@
 {
   description = "ExNative browser playground";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
-  inputs.compiler.url = "github:pmarreck/ex_native/d62c3ac92d81f79e0e6585fad6b266b0a3ad7676";
+  inputs.compiler.url = "github:pmarreck/ex_native/f6d68bd6c80cdaf1009f2fe1726d83fff3c3aa47";
   outputs = { self, nixpkgs, compiler }:
     let pkgs = nixpkgs.legacyPackages.x86_64-linux;
         # The released direct emitter is a frozen test fixture only.
@@ -26,6 +26,11 @@
         wasmtime = pkgs.wasmtime;
         oracle = compiler.packages.x86_64-linux.elixir;
         default = import ./default.nix { inherit pkgs browser compiler; tools = compiler.packages.x86_64-linux; };
+        # GitHub Pages serves the files directly, without a Nix installation.
+        dist = pkgs.runCommand "exnative-pages.tar" { allowedReferences = []; } ''
+          tar --sort=name --hard-dereference --mtime=@1 --owner=0 --group=0 --numeric-owner \
+            --mode='u+rwX,go+rX' -cf "$out" -C ${self.packages.x86_64-linux.default} .
+        '';
         assets = import ./assets.nix { inherit pkgs browser compiler; tools = compiler.packages.x86_64-linux; };
         formatter = pkgs.elmPackages.elm-format;
         elm = pkgs.elmPackages.elm;

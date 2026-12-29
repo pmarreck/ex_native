@@ -378,7 +378,7 @@ workspace s =
                                 [ text "▶  Run" ]
                     ]
                 ]
-            , div [ A.class "right" ]
+            , div [ A.class "right", A.attribute "data-run-id" (String.fromInt s.serial) ]
                 [ div [ A.class "bar" ] [ nav [] [ tab Output, tab Rust, tab Analysis ] ]
                 , display s
                 , timings s.phase
@@ -400,7 +400,7 @@ workspace s =
                 [ text "Auto-promote integers to bignums" ]
             , text " · On"
             , span [ A.id "integer-cost", A.attribute "role" "tooltip" ]
-                [ text "Integer arithmetic starts at 64 bits. Overflow promotes to bignums, which can need more time and memory. In the Fibonacci example, F(100) needs a bignum. It uses the same 887,485-byte Wasm as F(90) when you set @max to 100." ]
+                [ text "Integer arithmetic starts at 64 bits. Overflow promotes to bignums, which can need more time and memory. In the Fibonacci example, F(100) needs a bignum. It uses the same 966,978-byte Wasm as F(90) when you set @max to 100." ]
             ]
         , code [ A.class "cmd" ] [ text "exn build main.ex --native --release --platform wasm32-wasip1 --out demo.wasm" ]
         ]
