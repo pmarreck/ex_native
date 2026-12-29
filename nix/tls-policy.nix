@@ -26,7 +26,7 @@ let
     cargo test --frozen
     cargo build --frozen --examples
     mkdir "$out"
-    for peer in peer listener transfer; do
+    for peer in peer listener transfer loopback; do
       cp "$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/debug/examples/$peer" "$out/"
       readelf -d "$out/$peer" > "$TMPDIR/dynamic.txt"
       if grep NEEDED "$TMPDIR/dynamic.txt"; then
@@ -45,6 +45,7 @@ in pkgs.runCommand "exnative-tls-policy" {
   bash ${../tests/tls/certificates.sh}
   ${peers}/listener 13 direct server.pem ip.key localhost mismatched_key
   ${peers}/transfer
+  ${peers}/loopback
   elixir ${../tests/tls/policy.exs} ${peers}
   TEST_TOKIO_TLS=1 elixir ${../tests/tls/policy.exs} ${peers}
   ${peers}/peer ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt

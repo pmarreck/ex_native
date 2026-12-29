@@ -43,6 +43,7 @@ struct Target {
     // Separate archive so ordinary regex programs keep their bytecode-only
     // footprint. Older SDKs have only the interpreter.
     pcre2_jit: Option<PathBuf>,
+    tls: Option<PathBuf>,
     ryu: Option<PathBuf>,
     small_sysroot: Option<PathBuf>,
     fast_allocator: Option<PathBuf>,
@@ -209,13 +210,26 @@ impl Toolchain {
         let cargo_home = directory.join("cargo-home");
         fs::create_dir(&cargo_home).map_err(internal)?;
         let vendor = self.path(&self.layout.vendor)?;
-        fs::write(
-            cargo_home.join("config.toml"),
-            format!(
-                "[source.crates-io]\nreplace-with = \"vendored\"\n[source.vendored]\ndirectory = {}\n",
-                serde_json::to_string(&vendor).map_err(internal)?
-            ),
-        ).map_err(internal)?;
+        let mut config = format!(
+            "[source.crates-io]\nreplace-with = \"vendored\"\n[source.vendored]\ndirectory = {}\n",
+            serde_json::to_string(&vendor).map_err(internal)?
+        );
+        if program.uses_tls() {
+            // Keep these in sync with the verified build script output in
+            // nix/tls-provider.nix. Cargo will skip the C and assembly build.
+            let provider = self.required_path(target.tls.as_deref(), "AWS-LC for native :ssl")?;
+            let lib = provider.join("lib");
+            if !lib.join("libaws_lc_0_48_0_crypto.a").is_file() {
+                return Err(build_error("missing AWS-LC archive for native :ssl"));
+            }
+            config.push_str(&format!(
+                include_str!("tls-links.toml.in"),
+                triple = triple,
+                search = serde_json::to_string(&path_flag("native=", &lib)?).map_err(internal)?,
+                include = serde_json::to_string(&provider.join("include")).map_err(internal)?
+            ));
+        }
+        fs::write(cargo_home.join("config.toml"), config).map_err(internal)?;
         rustflags.push(format!(
             "{}=/exnative-vendor",
             path_flag("--remap-path-prefix=", &vendor)?

@@ -1,7 +1,7 @@
 {
   pkgs, compiler, layout, rust, vendor, coreMath, pcre2, ryu,
   smallSysroot, fastAllocator, notices, compilerNotices, validator,
-  platform, triple,
+  platform, triple, tls, dynamicTls,
   jitPcre2, gnu ? null, dynamicPcre2 ? null, dynamicJitPcre2 ? null, dynamicRyu ? null, wasi ? null,
 }:
 
@@ -15,9 +15,11 @@ pkgs.runCommand "exnative-sdk-${platform}" {
   install -Dm755 ${compiler}/bin/exn "$out/bin/exn"
   install -Dm644 ${layout} "$sdk/toolchain.json"
   cp -R -- ${rust} "$sdk/rust"
+  cp -R -- ${tls} "$sdk/tls"
   chmod -R u+w "$sdk/rust"
   ${pkgs.lib.optionalString (gnu != null) ''
     cp -R -- ${gnu}/. "$sdk/rust"
+    cp -R -- ${dynamicTls} "$sdk/dynamic-tls"
     install -Dm644 ${dynamicPcre2}/lib/libpcre2-8.a "$sdk/dynamic-pcre2/lib/libpcre2-8.a"
     install -Dm644 ${dynamicJitPcre2}/lib/libpcre2-8.a "$sdk/dynamic-jit-pcre2/lib/libpcre2-8.a"
     install -Dm644 ${dynamicRyu}/lib/libexnative_float_short.a "$sdk/dynamic-ryu/lib/libexnative_float_short.a"

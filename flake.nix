@@ -180,7 +180,7 @@
       target = "x86_64-unknown-linux-musl";
       muslRustFlags = [ "-Clinker=rust-lld" "-Clinker-flavor=ld.lld" "-Clink-self-contained=yes" ];
       allocatorSource = ./crates/exnative-cli/src/runtime/mimalloc.rs;
-      builder = import ./nix/application.nix { inherit pkgs rust allocatorSource; };
+      builder = import ./nix/application.nix { inherit pkgs rust allocatorSource tlsLinks; };
       rustSpec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
       rustWithSources = pkgs.rust-bin.fromRustupToolchain (
         rustSpec // { components = rustSpec.components ++ [ "rust-src" ]; }
@@ -257,6 +257,8 @@
         in
         (import ${./nix/application.nix} {
           inherit pkgs;
+          tlsLinks = dynamic: if dynamic then builtins.storePath "${tlsLinks true}"
+            else builtins.storePath "${tlsLinks false}";
           rust = if windows != null then builtins.storePath "${windowsRust}"
             else if wasi then builtins.storePath "${crossRust}" else builtins.storePath "${rust}";
           allocatorSource = ${allocatorSource};
@@ -7648,7 +7650,8 @@
         compiler = macosArm64Compiler;
         validator = macosValidator;
         rust = macosPortableRust;
-        vendor = sdkVendor;
+        vendor = sdkTlsVendor;
+        tls = tlsProvider darwin macosRust macosArm64Target darwin;
         coreMath = coreMathSourceWith darwin;
         pcre2 = macosRegex.out;
         jitPcre2 = ((import ./nix/c-runtime.nix {
@@ -7675,13 +7678,28 @@
       };
       # Only the comparison runs the pinned VM. The preceding build
       # constructs, signs and exercises the native application in isolation.
+      macosTlsLoopback = import ./nix/tls-loopback.nix {
+        pkgs = darwin;
+        rust = macosRust;
+        sdk = macosSdk;
+        target = macosArm64Target;
+        rustflags = macosRustFlags;
+      };
       macosSdkLinkCheck = darwin.runCommand "exnative-macos-sdk-link-comparison" {
+        nativeBuildInputs = [ darwin.openssl ];
         allowSubstitutes = false;
         allowedReferences = [ ];
         __darwinAllowLocalNetworking = true;
       } ''
         mkdir "$out" home temp
         cp -R --no-preserve=mode ${macosSdkLinkPrograms}/. "$out/"
+        (
+          mkdir credentials
+          cd credentials
+          bash ${./tests/tls/certificates.sh}
+          /usr/bin/codesign --verify --strict ${macosTlsLoopback}
+          ${macosTlsLoopback} > "$out/tls-loopback.txt"
+        )
         max_datagram=$(/usr/sbin/sysctl -n net.inet.udp.maxdgram)
         test "$max_datagram" = "$(cat "$out/udp-kernel-limit.txt")"
         cp ${./tests/networking/darwin-udp-limit.ex} udp.ex
@@ -7791,6 +7809,26 @@
         name = "exnative-sdk-vendor";
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
+      tlsLinks = dynamic:
+        let
+          triple = if dynamic then "x86_64-unknown-linux-gnu" else target;
+          provider = tlsProvider pkgs rust triple (if dynamic then pkgs else pkgs.pkgsMusl);
+        in pkgs.writeText "exnative-${triple}-tls-links.toml" (import ./nix/tls-links.nix {
+          inherit triple provider;
+        });
+      sdkTlsVendor = pkgs.symlinkJoin {
+        name = "exnative-tls-sdk-vendor";
+        paths = [ sdkVendor tlsVendor ];
+      };
+      tlsProvider = host: toolchain: triple: runtime: import ./nix/tls-provider.nix {
+        pkgs = host;
+        rust = toolchain;
+        target = triple;
+        cc = runtime.stdenv.cc;
+        vendor = tlsVendor;
+        gnu = if triple == "x86_64-unknown-linux-gnu" then sdkGnu
+          else if triple == "aarch64-unknown-linux-gnu" then arm64Gnu else null;
+      };
       windowsAmd64Sdk = import ./nix/sdk-windows-amd64.nix {
         inherit pkgs compilerNotices elixir;
         compiler = windowsAmd64Compiler;
@@ -7866,10 +7904,14 @@
       '';
       sdkFullLayoutFor = machine: pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
         sdkLayoutContent // {
-          native = sdkLayoutContent.native // { triple = "${machine}-unknown-linux-musl"; };
+          native = sdkLayoutContent.native // {
+            triple = "${machine}-unknown-linux-musl";
+            tls = "tls";
+          };
           wasi = sdkWasiTarget;
           dynamic = {
             triple = "${machine}-unknown-linux-gnu";
+            tls = "dynamic-tls";
             rustflags = [ "-Clinker-flavor=ld.lld" "-Ctarget-feature=-crt-static" ];
             linker = "rust/bin/exn-gnu-linker";
             pcre2 = "dynamic-pcre2/lib";
@@ -7892,7 +7934,9 @@
         dynamicJitPcre2 = (jitRuntime.buildRegexPcre2 pkgs).out;
         jitPcre2 = (jitRuntime.buildRegexPcre2 pkgs.pkgsMusl).out;
         dynamicRyu = dynamicFloatShort;
-        vendor = sdkVendor;
+        vendor = sdkTlsVendor;
+        tls = tlsProvider pkgs rust target pkgs.pkgsMusl;
+        dynamicTls = tlsProvider pkgs rust "x86_64-unknown-linux-gnu" pkgs;
         coreMath = coreMathSource;
         pcre2 = regexPcre2.out;
         ryu = floatShort;
@@ -7913,6 +7957,7 @@
       sdkHostFixtures = pkgs.runCommand "exnative-sdk-host-fixtures" { allowedReferences = [ ]; } ''
         mkdir "$out"
         cp -r ${./tests/project/simple} "$out/project"
+        cp -r ${./tests/tls/startup} "$out/tls-startup"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
         install -m644 ${./tests/m1/sdk-jit.ex} "$out/jit.ex"
         install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
@@ -7938,7 +7983,7 @@
           export EXN_PROGRESS_LIMIT=${./tests/progress-limit.sh} EXN_CLI_HELPERS=${./tests/cli-helpers.sh}
           exec bash ${./tests/m1/sdk-gnu-host.sh} ${sdkLinuxAmd64} \
             ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkGnu.runtimeRoot} \
-            ${./tests/ffi/shared.ex} ${sharedLibraries}
+            ${./tests/ffi/shared.ex} ${sharedLibraries} ${./tests/tls/startup}
         '';
       };
       crossRust = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
@@ -8005,6 +8050,10 @@
         layout = sdkFullLayoutFor "aarch64";
         wasi = sdkWasi;
         gnu = arm64Gnu;
+        tls = tlsProvider pkgs crossRust arm64Target crossMuslArm64;
+        dynamicTls = tlsProvider pkgs (pkgs.rust-bin.fromRustupToolchain (rustSpec // {
+          targets = [ "aarch64-unknown-linux-gnu" ];
+        })) "aarch64-unknown-linux-gnu" crossGnuArm64;
         dynamicPcre2 = (cRuntime.buildRegexPcre2 crossGnuArm64).out;
         dynamicJitPcre2 = (jitRuntime.buildRegexPcre2 crossGnuArm64).out;
         dynamicRyu = cRuntime.buildFloatShort crossGnuArm64;
@@ -8012,7 +8061,7 @@
           inherit pkgs rustSpec;
           hostPackages = crossMuslArm64;
         };
-        vendor = sdkVendor;
+        vendor = sdkTlsVendor;
         coreMath = coreMathSource;
         pcre2 = arm64Pcre2.out;
         jitPcre2 = arm64JitPcre2.out;
@@ -8023,7 +8072,7 @@
           regexPcre2 = arm64Pcre2;
           jitGcc = crossMuslArm64.stdenv.cc.cc;
           fastAllocator = arm64FastAllocator;
-          vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor ];
+          vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor tlsVendor ];
           platformLabel = "Linux ARM64";
           includeGlibc = false;
         };
@@ -8052,6 +8101,13 @@
             ${pkgs.pkgsStatic.qemu-user}/bin/qemu-aarch64 ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkLinuxArm64Fixtures} "$@"
         '';
       };
+      linuxArm64TlsLoopback = import ./nix/tls-loopback.nix {
+        inherit pkgs;
+        rust = crossRust;
+        sdk = sdkLinuxArm64;
+        target = arm64Target;
+        rustflags = muslRustFlags;
+      };
       sdkLinuxArm64Guest = pkgs.runCommand "exnative-sdk-linux-arm64-guest" {
         nativeBuildInputs = [ pkgs.cpio pkgs.gzip ];
         allowedReferences = [ ];
@@ -8068,6 +8124,8 @@
         install -m755 ${./tests/m1/sdk-arm64-system-init.sh} root/init
         install -m644 ${./tests/m1/sdk-macro.ex} root/fixtures/macro.ex
         install -m644 ${./tests/m1/sdk-jit.ex} root/fixtures/jit.ex
+        cp -r ${./tests/tls/startup} root/fixtures/tls-startup
+        install -m755 ${linuxArm64TlsLoopback} root/fixtures/tls-loopback
         cp ${sdkLinuxArm64Fixtures}/{shared.ex,*.so} root/fixtures/
         cp -r ${sdkLinuxArm64Fixtures}/lib root/lib
         install -m644 ${./examples/http-loopback.ex} root/fixtures/http.ex
@@ -8076,17 +8134,40 @@
       # Share the offline guest. Require HVF on Apple hardware, never TCG
       # fallback. The Linux builder explicitly tests emulated execution.
       linuxArm64SystemCheck = host: accelerator: cpu: host.runCommand "exnative-sdk-linux-arm64-system-check-${accelerator}" {
-        nativeBuildInputs = [ host.qemu host.coreutils ];
+        nativeBuildInputs = [ host.qemu host.coreutils host.openssl host.cpio host.gzip ];
         allowedReferences = [ ];
         allowSubstitutes = false;
       } ''
         guest=${sdkLinuxArm64Guest}
-        timeout 1800s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -accel ${accelerator} -cpu ${cpu} -smp 4 -m 4096 \
-          -monitor none -serial stdio -display none -nic none -kernel "$guest/Image" -initrd "$guest/guest.cpio.gz" \
-          -append 'console=ttyAMA0 rdinit=/init panic=1 loglevel=4' > guest.log 2>&1 || { cat guest.log >&2; exit 1; }
-        tr -d '\r' < guest.log > "$out"
-        cat "$out"
-        grep -Fx EXN_ARM64_SYSTEM_PROBE_PASSED "$out"
+        # Append fresh test credentials in the sandbox. The guest image and
+        # store outputs never contain a private key or an expiring certificate.
+        umask 077
+        mkdir work
+        (cd work && bash ${./tests/tls/certificates.sh})
+        cp "$guest/guest.cpio.gz" initrd.gz
+        chmod u+w initrd.gz
+        printf '%s\n' work/ca.pem work/server.pem work/server.key |
+          cpio --create --format=newc --owner=0:0 --quiet | gzip -1 >> initrd.gz
+        # Each TLS build starts with a clean offline filesystem and the
+        # same backstop as the original SDK suite. Keep console output in
+        # the build log and publish only the deterministic success markers.
+        for check in sdk release dynamic small fast; do
+          echo "Running ARM64 $check with ${accelerator}"
+          timeout 1800s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -accel ${accelerator} -cpu ${cpu} -smp 4 -m 4096 \
+            -monitor none -serial stdio -display none -nic none -kernel "$guest/Image" -initrd initrd.gz \
+            -append "console=ttyAMA0 rdinit=/init panic=1 loglevel=4 EXN_SDK_CHECK=$check" > "$check.log" 2>&1 || {
+              cat "$check.log" >&2
+              echo "ARM64 $check requires the ${accelerator} accelerator" >&2
+              exit 1
+            }
+          tr -d '\r' < "$check.log" | tee "$check.txt"
+          if test "$check" = sdk; then
+            grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' "$check.txt" >> "$out"
+            grep -Fx EXN_ARM64_SYSTEM_PROBE_PASSED "$check.txt" >> "$out"
+          else
+            grep -Fx "EXN_ARM64_TLS_PASSED $check" "$check.txt" >> "$out"
+          fi
+        done
       '';
       sdkLinuxArm64SystemCheck = linuxArm64SystemCheck pkgs "tcg" "max";
       sdkLinuxArm64HardwareCheck = linuxArm64SystemCheck darwin "hvf" "host";
@@ -11585,7 +11666,7 @@
       applicationNotices = import ./nix/application-notices.nix {
         inherit pkgs rust elixir regexPcre2 fastAllocator;
         erlang = beam.erlang;
-        vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor ];
+        vendors = [ bigintVendor graphemeVendor mathVendor coreMathVendor smallAllocatorVendor networkVendor tlsVendor ];
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
@@ -11701,6 +11782,8 @@
         # Apple ARM64 builder, including hardware acceleration for Linux.
         arm64SdkExecution = pkgs.runCommand "exnative-arm64-sdk-execution" {} ''
           grep -Fx 'shared JIT matched' ${macosSdkLinkCheck}/jit.native.txt
+          grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' ${macosSdkLinkCheck}/tls-loopback.txt
+          grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' ${sdkLinuxArm64HardwareCheck}
           grep -Fx 'EXN_ARM64_SYSTEM_PROBE_PASSED' ${sdkLinuxArm64HardwareCheck}
           touch "$out"
         '';

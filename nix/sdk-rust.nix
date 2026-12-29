@@ -64,6 +64,7 @@ pkgs.runCommand "exnative-sdk-rust-${platform}" {
   done
   install -m755 ${musl}/lib/libc.so "$out/lib/libc.so"
   install -m644 ${libgcc}/lib/libgcc_s.so.1 "$out/lib/libgcc_s.so.1"
+  ln -s libgcc_s.so.1 "$out/lib/libgcc_s.so"
   mkdir -p "$out/share/exnative-rust/notices"/{musl,libgcc}
   tar -xOz -f ${musl.src} "musl-${musl.version}/COPYRIGHT" > "$out/share/exnative-rust/notices/musl/COPYRIGHT"
   for notice in COPYING3 COPYING.RUNTIME; do

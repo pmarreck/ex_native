@@ -57,12 +57,12 @@ pub(crate) fn build(
         archives,
     } = options;
     let dynamic = link_target == LinkTarget::Dynamic;
-    if program.uses_tls() && (sdk.is_some() || matches!(link_target, LinkTarget::Cross(_))) {
+    if program.uses_tls() && matches!(link_target, LinkTarget::Cross(_)) {
         return Err((
             1,
             Diagnostic::error(
                 "EXN-TLS",
-                "ExNative does not yet support native :ssl in the SDK or on WASI and Windows targets",
+                "ExNative does not yet support native :ssl on WASI and Windows targets",
             ),
         ));
     }

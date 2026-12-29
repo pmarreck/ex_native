@@ -27,6 +27,11 @@ for vendor in "$@"; do
         find -L "$root" -mindepth 1 -maxdepth 1 -type f \( -iname 'license*' -o -iname 'licence*' \
             -o -iname 'copyright*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'unlicense*' \) \
             -printf '%f\0' >"$work/files" || exit
+        # r-efi includes its license text and attributions in AUTHORS.
+        if [[ $name == r-efi-7.2.0 ]]; then
+            grep -Fxq 'AUTHORS-MIT:' "$root/AUTHORS" || die "$name lacks its MIT notice"
+            printf 'AUTHORS\0' >>"$work/files" || exit
+        fi
         if [[ -n $declared ]]; then
             if [[ $declared != /* ]]; then declared=$root/$declared; fi
             actual=$(realpath -e "$declared") || die "$name has a missing license file"

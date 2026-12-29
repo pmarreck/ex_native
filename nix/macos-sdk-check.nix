@@ -117,6 +117,19 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   # This SDK propagates libiconv separately. The clean linker environment supplies it explicitly.
   development_path=${pkgs.lib.makeBinPath [ networkLinker pkgs.stdenv.cc ]}
   development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
+  cp -R ${../tests/tls/startup} tls-startup
+  development CC=/unavailable CMAKE=/unavailable "$exn" build tls-startup --actor \
+    --entry Service.main/0 --release --workers 4 --out tls-app
+  /usr/bin/codesign --verify --strict tls-app
+  clean ./tls-app > "$out/tls.native.txt"
+  printf '%s\n' 'TLS ready' 'TLS restarted' | diff -u - "$out/tls.native.txt"
+  for profile in small fast; do
+    development CC=/unavailable CMAKE=/unavailable "$exn" build tls-startup --actor \
+      --entry Service.main/0 "--$profile" --workers 1 --out "tls-$profile"
+    /usr/bin/codesign --verify --strict "tls-$profile"
+    clean "./tls-$profile" > "$out/tls.$profile.txt"
+    diff -u "$out/tls.native.txt" "$out/tls.$profile.txt"
+  done
   cp -p ${files.jit} jit.ex
   development "$exn" build jit.ex --actor --entry SdkJit.main/0 --warnings-as-errors --workers 4 --out jit-app
   /usr/bin/codesign --verify --strict jit-app

@@ -57,6 +57,14 @@ pkgs.runCommand "exnative-sdk-gnu-linux-${arch}" {
   allowedReferences = [ ];
   passthru = {
     inherit (sources) correspondingSources;
+    # Compile native archives against the same glibc that will link them.
+    headers = pkgs.runCommand "exnative-sdk-gnu-headers-${arch}" {
+      nativeBuildInputs = [ pkgs.dpkg ];
+    } ''
+      dpkg-deb -x ${libcDev} unpacked
+      mv unpacked/usr/include "$out"
+      test -f "$out/${multiarch}/bits/libc-header-start.h"
+    '';
     runtimeRoot = pkgs.runCommand "exnative-sdk-gnu-debian-runtime" {
       allowedReferences = [ ];
       nativeBuildInputs = [ pkgs.dpkg ];

@@ -1,0 +1,5 @@
+[target.{triple}.aws_lc_0_48_0]
+rustc-link-search = [{search}]
+rustc-link-lib = ["static=aws_lc_0_48_0_crypto"]
+rustc-cfg = ["universal", "aws_lc_has_native_private_seed"]
+include = {include}

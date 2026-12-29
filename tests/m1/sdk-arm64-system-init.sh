@@ -19,6 +19,22 @@ done
 ip link set lo up
 cd /work
 exn='/portable ARM64 SDK/bin/exn'
+case "${EXN_SDK_CHECK:?}" in
+    sdk) /fixtures/tls-loopback ;;
+    release|small|fast|dynamic)
+        case "$EXN_SDK_CHECK" in
+            release) set -- --release --workers 1 ;;
+            small|fast) set -- "--$EXN_SDK_CHECK" --workers 4 ;;
+            dynamic) set -- --dynamic --release --workers 4 ;;
+        esac
+        "$exn" build /fixtures/tls-startup --actor --entry Service.main/0 "$@" --out tls
+        ./tls > tls.out
+        printf '%s\n' 'TLS ready' 'TLS restarted' > tls.expected
+        diff -u tls.expected tls.out
+        printf 'EXN_ARM64_TLS_PASSED %s\n' "$EXN_SDK_CHECK"
+        exit 0 ;;
+    *) exit 1 ;;
+esac
 "$exn" --about
 "$exn" run /fixtures/macro.ex --native --release -- café > run.out
 printf 'café!\n' > run.expected
@@ -38,14 +54,11 @@ printf '%s\n' library value 31 32 211 33 2.5 24 54 > shared.expected
 diff -u shared.expected shared.out
 printf 'ARM64 SDK glibc shared libraries and callback passed in the ARM64 Linux guest\n'
 "$exn" build /fixtures/http.ex --actor --release --workers 1 --out http
+mkfifo port
 ./http 0 1 > port &
 server=$!
-for _ in $(seq 1 50); do
-    if test -s port; then break; fi
-    sleep 0.1
-done
-grep -Eq '^[1-9][0-9]{0,4}$' port
 read -r bound_port < port
+printf '%s\n' "$bound_port" | grep -Eq '^[1-9][0-9]{0,4}$'
 printf 'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n' > request
 nc -w 3 127.0.0.1 "$bound_port" < request > response
 printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n' > response.expected

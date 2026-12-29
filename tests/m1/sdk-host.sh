@@ -75,6 +75,14 @@ expect() {
 }
 
 exn='/portable SDK/bin/exn'
+printf '%s\n' 'extern crate proc_macro;' '#[proc_macro]' \
+    'pub fn identity(input: proc_macro::TokenStream) -> proc_macro::TokenStream { input }' \
+    > "$scratch/work/identity.rs" || exit
+expect '' '/portable SDK/lib/exnative/rust/bin/rustc' --crate-type proc-macro identity.rs -o macro.so
+readelf -d "$scratch/work/macro.so" > "$scratch/macro-libs" || exit
+for library in libc.so libgcc_s.so.1; do
+    grep -Fq "Shared library: [$library]" "$scratch/macro-libs" || fail "host macro omitted $library"
+done
 expect '' /bin/sh -c '
     test ! -e /nix && test ! -e /usr/bin &&
     ! command -v elixir && ! command -v erl && ! command -v mix &&
@@ -97,6 +105,12 @@ expect $'worker ready\nhellohello\nworker stopped\n' ./actor
 expect '' "$exn" build jit.ex --actor --entry SdkJit.main/0 --release --workers 4 --warnings-as-errors --out jit
 printf -v repeated '%032768d' 0
 expect $'shared JIT matched\n' ./jit "${repeated//0/a}"
+expect '' "$exn" build /fixtures/tls-startup --actor --entry Service.main/0 --workers 1 --release --out tls
+expect $'TLS ready\nTLS restarted\n' ./tls
+for profile in small fast; do
+    expect '' "$exn" build /fixtures/tls-startup --actor --entry Service.main/0 --workers 4 "--$profile" --out "tls-$profile"
+    expect $'TLS ready\nTLS restarted\n' "./tls-$profile"
+done
 expect '' "$exn" build http.ex --actor --release --workers 1 --out http
 inside ./http 0 0 >"$scratch/http-port" || fail 'SDK TCP application failed'
 grep -Eq '^[1-9][0-9]{0,4}$' "$scratch/http-port" || fail 'SDK TCP application did not report a port'
@@ -130,7 +144,7 @@ inside /fixtures/ffi-oracle >"$scratch/ffi-expected" || exit
 inside ./ffi >"$scratch/ffi-actual" || fail 'static FFI executable failed'
 diff -u "$scratch/ffi-expected" "$scratch/ffi-actual" || fail 'static FFI output differs from C'
 
-for application in 'macro small' actor jit http udp text ffi; do
+for application in 'macro small' actor jit tls tls-small tls-fast http udp text ffi; do
     path="$scratch/work/$application"
     [[ -f $path && ! -L $path && -x $path ]] || fail "expected an executable at $application"
     readelf -l "$path" >"$scratch/program-headers" || exit
