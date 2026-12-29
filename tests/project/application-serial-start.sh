@@ -14,6 +14,11 @@ jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macr
     "$report" >/dev/null || { cat "$report" >&2; die 'incomplete serial application startup provenance'; }
 build_generated actor CARGO_HOME="$work/cargo-actor" \
     CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0
+# The empty list has no callbacks. The nonempty lists still need the
+# callback failure to report the reason and roll back the dependency.
+if grep -F 'warning: unused variable:' "$stderr" >&2; then
+    die 'serial application startup emitted an unused binding'
+fi
 
 pushd "$project" >/dev/null || exit
 run 0 env MIX_BUILD_PATH="$work/beam-mix" mix compile

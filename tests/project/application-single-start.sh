@@ -18,6 +18,9 @@ jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macr
     { cat "$report" >&2; die 'incomplete application startup provenance'; }
 build_generated actor CARGO_HOME="$work/cargo-actor" \
     CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0
+if grep -F 'warning: unused variable:' "$stderr" >&2; then
+    die 'single application startup emitted an unused binding'
+fi
 
 pushd "$project" >/dev/null || exit
 run 0 env MIX_BUILD_PATH="$work/beam-mix" mix compile

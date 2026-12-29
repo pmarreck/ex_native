@@ -101,9 +101,10 @@ pub(super) fn start<'a>(
         ApplicationMode::Transient => "Transient",
         ApplicationMode::Permanent => "Permanent",
     };
-    let (success, missing_dependency) = if let Some(status) = plan.start_status {
+    let (started, success, dependency, missing_dependency) = if let Some(status) = plan.start_status
+    {
         let ready = shapes.convert("\"ok\"", Type::ATOM, result);
-        let success = if let Some(app) = &plan.already_started {
+        let (started, success) = if let Some(app) = &plan.already_started {
             let taken = startup_status(
                 "already_started",
                 &format!("{app:?}"),
@@ -111,12 +112,15 @@ pub(super) fn start<'a>(
                 result,
                 representation,
             );
-            format!("if started.is_empty() {{ {taken} }} else {{ {ready} }}")
+            (
+                "started",
+                format!("if started.is_empty() {{ {taken} }} else {{ {ready} }}"),
+            )
         } else {
-            ready
+            ("_", ready)
         };
         let missing = startup_status("not_started", "dependency", status, result, representation);
-        (success, missing)
+        (started, success, "dependency", missing)
     } else {
         let ready = shapes.convert(
             "crate::ExnShared::new((\"ok\", List::from_values(started.into_iter())))",
@@ -124,7 +128,9 @@ pub(super) fn start<'a>(
             result,
         );
         (
+            "started",
             ready,
+            "_",
             "unreachable!(\"startup resolves all required dependencies\")".into(),
         )
     };
@@ -138,7 +144,12 @@ pub(super) fn start<'a>(
     } else {
         ""
     };
-    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {}, {signals}, {prepare}{controller}).await? {{ Ok(started) => {success}, Err(application::StartFailure::MissingDependency(dependency)) => {missing_dependency}, Err(application::StartFailure::Callback {{ app, error }}) => match app {{ ", plan.concurrent).unwrap();
+    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {}, {signals}, {prepare}{controller}).await? {{ Ok({started}) => {success}, Err(application::StartFailure::MissingDependency({dependency})) => {missing_dependency}, ", plan.concurrent).unwrap();
+    if plan.applications.iter().all(|app| app.callback.is_none()) {
+        rust.push_str("Err(application::StartFailure::Callback { .. }) => unreachable!(\"only callback applications can report startup failure\"), } }");
+        return;
+    }
+    rust.push_str("Err(application::StartFailure::Callback { app, error }) => match app { ");
 
     let Some(Shape::Tuple(failed)) = shapes.get(plan.callback_error) else {
         unreachable!()
