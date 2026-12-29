@@ -10,6 +10,9 @@ defmodule SdkJit do
 
   def main do
     {pattern, text} = depth()
+    unicode = ExNative.Regex.jit!(~r/^é.a+$/iu)
+    true = ExNative.Regex.match?(unicode, <<"É🍊", text::binary>>)
+    false = ExNative.Regex.match?(unicode, <<"E🍊", text::binary>>)
     parent = self()
     # Queue a nonmatching message first, independent of worker scheduling.
     send(parent, {:matched, 0, -1})

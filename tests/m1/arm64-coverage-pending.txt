@@ -32,12 +32,9 @@ binary-slices
 binary-standard-device-output
 binary-starts-with
 binary-titlecase
-bit-construction
 bit-float-construction
 bit-population-count
-bit-segments
 bit-size-type-check
-bit-writer
 bitstring-slices
 boolean-short-circuit
 bounded-random-uniform
@@ -97,7 +94,6 @@ ets-match-spec
 ets-ordered-keys
 ets-pattern
 ets-select-projection
-exception-message
 exit
 explicit-io-device
 file-error-function
@@ -231,15 +227,6 @@ read-file
 recursive-list
 recursive-map-return
 recursive-return-refinement
-regex-captures
-regex-escape
-regex-metadata
-regex-replace
-regex-replace-callback
-regex-run-options
-regex-scan
-regex-split
-regex-version
 registry-lock-identity
 registry-mfa-dispatch
 rescue-argument-error
@@ -256,7 +243,6 @@ rescue-exception-struct
 rescue-function-clause-error
 rescue-key-error
 rescue-match-error
-rescue-regex-compile-error
 rescue-runtime-error
 rescue-system-limit-error
 rescue-try-clause-error
@@ -267,13 +253,11 @@ scalar-inspection
 scoped-c-callback
 send-file
 socket-statistics
-sorted-map-inspection
 source-enumerable-for
 source-enumerable-reduce
 split-binary-pattern
 split-grapheme-pattern
 split-keyword-options
-split-pattern
 split-pattern-list
 split-words
 stable-integer-keysort
@@ -299,7 +283,6 @@ string-splitter
 string-unicode-function
 system-environment-list
 system-find-executable
-system-information
 tail-become
 tail-dispatcher
 tail-dispatcher-result-union

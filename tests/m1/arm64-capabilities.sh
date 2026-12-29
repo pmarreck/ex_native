@@ -48,9 +48,13 @@ for platform in linux-arm64 macos-arm64; do
               error("invalid capability path from " + $entry)
           else {tested: $expected, reachable: keys} end;
         [witness($plain; "SdkCapabilities.main/0";
-            ["argv", "boolean-strict", "comparison", "io-inspection", "mfa-text", "module-availability",
-             "pattern-assignment", "rescue-protocol-undefined-error", "resource-consumption", "stdout",
-             "stream-resource", "structured-inspection", "try-rescue", "typed-list", "typed-tuple"]),
+            ["argv", "bit-construction", "bit-segments", "bit-writer", "boolean-strict", "comparison",
+             "exception-message", "io-inspection", "mfa-text", "module-availability", "pattern-assignment",
+             "regex-captures", "regex-escape", "regex-metadata", "regex-replace", "regex-replace-callback",
+             "regex-run-options", "regex-scan", "regex-split", "regex-version",
+             "rescue-protocol-undefined-error", "rescue-regex-compile-error", "resource-consumption",
+             "sorted-map-inspection", "split-pattern", "stdout", "stream-resource", "structured-inspection",
+             "system-information", "try-rescue", "typed-list", "typed-tuple"]),
          witness($jit; "SdkJit.main/0";
             ["actor-context", "actors", "closure", "for-range", "integer-arithmetic", "integer-formatting",
              "regex", "regex-compile", "regex-jit", "selective-receive"]),
