@@ -7847,11 +7847,12 @@
           ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures} ${elixir}/bin/elixir
         touch "$out"
       '';
-      sdkFullLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
+      sdkFullLayoutFor = machine: pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
         sdkLayoutContent // {
+          native = sdkLayoutContent.native // { triple = "${machine}-unknown-linux-musl"; };
           wasi = sdkWasiTarget;
           dynamic = {
-            triple = "x86_64-unknown-linux-gnu";
+            triple = "${machine}-unknown-linux-gnu";
             rustflags = [ "-Clinker-flavor=ld.lld" "-Ctarget-feature=-crt-static" ];
             linker = "rust/bin/exn-gnu-linker";
             pcre2 = "dynamic-pcre2/lib";
@@ -7866,7 +7867,7 @@
         platform = "linux-amd64";
         triple = target;
         compiler = portableCompiler;
-        layout = sdkFullLayout;
+        layout = sdkFullLayoutFor "x86_64";
         rust = import ./nix/sdk-rust.nix { inherit pkgs rustSpec; };
         gnu = sdkGnu;
         wasi = sdkWasi;
@@ -7948,6 +7949,8 @@
         runner = "${pkgs.qemu-user}/bin/qemu-aarch64";
       };
       crossMuslArm64 = pkgs.pkgsCross.aarch64-multiplatform-musl;
+      crossGnuArm64 = pkgs.pkgsCross.aarch64-multiplatform;
+      arm64Gnu = import ./nix/sdk-gnu.nix { inherit pkgs rustSpec; arch = "arm64"; };
       arm64Pcre2 = cRuntime.buildRegexPcre2 crossMuslArm64;
       # SLJIT emits a call to GCC's instruction-cache flush on AArch64.
       # The self-contained Rust linker does not have libgcc on its path.
@@ -7982,13 +7985,12 @@
         smallSysroot = arm64SmallSysroot;
         fastAllocator = arm64FastAllocator;
         compiler = arm64Compiler;
+        layout = sdkFullLayoutFor "aarch64";
         wasi = sdkWasi;
-        layout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
-          sdkLayoutContent // {
-            native = sdkLayoutContent.native // { triple = arm64Target; };
-            wasi = sdkWasiTarget;
-          }
-        ));
+        gnu = arm64Gnu;
+        dynamicPcre2 = (cRuntime.buildRegexPcre2 crossGnuArm64).out;
+        dynamicJitPcre2 = (jitRuntime.buildRegexPcre2 crossGnuArm64).out;
+        dynamicRyu = cRuntime.buildFloatShort crossGnuArm64;
         rust = import ./nix/sdk-rust.nix {
           inherit pkgs rustSpec;
           hostPackages = crossMuslArm64;
@@ -8015,6 +8017,9 @@
       } ''
         mkdir "$out"
         install -m644 ${./tests/m1/sdk-arm64-macro.ex} "$out/nif-macro.ex"
+        install -m644 ${./tests/ffi/shared.ex} "$out/shared.ex"
+        cp ${sharedLibrariesFor crossGnuArm64.stdenv}/*.so "$out/"
+        cp -r ${arm64Gnu.runtimeRoot}/lib "$out/lib"
         install -m644 ${./tests/m1/sdk-jit.ex} "$out/jit.ex"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
         install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
@@ -11305,14 +11310,23 @@
           install -Dm755 probe.so "$out/probe.so"
         '';
       };
-      sharedLibraries = pkgs.stdenv.mkDerivation {
+      sharedLibraries = sharedLibrariesFor pkgs.stdenv;
+      sharedLibrariesFor = stdenv: stdenv.mkDerivation {
         pname = "exnative-shared-fixtures";
         version = "0";
         dontUnpack = true;
         buildPhase = ''
-          "$CC" -std=c11 -O2 -shared -fPIC -Dbase_increment=20 ${./tests/ffi/shared.c} -o "library one.so"
-          "$CC" -std=c11 -O2 -shared -fPIC -Dbase_increment=200 ${./tests/ffi/shared.c} -o "library two.so"
+          # Keep the source store hash out of the ELF file symbol.
+          cp ${./tests/ffi/shared.c} shared.c
+          "$CC" -std=c11 -O2 -shared -fPIC -Dbase_increment=20 shared.c -o "library one.so"
+          "$CC" -std=c11 -O2 -shared -fPIC -Dbase_increment=200 shared.c -o "library two.so"
         '';
+        # The freestanding fixtures only use integer arithmetic and the
+        # supplied callback. Avoid embedding the cross sysroot in .dynstr.
+        env = pkgs.lib.optionalAttrs stdenv.hostPlatform.isAarch64 {
+          NIX_DONT_SET_RPATH = "1";
+          NIX_CFLAGS_COMPILE = "-nostdlib";
+        };
         installPhase = ''
           mkdir -p "$out"
           cp "library one.so" "library two.so" "$out/"
@@ -11630,6 +11644,7 @@
         sdk-linux-arm64-system-check = sdkLinuxArm64SystemCheck;
         sdk-linux-amd64-archive = sdkLinuxAmd64Archive;
         sdk-linux-amd64-gnu-sources = sdkGnu.correspondingSources;
+        sdk-linux-arm64-gnu-sources = arm64Gnu.correspondingSources;
         sdk-linux-amd64-gnu-host-check = sdkLinuxAmd64GnuHostCheck;
         sdk-linux-amd64-host-check = sdkLinuxAmd64HostCheck;
       };

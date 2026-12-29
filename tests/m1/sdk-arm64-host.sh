@@ -198,6 +198,23 @@ wasmtime run "$scratch/work/text.wasm" café🍊 > "$scratch/wasi.out"
 printf 'true\n1.25\n' | diff -u - "$scratch/wasi.out"
 if grep -aqF /nix/store/ "$scratch/work/text.wasm"; then fail 'store path in WASI application'; fi
 
+printf '%s\n' 'Linking glibc applications against the bundled ARM64 ABI'
+inside "$runner" "$exn" build /fixtures/shared.ex --native --dynamic --release --out shared
+inside "$runner" "$exn" build /fixtures/jit.ex --native --dynamic --release --warnings-as-errors \
+    --entry SdkJit.depth/0 --out jit-gnu
+for app in shared jit-gnu; do
+    readelf -hlWd "$scratch/work/$app" > "$scratch/$app.elf"
+    grep -F 'AArch64' "$scratch/$app.elf"
+    grep -F 'Requesting program interpreter: /lib/ld-linux-aarch64.so.1' "$scratch/$app.elf"
+    grep -F 'Shared library: [libc.so.6]' "$scratch/$app.elf"
+    if grep -E 'RPATH|RUNPATH' "$scratch/$app.elf" || grep -aqF /nix/store/ "$scratch/work/$app"; then
+        fail "host-dependent path in $app"
+    fi
+done
+expect $'library\nvalue\n31\n32\n211\n33\n2.5\n24\n54\n' "$runner" -L /fixtures ./shared \
+    '/fixtures/library one.so' '/fixtures/library two.so'
+expect '' "$runner" -L /fixtures ./jit-gnu a
+
 printf '%s\n' 'Building and running shared PCRE2 machine code'
 inside "$runner" "$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 \
     --warnings-as-errors --workers 4 --release --out jit
