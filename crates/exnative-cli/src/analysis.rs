@@ -4736,7 +4736,7 @@ pub enum BuiltinMessage {
     Assertion(usize),
     #[cfg(feature = "independent")]
     CaughtAssertion,
-    UndefinedFunction([usize; 4]),
+    UndefinedFunction([usize; 4], Type),
     Protocol {
         protocol: usize,
         description: usize,
@@ -5560,7 +5560,7 @@ pub enum ExprKind {
     BadBoolean {
         operation: Box<TypedExpr>,
         value: Box<TypedExpr>,
-        origin: Option<FunctionId>,
+        origin: Option<RaiseOrigin>,
     },
     /// A built-in function's badarg, reported with these argument lines.
     BifArgumentError {
@@ -5575,12 +5575,12 @@ pub enum ExprKind {
     },
     ErlangAtomRaise {
         reason: Box<TypedExpr>,
-        origin: FunctionId,
+        origin: RaiseOrigin,
     },
     ErlangMatchRaise {
         exception: MatchException,
         value: Box<TypedExpr>,
-        origin: Option<FunctionId>,
+        origin: Option<RaiseOrigin>,
     },
     /// erlang:error/1 with a KeyError struct. In actor builds, `origin`
     /// locates the raise for the exit reason's stack.
@@ -9210,10 +9210,11 @@ impl Analyzer<'_> {
                                 Some([class]) if class == "UndefinedFunctionError" => (
                                     {
                                         let nil = self.shapes.atom("nil");
+                                        let arity = self.rescue_arity(&effects, "undef");
                                         self.exception_fields_shape(
                                             class,
                                             [
-                                                ("arity", Type::Integer),
+                                                ("arity", arity),
                                                 ("function", Type::ATOM),
                                                 ("message", nil),
                                                 ("module", Type::ATOM),
@@ -12467,7 +12468,7 @@ impl Analyzer<'_> {
                         Type::ATOM,
                         ExprKind::ErlangAtomRaise {
                             reason: Box::new(reason),
-                            origin: self.stack_origin(),
+                            origin: RaiseOrigin::Call(self.stack_origin()),
                         },
                     ));
                 }
@@ -12502,7 +12503,7 @@ impl Analyzer<'_> {
                         ExprKind::ErlangMatchRaise {
                             exception,
                             value: Box::new(value),
-                            origin: self.source_origin(),
+                            origin: self.source_origin().map(RaiseOrigin::Call),
                         },
                     ));
                 }
@@ -12541,7 +12542,7 @@ impl Analyzer<'_> {
                     ExprKind::BadBoolean {
                         operation: Box::new(operation),
                         value: Box::new(value),
-                        origin: self.source_origin(),
+                        origin: self.source_origin().map(RaiseOrigin::Call),
                     },
                 )
             }

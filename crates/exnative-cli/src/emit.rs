@@ -80,6 +80,7 @@ mod tail;
 mod tcp;
 mod time_warnings;
 mod tls;
+mod traced_atom;
 mod tuple_set;
 mod udp;
 mod unicode_conversion;
@@ -184,6 +185,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
+    traced_atom: bool,
     diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
     /// Whether an error of this program shows a value on lines of its own.
     lays_out_terms: &'a std::cell::Cell<bool>,
@@ -600,6 +602,7 @@ pub fn package(
         .as_ref()
         .is_some_and(|failures| !failures.raised.is_empty() || !failures.library.is_empty());
     let representation = Representation {
+        traced_atom: traced_atom::needed(program),
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         lays_out_terms: &std::cell::Cell::new(false),
         message_inspections: &program.message_inspections,
@@ -2029,7 +2032,18 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         {
             rust.push_str("\npub mod gen_server {\n");
             rust.push_str(include_str!("runtime/gen_server.rs"));
-            rust.push_str(include_str!("runtime/server_client.rs"));
+            emit_runtime_template(
+                &mut rust,
+                include_str!("runtime/server_client.rs"),
+                &[(
+                    "traced server",
+                    if representation.traced_atom {
+                        traced_atom::SERVER
+                    } else {
+                        ""
+                    },
+                )],
+            );
             rust.push_str("\n}\n");
         }
         rust.push_str("\n}\n");
@@ -2376,10 +2390,26 @@ fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
         .concat()
     };
     let (arguments_report, arguments_call) = clause_report::runtime(representation);
+    let traced = |fragment: &'static str| {
+        if representation.traced_atom {
+            fragment
+        } else {
+            ""
+        }
+    };
     emit_runtime_template(
         rust,
         include_str!("runtime/int_error.rs"),
         &[
+            ("traced variant", traced(traced_atom::VARIANT)),
+            ("traced class", traced(traced_atom::CLASS)),
+            ("traced display", traced(traced_atom::DISPLAY)),
+            ("traced reason", traced(traced_atom::REASON)),
+            (
+                "traced helpers",
+                &traced_atom::helpers(representation.traced_atom),
+            ),
+            ("plain atom cases", traced_atom::PLAIN),
             (
                 "arithmetic variant",
                 &retained(
@@ -7712,7 +7742,7 @@ fn expression<'a>(
                     format!("RuntimeError::BadBoolean(_operator, {inspected})")
                 }
             };
-            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::EmptyEnumeration(_) => {
@@ -7786,9 +7816,7 @@ fn expression<'a>(
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
             case::operand(reason, indices, rust, line, mappings, representation);
-            if matches!(origin, Some(crate::analysis::RaiseOrigin::Caught)) {
-                exception::forward_atom_error(rust, reason.ty, representation);
-            }
+
             let retained = representation
                 .exception_member(&reason.ty)
                 .ok()
@@ -7812,19 +7840,36 @@ fn expression<'a>(
         ExprKind::ErlangAtomRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
             case::operand(reason, indices, rust, line, mappings, representation);
-            let module = origin
-                .module
-                .strip_prefix("Elixir.")
-                .unwrap_or(&origin.module);
-            let name = &origin.name;
-            let arity = origin.arity;
-            let formatted = format!("{module}.{name}/{arity}");
-            let error = format!(
-                "RuntimeError::ErlangAtom {{ reason: _reason, function: &FunctionClauseInfo {{ module: {:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }} }}",
-                origin.module
-            );
-            let error = sourced_error(error, Some(origin), &expr.span, representation);
-            write!(rust, "; return Err({error}); }}").unwrap();
+            if matches!(origin, crate::analysis::RaiseOrigin::Caught) {
+                exception::forward_atom_error(rust, reason.ty, representation);
+            }
+            let error = if let crate::analysis::RaiseOrigin::Call(origin) = origin {
+                let module = origin
+                    .module
+                    .strip_prefix("Elixir.")
+                    .unwrap_or(&origin.module);
+                let name = &origin.name;
+                let arity = origin.arity;
+                let formatted = format!("{module}.{name}/{arity}");
+                format!(
+                    "RuntimeError::ErlangAtom {{ reason: _reason, function: &FunctionClauseInfo {{ module: {:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }} }}",
+                    origin.module
+                )
+            } else {
+                "RuntimeError::TracedAtom { reason: _reason, identity: None }".to_owned()
+            };
+            let error = source_stack::raised(error, Some(origin), &expr.span, representation);
+            if !matches!(origin, crate::analysis::RaiseOrigin::Call(_))
+                && ["undef", "function_clause"]
+                    .iter()
+                    .any(|atom| representation.shapes.can_be_atom(reason.ty, atom))
+            {
+                write!(rust, "; let mut raised = {error}; ").unwrap();
+                source_stack::trace_identity(rust, representation);
+                rust.push_str("return Err(raised); }");
+            } else {
+                write!(rust, "; return Err({error}); }}").unwrap();
+            }
         }
         ExprKind::ErlangMatchRaise {
             exception,
@@ -7838,7 +7883,7 @@ fn expression<'a>(
                 MatchException::BadArity => erlang_error::bad_arity(value.ty, representation),
                 _ => match_term_error(*exception, "&_term", value.ty, value.ty, representation),
             };
-            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            let error = source_stack::raised(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::Cond(clauses) => {
@@ -9646,12 +9691,18 @@ fn expression<'a>(
                             enumerable_error_fields(representation)
                         }
                         RescueMessage::UndefinedFunction => {
-                            rust.push_str("{ let Some((_module, _name, _arity)) = _try_error.undefined_function_info() else { return Err(_try_error); }; ");
-                            if representation.bigint {
-                                "Integer::Small(_arity), _name, \"nil\", _module, \"nil\""
+                            let fallback = if representation.traced_atom {
+                                r#".or_else(|| _try_error.traced_identity("undef"))"#
                             } else {
-                                "_arity, _name, \"nil\", _module, \"nil\""
-                            }
+                                ""
+                            };
+                            write!(rust,"{{ let Some((_module, _name, _arity)) = _try_error.undefined_function_info().map(|(m,f,a)| (m,f,Some(a))){fallback} else {{ return Err(_try_error); }}; ").unwrap();
+                            let arity = exception::rescue_arity(
+                                binding.mixed_native.unwrap_or(binding.ty),
+                                representation,
+                            );
+                            write!(rust, "let _arity = {arity}; ").unwrap();
+                            "_arity, _name, \"nil\", _module, \"nil\""
                         }
                         RescueMessage::BadArity {
                             term,
@@ -10042,11 +10093,16 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
+            let arity_text = exception::arity_text(
+                &format!("_exception.{arity}"),
+                exception::arity_field(exception.ty, representation),
+                representation,
+            );
             write!(rust, r#"; if _exception.{args} != "nil" {{
                 return Err(RuntimeError::RaisedArgument(b"function clause message requires a normalized exception".to_vec()));
             }}
             Binary::from_buffer(function_clause_message(_exception.{module}, _exception.{name},
-                &_exception.{arity}.to_string()).into_bytes()) }}"#).unwrap();
+                &{arity_text}).into_bytes()) }}"#).unwrap();
         }
         ExprKind::Puts(value, channel, newline) => {
             if let (Repr::Shape(id), Some(Shape::Union(members))) =
@@ -12376,7 +12432,12 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.erlang_atom {
         let reason = shapes.convert("reason", layout, target);
-        writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }} => {{ let reason = crate::ExnShared::new((*reason, source_stack(failure, false, None))); {reason} }},"#).unwrap();
+        let traced = if representation.traced_atom {
+            " | RuntimeError::TracedAtom { reason, .. }"
+        } else {
+            ""
+        };
+        writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }}{traced} => {{ let reason = crate::ExnShared::new((*reason, source_stack(failure, false, None))); {reason} }},"#).unwrap();
     }
     if !failures.erlang.is_empty() {
         rust.push_str("        RuntimeError::TypedErlang(term) => match term.as_ref() {\n");

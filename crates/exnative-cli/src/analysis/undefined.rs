@@ -17,7 +17,9 @@ pub(super) fn exports(analyzer: &Analyzer<'_>) -> Option<Vec<(String, String, us
                 names.insert(function.as_str());
             }
             ExprKind::ErlangAtomRaise { reason, .. } => {
-                needed |= matches!(&reason.kind, ExprKind::Atom(name) if name == "undef");
+                // A relay can choose :undef at runtime. Its report must
+                // still distinguish a loaded module from a missing one.
+                needed |= analyzer.shapes.can_be_atom(reason.ty, "undef");
             }
             _ => {}
         });

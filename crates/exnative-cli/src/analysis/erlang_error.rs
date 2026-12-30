@@ -95,7 +95,26 @@ impl Analyzer<'_> {
         reason: TypedExpr,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.normalize_error(reason, span, false)
+    }
+
+    // error/1 and raise/3 normalize the same Erlang reasons. Only the
+    // trace differs. A caught error keeps its stack through dispatch.
+    pub(super) fn normalize_error(
+        &mut self,
+        reason: TypedExpr,
+        span: &Span,
+        caught: bool,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        use super::RaiseOrigin;
         let reason_type = reason.ty;
+        let source = |fallback: Option<super::FunctionId>| {
+            if caught {
+                Some(RaiseOrigin::Caught)
+            } else {
+                fallback.map(RaiseOrigin::Call)
+            }
+        };
         let variants = self.shapes.alternatives(&reason_type).to_vec();
         let mut clauses = Vec::new();
         for (index, layout) in variants.iter().copied().enumerate() {
@@ -104,7 +123,17 @@ impl Analyzer<'_> {
                 variant: (variants.len() > 1).then_some(index),
                 layout,
             };
-            let handled = self.normalized_tuple_errors(&operand, &mut clauses);
+            if caught
+                && !self.may_be_exception(layout)
+                && !super::can_retain_exception_term(&self.shapes, self.target, layout)
+            {
+                return Err(self.reject(
+                    "EXN-TYPE",
+                    "cannot retain this error reason across a catch",
+                    &reason.span,
+                ));
+            }
+            let handled = self.normalized_tuple_errors(&operand, &mut clauses, &source);
             if self
                 .shapes
                 .tuple_tags_covered(reason_type, layout, &handled)
@@ -113,7 +142,12 @@ impl Analyzer<'_> {
             }
             // Check each concrete layout, retaining the same unknown-map
             // diagnostic and actor boundary rules as a direct raise.
-            let value = match self.exception_struct_raise(operand.value(layout, None), span)? {
+            let value = match self.exception_struct_raise_at(
+                operand.value(layout, None),
+                span,
+                source(self.source_origin()),
+                false,
+            )? {
                 Ok((_, raised)) => {
                     clauses.push(operand.clause(&mut self.shapes, None, raised));
                     continue;
@@ -123,17 +157,24 @@ impl Analyzer<'_> {
             let plain = if layout.is_atom() {
                 ExprKind::ErlangAtomRaise {
                     reason: value,
-                    origin: self.stack_origin(),
+                    origin: source(Some(self.stack_origin())).expect("atom errors have an origin"),
                 }
             } else {
                 ExprKind::ErlangRaise {
                     reason: value,
-                    origin: self.source_origin().map(crate::analysis::RaiseOrigin::Call),
+                    origin: source(self.source_origin()),
                 }
             };
             clauses.push(operand.clause(&mut self.shapes, None, plain));
         }
-        self.record_capability(Capability::ERLANG_ERROR, "erlang.error/1");
+        self.record_capability(
+            Capability::ERLANG_ERROR,
+            if caught {
+                "erlang.raise/3"
+            } else {
+                "erlang.error/1"
+            },
+        );
         Ok(self.case_expression(vec![reason], clauses, true, MatchFailure::Unreachable))
     }
 
@@ -141,6 +182,7 @@ impl Analyzer<'_> {
         &mut self,
         operand: &ErrorOperand<'_>,
         clauses: &mut Vec<CaseClause>,
+        source: &impl Fn(Option<super::FunctionId>) -> Option<super::RaiseOrigin>,
     ) -> Vec<&'static str> {
         let Some(Shape::Tuple(fields)) = self.shapes.get(operand.layout).cloned() else {
             return Vec::new();
@@ -183,7 +225,7 @@ impl Analyzer<'_> {
                             ExprKind::ErlangMatchRaise {
                                 exception,
                                 value: Box::new(operand.value(*payload, Some(1))),
-                                origin: origin.clone(),
+                                origin: source(origin.clone()),
                             },
                         ));
                     }
@@ -204,12 +246,13 @@ impl Analyzer<'_> {
                         Some(("badarg", tag_type)),
                         ExprKind::ErlangRaise {
                             reason: Box::new(value),
-                            origin: origin.clone().map(crate::analysis::RaiseOrigin::Call),
+                            origin: source(origin.clone()),
                         },
                     ));
                 }
                 if possible(self, "badarity")
-                    && let Some(clause) = self.dynamic_bad_arity(operand, tag_type, *payload)
+                    && let Some(clause) =
+                        self.dynamic_bad_arity(operand, tag_type, *payload, source(origin.clone()))
                 {
                     handled.push("badarity");
                     clauses.push(clause);
@@ -226,7 +269,7 @@ impl Analyzer<'_> {
                         ExprKind::ErlangMatchRaise {
                             exception: MatchException::ExplicitMapKey,
                             value: Box::new(operand.expression(ty, ExprKind::Tuple(pair))),
-                            origin: origin.clone(),
+                            origin: source(origin.clone()),
                         },
                     ));
                 }
@@ -238,7 +281,7 @@ impl Analyzer<'_> {
                         ExprKind::BadBoolean {
                             operation: Box::new(operand.value(*key, Some(1))),
                             value: Box::new(operand.value(*term, Some(2))),
-                            origin: origin.clone(),
+                            origin: source(origin.clone()),
                         },
                     ));
                 }
@@ -253,6 +296,7 @@ impl Analyzer<'_> {
         operand: &ErrorOperand<'_>,
         tag_type: Type,
         payload: Type,
+        origin: Option<super::RaiseOrigin>,
     ) -> Option<CaseClause> {
         if let Some(Shape::Tuple(pair)) = self.shapes.get(payload)
             && let [function, args] = pair.as_slice()
@@ -263,7 +307,6 @@ impl Analyzer<'_> {
                 .all(|&ty| self.shapes.function_arity(ty).is_some())
             && self.shapes.is_list_domain(*args)
         {
-            let origin = self.source_origin();
             return Some(operand.clause(
                 &mut self.shapes,
                 Some(("badarity", tag_type)),

@@ -101,7 +101,11 @@ impl Analyzer<'_> {
                     Type::ATOM,
                     ExprKind::ErlangAtomRaise {
                         reason: Box::new(builder.atom(&mut self.shapes, "function_clause")),
-                        origin: FunctionId::new("application", name, arity),
+                        origin: crate::analysis::RaiseOrigin::Call(FunctionId::new(
+                            "application",
+                            name,
+                            arity,
+                        )),
                     },
                 ))
             });

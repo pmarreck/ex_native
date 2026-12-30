@@ -25,6 +25,18 @@ impl ExprKind {
         matches!(
             self,
             Self::Transfer(_, _, Some(RaiseOrigin::Caught))
+                | Self::ErlangAtomRaise {
+                    origin: RaiseOrigin::Caught,
+                    ..
+                }
+                | Self::ErlangMatchRaise {
+                    origin: Some(RaiseOrigin::Caught),
+                    ..
+                }
+                | Self::BadBoolean {
+                    origin: Some(RaiseOrigin::Caught),
+                    ..
+                }
                 | Self::ErlangRaise {
                     origin: Some(RaiseOrigin::Caught | RaiseOrigin::Forwarded),
                     ..
@@ -165,39 +177,7 @@ impl Analyzer<'_> {
                         },
                     ));
                 }
-                // A struct raised again must still reach rescue as its original
-                // exception class. Only replace the cause on the caught stack.
-                let reason = if matches!(
-                    self.shapes.get(reason.ty),
-                    Some(super::Shape::Struct { .. })
-                ) {
-                    match self.exception_struct_raise_at(
-                        reason,
-                        span,
-                        Some(RaiseOrigin::Caught),
-                        false,
-                    )? {
-                        Ok(raised) => return Ok(raised),
-                        Err(raw) => raw,
-                    }
-                } else {
-                    reason
-                };
-                if !super::can_retain_exception_term(&self.shapes, self.target, reason.ty) {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "cannot retain this error reason across a catch",
-                        &reason.span,
-                    ));
-                }
-                self.record_capability(Capability::ERLANG_ERROR, "erlang.raise/3");
-                return Ok((
-                    Type::ATOM,
-                    ExprKind::ErlangRaise {
-                        reason: Box::new(reason),
-                        origin: Some(RaiseOrigin::Caught),
-                    },
-                ));
+                return self.normalize_error(reason, span, true);
             }
             Some("exit") => TransferKind::Exit,
             Some("throw") => TransferKind::Throw,

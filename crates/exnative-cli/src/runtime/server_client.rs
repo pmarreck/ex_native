@@ -10,7 +10,7 @@ impl crate::RuntimeError {
                 Some(error) => error.to_string(),
                 None => format!("** (stop) {}", crate::exit_atom_text(reason)),
             },
-            error => error.to_string(),
+/*exn:traced server*/            error => error.to_string(),
         };
         // exit/1 carries the failing callback stack. Returning {:stop, ...}
         // has no exception and never reaches this path.

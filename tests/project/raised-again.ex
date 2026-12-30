@@ -10,6 +10,8 @@ defmodule RaisedAgain do
     caught(fn -> number("x") end)
     located("text")
     classifications()
+    ChangedReason.run()
+    NormalizedReasons.run()
     IO.puts("done")
   end
 
@@ -20,6 +22,10 @@ defmodule RaisedAgain do
     watched(fn -> tuple([1, 2]) end)
     watched(fn -> thrown("text") end)
     watched(fn -> number("x") end)
+    watched(fn -> ChangedReason.crash(:undef) end)
+    watched(fn -> ChangedReason.crash(:function_clause) end)
+    watched(fn -> ChangedReason.crash(:badarg) end)
+    watched(fn -> ChangedReason.crash(:plain) end)
     IO.puts("done")
   end
 
@@ -264,4 +270,139 @@ defmodule RaisedAgain do
     KeyError -> IO.puts("key")
     ErlangError -> IO.puts("erlang")
   end
+end
+
+defmodule ChangedReason do
+  defexception [:message]
+
+  def crash(reason) do
+    raise "original"
+  rescue
+    RuntimeError -> :erlang.raise(:error, reason, __STACKTRACE__)
+  end
+
+  def run do
+    n = length(System.argv())
+    IO.inspect(same(if(n == 0, do: "x", else: "1")))
+    for i <- n..(n + 3), do: IO.inspect({bound(i), unbound(i)})
+    IO.inspect(identity(:undef))
+    IO.inspect(identity(:function_clause))
+  end
+
+  defp same(text) do
+    try do
+      String.to_integer(text)
+    rescue
+      ArgumentError ->
+        reason = if text == "x", do: :badarg, else: :plain
+        :erlang.raise(:error, reason, __STACKTRACE__)
+    end
+  rescue
+    e in ArgumentError -> e.message
+  end
+
+  # The receiver of the new error must see the first function of
+  # the original stack, even across a call to a different module.
+  defp identity(reason) do
+    replace(reason)
+  rescue
+    e in UndefinedFunctionError -> {e.module, e.function, e.arity}
+    e in FunctionClauseError -> {e.module, e.function, e.arity}
+  end
+
+  defp replace(reason) do
+    RaisedAgain.only("original")
+  rescue
+    FunctionClauseError -> :erlang.raise(:error, reason, __STACKTRACE__)
+  end
+
+  defp bound(n) do
+    change(n)
+  rescue
+    e in ChangedReason -> {:custom, e.message}
+    ArgumentError -> :argument
+    e in MatchError -> {:match, e.term}
+    e in ErlangError -> {:raw, e.original}
+  end
+
+  defp unbound(n) do
+    change(n)
+  rescue
+    ChangedReason -> :custom
+    ArgumentError -> :argument
+    MatchError -> :match
+    ErlangError -> :raw
+  end
+
+  defp change(n) do
+    raise "first"
+  rescue
+    RuntimeError -> :erlang.raise(:error, reason(n), __STACKTRACE__)
+  end
+
+  defp reason(0), do: %ChangedReason{message: "new"}
+  defp reason(1), do: :badarg
+  defp reason(2), do: {:badmatch, 5}
+  defp reason(_), do: :plain
+end
+
+# Each normalized Erlang reason must keep its class on a different stack.
+defmodule NormalizedReasons do
+  def run do
+    n = length(System.argv())
+    for i <- n..(n + 5), do: IO.inspect({:atom, i, atoms(i)})
+    for i <- n..(n + 9), do: IO.inspect({:tuple, i, tuples(i)})
+  end
+
+  defp atoms(i) do
+    change(atom(i))
+  rescue
+    ArgumentError -> ArgumentError
+    ArithmeticError -> ArithmeticError
+    SystemLimitError -> SystemLimitError
+    CondClauseError -> CondClauseError
+    UndefinedFunctionError -> UndefinedFunctionError
+    FunctionClauseError -> FunctionClauseError
+    ErlangError -> ErlangError
+  end
+
+  defp tuples(i) do
+    change(tuple(i))
+  rescue
+    MatchError -> MatchError
+    CaseClauseError -> CaseClauseError
+    WithClauseError -> WithClauseError
+    TryClauseError -> TryClauseError
+    KeyError -> KeyError
+    BadMapError -> BadMapError
+    BadFunctionError -> BadFunctionError
+    BadBooleanError -> BadBooleanError
+    BadArityError -> BadArityError
+    ArgumentError -> ArgumentError
+    ErlangError -> ErlangError
+  end
+
+  defp change(reason) do
+    raise "first"
+  rescue
+    RuntimeError -> :erlang.raise(:error, reason, __STACKTRACE__)
+  end
+
+  defp atom(0), do: :badarg
+  defp atom(1), do: :badarith
+  defp atom(2), do: :system_limit
+  defp atom(3), do: :cond_clause
+  defp atom(4), do: :undef
+  defp atom(_), do: :function_clause
+
+  defp tuple(0), do: {:badmatch, 1}
+  defp tuple(1), do: {:case_clause, 1}
+  defp tuple(2), do: {:else_clause, 1}
+  defp tuple(3), do: {:try_clause, 1}
+  defp tuple(4), do: {:badkey, 1}
+  defp tuple(5), do: {:badmap, 1}
+  defp tuple(6), do: {:badfun, 1}
+  defp tuple(7), do: {:badbool, :and, 1}
+  defp tuple(8), do: {:badarity, {&Atom.to_string/1, [1, 2]}}
+  defp tuple(_), do: {:badarg, 1}
 end

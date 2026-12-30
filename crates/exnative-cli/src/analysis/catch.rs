@@ -21,6 +21,7 @@ pub(super) struct Effects {
     pub raw_classes: BTreeSet<&'static str>,
     pub undefined_call: bool,
     pub unknown_clause: bool,
+    pub traced_atoms: CanonicalTypes,
     transfers: BTreeMap<TransferKind, CanonicalTypes>,
     site: Option<HandlerSite>,
     handled_error: bool,
@@ -55,7 +56,10 @@ impl Effects {
         self.classes.extend(rescue_class(kind));
         self.errors.extend(raw_errors(kind));
         match kind {
-            ExprKind::ErlangAtomRaise { reason, .. } => {
+            ExprKind::ErlangAtomRaise { reason, origin } => {
+                if !matches!(origin, super::RaiseOrigin::Call(_)) {
+                    self.traced_atoms.insert(reason.ty);
+                }
                 self.raw_atoms.insert(reason.ty);
             }
             ExprKind::IntegerBinary(op, ..) if op.needs_nonzero_rhs() => {
@@ -153,6 +157,7 @@ impl Effects {
         self.raw_classes.extend(other.raw_classes.iter().copied());
         self.undefined_call |= other.undefined_call;
         self.unknown_clause |= other.unknown_clause;
+        self.traced_atoms.extend(other.traced_atoms.iter());
         self.classes.extend(other.classes.iter().cloned());
         self.errors.extend(other.errors.iter().copied());
         for (module, types) in &other.raised {

@@ -161,6 +161,38 @@ pub(super) fn emit(
     }
 }
 
+/// An undef or function_clause reason takes its identity from the first
+/// frame. A frame with an argument list gives its arity without inspecting
+/// any of the arguments.
+pub(super) fn trace_identity(rust: &mut String, representation: Representation<'_>) {
+    let failures = representation.actor_failures.expect("raised stack");
+    let ty = failures.frame_argument;
+    let shapes = representation.shapes;
+    let mut arities = String::new();
+    for &member in shapes.alternatives(&ty) {
+        let pattern = shapes.pattern_for("n", ty, member).expect("frame argument");
+        let arity = if shapes.list_element(member).is_some() {
+            "n.len() as i64"
+        } else if representation.bigint {
+            "match n { Integer::Small(value) => *value, Integer::Big(_) => return Err(RuntimeError::UnsupportedStacktrace) }"
+        } else {
+            "*n"
+        };
+        write!(arities, "{pattern} => {arity}, ").unwrap();
+    }
+    write!(rust, r#"
+        if matches!(_reason, "undef" | "function_clause") {{
+            let RuntimeError::Source(failure) = &mut raised else {{ unreachable!("reraised error with stack") }};
+            let frames = source_stack(failure, false, None);
+            if let Some(frame) = frames.iter().next() {{
+                let arity = match &frame.2 {{ {arities} }};
+                let RuntimeError::TracedAtom {{ identity, .. }} = &mut failure.cause else {{ unreachable!("trace dependent reason") }};
+                *identity = Some(Box::new((frame.0, frame.1, arity)));
+            }}
+        }}
+    "#).unwrap();
+}
+
 /// Replace the cause only after the reason has evaluated successfully.
 /// Keep the original frame, arguments and callers, including BIF metadata.
 pub(super) fn raised(

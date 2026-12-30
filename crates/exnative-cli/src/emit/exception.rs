@@ -330,23 +330,61 @@ pub(super) fn rescued(ty: Type, representation: Representation<'_>) -> String {
     }
 }
 
+pub(super) fn arity_field(ty: Type, rep: Representation<'_>) -> Type {
+    let Some(Shape::Struct { fields, .. }) = rep.shapes.get(ty) else {
+        unreachable!("exception struct")
+    };
+    fields
+        .iter()
+        .find(|(name, _)| name == "arity")
+        .expect("exception arity")
+        .1
+}
+
+pub(super) fn rescue_arity(ty: Type, rep: Representation<'_>) -> String {
+    let ty = arity_field(ty, rep);
+    let number = if rep.bigint { "Integer::Small(n)" } else { "n" };
+    let Some(&nil) = rep.shapes.alternatives(&ty).iter().find(|&&t| t.is_atom()) else {
+        return format!("{{ let n = _arity.expect(\"known error arity\"); {number} }}");
+    };
+    let present = rep.shapes.convert(number, Type::Integer, ty);
+    let absent = rep.shapes.convert("\"nil\"", nil, ty);
+    format!("match _arity {{ Some(n) => {present}, None => {absent} }}")
+}
+
+pub(super) fn arity_text(value: &str, ty: Type, rep: Representation<'_>) -> String {
+    let shapes = rep.shapes;
+    if ty.is_atom() || ty.is_integer() {
+        return format!("{value}.to_string()");
+    }
+    let mut arms = String::new();
+    for &member in shapes.alternatives(&ty) {
+        let pattern = shapes
+            .pattern_for("n", ty, member)
+            .expect("arity alternative");
+        write!(arms, "{pattern} => n.to_string(), ").unwrap();
+    }
+    format!("(match &{value} {{ {arms} }})")
+}
+
 pub(super) fn rescued_function_clause(
     ty: Type,
     native: Type,
     includes_raised: bool,
     representation: Representation<'_>,
 ) -> String {
-    let arity = if representation.bigint {
-        "Integer::Small(_function.arity)"
-    } else {
-        "_function.arity"
-    };
+    let arity = rescue_arity(native, representation);
     let normalized = format!(
-        "crate::ExnShared::new((\"true\", \"nil\", {arity}, \"nil\", _function.name, \"nil\", _function.module))"
+        "crate::ExnShared::new((\"true\", \"nil\", {arity}, \"nil\", _name, \"nil\", _module))"
     );
     let value = representation.shapes.convert(&normalized, native, ty);
+    let fallback = if representation.traced_atom {
+        r#".or_else(|| _try_error.traced_identity("function_clause"))"#
+    } else {
+        ""
+    };
     let native = format!(
-        "{{ let Some(_function) = _try_error.function_clause_info() else {{ return Err(_try_error); }}; {value} }}"
+        "{{ let Some((_module,_name,_arity)) = _try_error.function_clause_info().map(|info| (info.module,info.name,Some(info.arity))){fallback} else {{ return Err(_try_error); }}; {value} }}"
     );
     if includes_raised {
         let raised = rescued(ty, representation);
@@ -478,8 +516,9 @@ pub(super) fn builtin_message(
                 _bytes }}"#
             )
         }
-        BuiltinMessage::UndefinedFunction([module, function, arity, reason]) => format!(
-            "undefined_function_message({value}.{module}, {value}.{function}, &{value}.{arity}.to_string(), {value}.{reason}).into_bytes()"
+        BuiltinMessage::UndefinedFunction([module, function, arity, reason], ty) => format!(
+            "undefined_function_message({value}.{module}, {value}.{function}, &{}, {value}.{reason}).into_bytes()",
+            arity_text(&format!("{value}.{arity}"), ty, representation)
         ),
         BuiltinMessage::MatchField(kind, index, ty) => {
             let message = match_message(kind, &term(index, ty));

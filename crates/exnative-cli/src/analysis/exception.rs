@@ -124,11 +124,15 @@ fn builtin_message(
             (shapes.singleton_atom(ty) == Some("nil")
                 && m.is_atom()
                 && f.is_atom()
-                && (a.is_integer() || shapes.singleton_atom(a) == Some("nil"))
+                && shapes
+                    .alternatives(&a)
+                    .iter()
+                    .all(|&ty| ty.is_integer() || shapes.singleton_atom(ty) == Some("nil"))
                 && r.is_atom())
-            .then_some(BuiltinMessage::UndefinedFunction([
-                module, function, arity, reason,
-            ]))
+            .then_some(BuiltinMessage::UndefinedFunction(
+                [module, function, arity, reason],
+                a,
+            ))
         }
         "CondClauseError" => Some(BuiltinMessage::CondClause),
         "ErlangError" => {
@@ -337,9 +341,14 @@ impl Analyzer<'_> {
             ]
             .into_iter()
             .map(|(name, accepts)| {
-                fields
-                    .iter()
-                    .position(|(field, actual)| field == name && accepts(*actual))
+                fields.iter().position(|(field, actual)| {
+                    field == name
+                        && (accepts(*actual)
+                            || (name == "arity"
+                                && self.shapes.alternatives(actual).iter().all(|&t| {
+                                    t.is_integer() || self.shapes.singleton_atom(t) == Some("nil")
+                                })))
+                })
             })
             .collect();
             let fields: [usize; 4] = positions
@@ -392,7 +401,7 @@ impl Analyzer<'_> {
                 },
             )),
             Some(message) => {
-                if matches!(message, BuiltinMessage::UndefinedFunction(_)) {
+                if matches!(message, BuiltinMessage::UndefinedFunction(..)) {
                     self.record_capability(Capability::UNDEFINED_FUNCTION_MESSAGE, adapter_name);
                 }
                 Ok((
@@ -647,7 +656,7 @@ impl Analyzer<'_> {
             if let Some(message) = formatter {
                 if matches!(
                     message,
-                    RaisedMessage::Builtin(BuiltinMessage::UndefinedFunction(_))
+                    RaisedMessage::Builtin(BuiltinMessage::UndefinedFunction(..))
                 ) {
                     self.record_capability(Capability::UNDEFINED_FUNCTION_MESSAGE, &name);
                 }
@@ -714,7 +723,7 @@ impl Analyzer<'_> {
 
     /// A map that may hold `__exception__: true` with an atom `__struct__`,
     /// which Elixir would report as that exception.
-    fn may_be_exception(&self, ty: Type) -> bool {
+    pub(super) fn may_be_exception(&self, ty: Type) -> bool {
         self.shapes
             .alternatives(&ty)
             .iter()
@@ -898,6 +907,19 @@ impl Analyzer<'_> {
         )
     }
 
+    pub(super) fn rescue_arity(&mut self, effects: &Effects, reason: &str) -> Type {
+        if effects
+            .traced_atoms
+            .iter()
+            .any(|ty| self.shapes.can_be_atom(ty, reason))
+        {
+            let nil = self.shapes.atom("nil");
+            self.shapes.union([Type::Integer, nil])
+        } else {
+            Type::Integer
+        }
+    }
+
     pub(super) fn function_clause_binding_shape(
         &mut self,
         effects: &Effects,
@@ -910,12 +932,13 @@ impl Analyzer<'_> {
                 span,
             ));
         }
+        let arity = self.rescue_arity(effects, "function_clause");
         Ok(self.exception_fields_shape(
             "FunctionClauseError",
             [
                 ("module", Type::ATOM),
                 ("function", Type::ATOM),
-                ("arity", Type::Integer),
+                ("arity", arity),
                 ("kind", Type::ATOM),
                 ("args", Type::ATOM),
                 ("clauses", Type::ATOM),

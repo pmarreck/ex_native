@@ -107,6 +107,10 @@ ordinary_bytes=$(stat -Lc %s "$ordinary") && small_bytes=$(stat -Lc %s "$small")
 run 0 readelf -l -d "$small"
 if grep -Eq 'INTERP|\(NEEDED\)' "$stdout"; then die 'small codec depends on a dynamic loader'; fi
 evidence=$(artifact small-codec evidence) || exit
+# The codec has no atom raise with a supplied stack. Keep the error
+# variant and all of its match arms out of both runtime preferences.
+test -s "$evidence/main.rs" || die "missing small codec source"
+if grep -Fq TracedAtom "$evidence/main.rs"; then die "unused traced atom in small codec"; fi
 grep -Fq 'panic = "immediate-abort"' "$evidence/Cargo.toml" || die 'missing small panic strategy'
 jq -es '
     [ .[] | select(.reason == "compiler-artifact") | .target.name ] as $crates |

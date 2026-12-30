@@ -733,7 +733,11 @@ EX
             : >"$out/$name.err"
           fi
           if [[ $name == raised-again-actor ]]; then
-            test "$(grep -c '^\*\* (' "$run/stderr")" = 4
+            test "$(grep -c '^\*\* (' "$run/stderr")" = 8
+            grep -Fx '** (UndefinedFunctionError) function ChangedReason.crash/1 is undefined or private' "$run/stderr"
+            grep -Fx '** (FunctionClauseError) no function clause matching in ChangedReason.crash/1' "$run/stderr"
+            grep -Fx '** (ArgumentError) argument error' "$run/stderr"
+            grep -Fx '** (ErlangError) Erlang error: :plain' "$run/stderr"
             grep -Fx '** (FunctionClauseError) no function clause matching in RaisedAgain.only/1' "$run/stderr"
             grep -F 'RaisedAgain.only("text")' "$run/stderr"
             grep -Fx '** (ErlangError) Erlang error: {:refused, [1, 2]}' "$run/stderr"

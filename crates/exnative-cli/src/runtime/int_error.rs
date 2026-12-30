@@ -128,7 +128,7 @@ enum RuntimeError {
         reason: &'static str,
         function: &'static FunctionClauseInfo,
     },
-    IntegerInvariant,
+/*exn:traced variant*/    IntegerInvariant,
     AtomWordInvariant,
 }
 
@@ -354,7 +354,7 @@ impl RuntimeError {
     // The match names every error: one without a reason passes a catch.
     fn raw_atom_reason(&self) -> Option<&'static str> {
         Some(match self.source_error() {
-            Self::ErlangAtom { reason, .. } => reason,
+            Self::ErlangAtom { reason, .. }/*exn:traced reason*/ => reason,
             Self::Arithmetic/*exn:arithmetic pattern*/ => "badarith",
             Self::CondClause => "cond_clause",
             Self::InvalidTimeout => "timeout_value",
@@ -419,13 +419,9 @@ impl RuntimeError {
         }
     }
 
-    fn normalize_atom(reason: &str, function: &'static FunctionClauseInfo) -> Option<Self> {
+/*exn:traced helpers*/    fn normalize_atom(reason: &str, function: &'static FunctionClauseInfo) -> Option<Self> {
         Some(match reason {
-            "badarg" => Self::BifArgument(""),
-            "badarith" => Self::Arithmetic,
-            "system_limit" => Self::SystemLimit,
-            "cond_clause" => Self::CondClause,
-            "undef" => Self::UndefinedMfa {
+/*exn:plain atom cases*/            "undef" => Self::UndefinedMfa {
                 module: function.module,
                 function: function.name,
                 arity: function.arity as usize,
@@ -547,7 +543,7 @@ impl RuntimeError {
             Self::InvalidTimeout | Self::ProcessNoProc | Self::Erlang(_) | Self::TypedErlang(_) => {
                 "ErlangError"
             }
-            Self::ErlangAtom { reason, function } => {
+/*exn:traced class*/            Self::ErlangAtom { reason, function } => {
                 return Self::normalize_atom(reason, function)
                     .map_or(Some("ErlangError"), |error| error.class());
             }
@@ -970,7 +966,7 @@ impl std::fmt::Display for RuntimeError {
             Self::UnsupportedUnicodeEncoding(encoding) => write!(formatter, "error[EXN-UNICODE-UNSUPPORTED]: native conversion for :{encoding} is unavailable"),
             Self::Erlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason}"),
             Self::TypedErlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason:?}"),
-            Self::ErlangAtom { reason, function } => match Self::normalize_atom(reason, function) {
+/*exn:traced display*/            Self::ErlangAtom { reason, function } => match Self::normalize_atom(reason, function) {
                 Some(error) => std::fmt::Display::fmt(&error, formatter),
                 None => write!(formatter, "** (ErlangError) Erlang error: {}", inspect_atom(reason)),
             },
