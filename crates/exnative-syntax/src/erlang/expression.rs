@@ -228,6 +228,8 @@ impl<'a> Parser<'a> {
                 let arrow = self.peek();
                 if self.eat("<-") {
                     clauses.push(arrow.call("<-", vec![left, self.expression(0, Mode::Value)?]));
+                } else if arrow.text == "<=" {
+                    clauses.push(self.bit_generator_clause(left, arrow)?);
                 } else {
                     clauses.push(super::filters::filter(start, left));
                 }

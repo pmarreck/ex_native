@@ -54,24 +54,40 @@ impl Parser<'_> {
         Ok(base)
     }
 
-    // Elixir's quoted form puts the generator arrow on the last segment,
-    // with earlier segments next to it inside the bitstring constructor.
+    // Elixir puts the arrow on the last segment in both list and
+    // bitstring comprehensions. Preserve the earlier segment bindings.
+    pub(super) fn bit_generator_clause(
+        &mut self,
+        mut pattern: Term,
+        arrow: Token<'_>,
+    ) -> Result<Term> {
+        let Term::Tuple(parts) = &mut pattern else {
+            return Err(arrow.error("expected an Erlang bitstring generator"));
+        };
+        let [Term::Atom(name), _, Term::List { items, tail: None }] = parts.as_mut_slice() else {
+            return Err(arrow.error("expected an Erlang bitstring generator"));
+        };
+        if name != "<<>>" {
+            return Err(arrow.error("expected an Erlang bitstring generator"));
+        }
+        let last = items
+            .pop()
+            .ok_or_else(|| arrow.error("empty bitstring generator"))?;
+        self.require("<=")?;
+        let source = self.expression(0, Mode::Value)?;
+        items.push(arrow.call("<-", vec![last, source]));
+        Ok(pattern)
+    }
+
     pub(super) fn binary_generator(&mut self, t: Token<'_>, body: Term) -> Result<Term> {
         let start = self.take()?;
         if start.text != "<<" {
             return Err(start.error("expected an Erlang bitstring generator"));
         }
-        let mut fields = self.segments(Mode::Value)?;
-        let last = fields
-            .pop()
-            .ok_or_else(|| start.error("empty bitstring generator"))?;
-        let arrow = self.peek();
+        let fields = self.segments(Mode::Value)?;
         self.require(">>")?;
-        self.require("<=")?;
-        let source = self.expression(0, Mode::Value)?;
+        let generator = self.bit_generator_clause(start.call("<<>>", fields), self.peek())?;
         self.require(">>")?;
-        fields.push(arrow.call("<-", vec![last, source]));
-        let generator = start.call("<<>>", fields);
         Ok(t.call(
             "for",
             vec![
@@ -85,6 +101,17 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use crate::{diff::elixir_like, erlang::module};
+
+    #[test]
+    fn list_comprehension_accepts_a_bitstring_generator() {
+        let tree = module("-module(m). f(N,B) -> [X || <<_:8,X:(8*N)>> <= B].").unwrap();
+        let text = elixir_like(&tree.forms);
+        assert_eq!(text.matches(":<-").count(), 1);
+        assert!(!text.contains("into: "));
+        for pattern in ["<<>>", "N", "{A,B}"] {
+            assert!(module(&format!("-module(m). f(B) -> [ok || {pattern} <= B].")).is_err());
+        }
+    }
 
     #[test]
     fn map_updates_and_bitstring_generators_keep_their_operations() {

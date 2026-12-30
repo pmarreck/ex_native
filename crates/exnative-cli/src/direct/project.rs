@@ -438,9 +438,19 @@ pub(super) fn compile(
     let mut expanded = vec![];
     let mut modules = BTreeSet::new();
     for unit in &graph.units {
-        let result = project
+        let mut result = project
             .expand(lib, &unit.source(), loader.clone())
             .map_err(|e| stopped(&unit.file, e))?;
+        // A bound Erlang size is already a read. Its translation shares
+        // Elixir's expander, but the source language has no pin operator.
+        // Use the parsed unit, not the file named by quoted metadata.
+        if unit.attributes.is_some()
+            && let Expansion::Modules { warnings, .. } = &mut result
+        {
+            warnings.list.retain(|warning| {
+                warning.reason != exnative_expander::warnings::Reason::UnpinnedBitsizeVar
+            });
+        }
         if let Expansion::Modules {
             modules: definitions,
             ..

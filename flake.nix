@@ -1736,6 +1736,7 @@
           ./tests/project/simple
           ./tests/m0/computed-project/mix.exs
           ./tests/m0/independent-routing.sh
+          ./tests/m0/independent-bit-sizes.sh
           ./tests/m0/positions.ex
           ./tests/m0/positions-copies.ex
           ./tests/m0/positions-saves.ex

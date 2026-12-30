@@ -255,6 +255,7 @@ grep -Fx completed "$out/logger"
 source "$logger_script"
 
 source "$sources/m0/independent-routing.sh"
+source "$sources/m0/independent-bit-sizes.sh"
 
 # Mix and the Rust reader consume the same unmodified mixed-language
 # sources. Exercise the Erlang module in both runtimes, including a call
