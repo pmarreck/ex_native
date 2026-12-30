@@ -8,6 +8,7 @@ mod recursive_cons;
 mod recursive_tuple;
 pub(crate) use key::TypeKey;
 mod repr;
+mod sequence;
 mod stream_inspection;
 pub(crate) use repr::Repr;
 pub use stream_inspection::{
@@ -780,35 +781,6 @@ impl Shapes {
         .then_some(1)
     }
 
-    pub fn is_inspect_sort_key(&self, ty: Type) -> bool {
-        if self.is_mailbox_slot(ty) {
-            return false;
-        }
-        // Elixir sorts whole entries with ordinary term ordering. These key
-        // layouts agree with exact map order and no two distinct keys tie.
-        match self.get(ty) {
-            Some(Shape::Tuple(fields) | Shape::Union(fields)) => {
-                fields.iter().all(|&field| self.is_inspect_sort_key(field))
-            }
-            Some(Shape::List(element)) => {
-                element.is_none_or(|element| self.is_inspect_sort_key(element))
-            }
-            Some(Shape::ListPrefix { element, .. } | Shape::RecursiveList(element)) => {
-                self.is_inspect_sort_key(*element)
-            }
-            Some(Shape::ImproperCons { head, tail }) => {
-                self.is_inspect_sort_key(*head) && self.is_inspect_sort_key(*tail)
-            }
-            Some(Shape::ImproperList { item, terminal }) => {
-                self.is_inspect_sort_key(*item) && self.is_inspect_sort_key(*terminal)
-            }
-            _ => matches!(
-                ty,
-                Type::Atom(_) | Type::Integer | Type::Binary | Type::BinaryList | Type::Bitstring
-            ),
-        }
-    }
-
     pub(crate) fn has_distinct_float_keys(&self, ty: Type) -> bool {
         matches!(ty, Type::Shape(id) if self.shapes[id.0].distinct_float_keys)
     }
@@ -975,20 +947,6 @@ impl Shapes {
         self.alternatives(&ty)
             .iter()
             .all(|member| self.list_element(*member).is_some())
-    }
-
-    pub fn is_chardata(&self, ty: Type) -> bool {
-        // This fast path emits a finite conversion for each nesting level.
-        // Recursive layouts need the general Unicode conversion path.
-        if self.is_cons_slot(ty) {
-            return false;
-        }
-        match self.get(ty) {
-            Some(Shape::Union(types)) => types.iter().all(|ty| self.is_chardata(*ty)),
-            Some(Shape::List(element)) => element.is_none_or(|element| self.is_chardata(element)),
-            Some(Shape::ListPrefix { element, .. }) => self.is_chardata(*element),
-            _ => matches!(ty, Type::Integer | Type::Binary | Type::BinaryList),
-        }
     }
 
     pub fn has_exact_hash(&self, ty: Type) -> bool {
