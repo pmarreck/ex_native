@@ -2,6 +2,9 @@ defmodule NativeStaticApplyContract do
   def main do
     IO.inspect(:erlang.apply(__MODULE__, :increment, [41]))
     IO.inspect(Kernel.apply(__MODULE__, :format_pair, [7, "ready"]))
+    # Retain positional types when a mixed argument list crosses a call.
+    IO.inspect(forward([1, "x"]))
+    IO.inspect(forward(["x", 1]))
     IO.inspect(for count <- [1, 2, 3], do: dispatch(__MODULE__, :choose, args(count)))
     IO.inspect(dispatch(__MODULE__, :increment, :invalid))
     IO.inspect(dispatch(__MODULE__, :increment, [1 | :invalid]))
@@ -35,6 +38,7 @@ defmodule NativeStaticApplyContract do
   end
 
   def format_pair(number, word), do: {number, word}
+  defp forward(args), do: apply(__MODULE__, :format_pair, args)
   def choose(a), do: a
   def choose(a, b), do: {a, b}
 

@@ -41,6 +41,17 @@ fn coerce(value: &str, source: Repr, destination: Repr, shapes: &Shapes) -> Stri
     if source == destination {
         return value.into();
     }
+    // Specializing an apply argument list can attach a different type to
+    // each position. Both aliases still store List<Element>, including
+    // when Element is a union. The list itself is not a union member.
+    if let (
+        Some(Shape::List(Some(from)) | Shape::ListPrefix { element: from, .. }),
+        Some(Shape::List(Some(to)) | Shape::ListPrefix { element: to, .. }),
+    ) = (source.shape(shapes), destination.shape(shapes))
+        && shapes.same_repr(*from, *to)
+    {
+        return value.into();
+    }
     if let Some((id, members)) = source.union(shapes) {
         let mut arms = String::new();
         for (index, &ty) in members.iter().enumerate() {
