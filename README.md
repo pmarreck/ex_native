@@ -456,6 +456,21 @@ including the independent frontend, and the parser crates. Run the whole
 suite before pushing.
 [Release checklist](docs/release-checklist.md)
 
+On Linux, `./test` checks the Nix daemon's memory use and pressure.
+An idle host with 32 GiB available and a daemon limit of at least
+48 GiB can run eight jobs. Smaller and shared hosts use fewer jobs.
+Without a daemon memory controller the launcher prints a notice and
+keeps your Nix settings.
+
+The guard stops the build at 40 GiB or five sixths of a smaller daemon
+limit. It also stops if the daemon spends at least 20% of its time
+stalled on memory for 60 seconds, measured by the ten-second PSI average.
+Inspect the failed run and its evidence directory under
+`docs/local/admission/`. After an eight-job memory or pressure stop,
+set `EXN_AFTER_PRESSURE` to that directory's absolute path and repeat
+the same command on the same source. This permits one continuation
+with at most six jobs. A failed check needs investigation.
+
 ## License
 
 ExNative is an independent project built on the work of the

@@ -2,6 +2,8 @@
 # A Nix boundary fixture. FIFO rendezvous requires the build and host lanes
 # to run concurrently, without a timing assertion or a sleep.
 set -uo pipefail
+# A cold launcher probes for the daemon before deciding on a portable run.
+if [[ $* == 'store info' ]]; then exit 0; fi
 # Bash printf may split a long record across writes. Give every concurrent
 # invocation its own file; the checker reads them after all lanes exit.
 call_record=$(mktemp "$SUITE_STATE/calls/call.XXXXXXXX") || exit

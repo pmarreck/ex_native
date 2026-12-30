@@ -6604,9 +6604,11 @@
       # configuration's critical path (docs/plan_context/suite-time.md).
       # projectLoading measures the programs they emit together.
       suiteOrchestration = pkgs.runCommand "exnative-suite-orchestration-check" {
-        nativeBuildInputs = [ pkgs.coreutils pkgs.diffutils pkgs.gnused pkgs.jq ];
+        nativeBuildInputs = [ pkgs.coreutils pkgs.diffutils pkgs.gnused pkgs.jq pkgs.util-linux pkgs.procps ];
       } ''
-        bash ${./tests/suite/check.sh} ${./test} ${./.push-checks} ${./tests/suite/fake-nix.sh}
+        bash ${./tests/suite/check.sh} ${./test} ${./.push-checks} ${./tests/suite/fake-nix.sh} \
+          ${./nix/build-admission.sh} ${./nix/test-suite.sh}
+        timeout 120s bash ${./tests/suite/admission.sh} ${./nix/build-admission.sh}
         bash ${./tests/suite/project-artifacts.sh} ${./tests/project/aggregate.sh} ${./tests/original-code/measure.sh}
         bash ${./tests/suite/independent-build.sh} ${./tests/m0/independent-build.sh}
         bash ${./tests/suite/generated-inputs.sh} ${./nix/generated-inputs.sh}

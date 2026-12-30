@@ -5,9 +5,13 @@ set -uo pipefail
 runner=$1
 declarations=$2
 fixture=$3
+launcher=$4
+suite=$5
 work=$PWD/suite-fixture
-mkdir -p "$work/bin" "$work/tree/.mechatron-prime" || exit
+mkdir -p "$work/bin" "$work/tree/nix" "$work/tree/.mechatron-prime" || exit
 cp "$runner" "$work/tree/test" || exit
+cp "$launcher" "$work/tree/nix/build-admission.sh" || exit
+cp "$suite" "$work/tree/nix/test-suite.sh" || exit
 cp "$declarations" "$work/tree/.push-checks" || exit
 cp "$declarations" "$work/tree/.mechatron-prime/targets" || exit
 printf '#!%s\nexec bash %q "$@"\n' "$(command -v bash)" "$fixture" > "$work/bin/nix" || exit
