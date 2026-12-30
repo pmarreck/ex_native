@@ -113,6 +113,8 @@ impl ListFacts {
 
 #[derive(Default)]
 pub struct Shapes {
+    #[cfg(test)]
+    lookups: std::sync::atomic::AtomicUsize,
     atoms: atoms::AtomSets,
     parameters: BTreeMap<Repr, Type>,
     mailbox: mailbox::Mailbox,
@@ -196,6 +198,9 @@ impl Shapes {
     }
 
     pub fn get(&self, ty: Type) -> Option<&Shape> {
+        #[cfg(test)]
+        self.lookups
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(body) = self
             .recursive_actor_exit_body(ty)
             .or_else(|| self.recursive_source_stack_body(ty))
@@ -1039,56 +1044,11 @@ impl Shapes {
     }
 
     pub fn is_sendable(&self, ty: Type) -> bool {
-        if self.has_mailbox_slots()
-            || self.recursive_actor_exit.is_some()
-            || self.recursive_source_stack.is_some()
-        {
-            return !self.contains_foreign_handle(ty);
-        }
-        match self.get(ty) {
-            Some(Shape::ForeignHandle(_)) => false,
-            // Actor messages share immutable PCRE2 code inside one process.
-            Some(Shape::RegexProgram) => true,
-            Some(
-                Shape::Union(types)
-                | Shape::Tuple(types)
-                | Shape::Closure {
-                    captures: types, ..
-                },
-            ) => types.iter().all(|&ty| self.is_sendable(ty)),
-            Some(Shape::Struct { fields, .. }) => {
-                fields.iter().all(|(_, ty)| self.is_sendable(*ty))
-            }
-            Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
-            Some(Shape::ListPrefix { element, .. }) => self.is_sendable(*element),
-            Some(Shape::RecursiveList(element)) => self.is_sendable(*element),
-            Some(
-                Shape::ImproperCons { head, tail }
-                | Shape::ImproperList {
-                    item: head,
-                    terminal: tail,
-                },
-            ) => self.is_sendable(*head) && self.is_sendable(*tail),
-            Some(Shape::Map(fields, _)) => {
-                fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
-            }
-            Some(
-                Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next },
-            ) => self.is_sendable(*initial) && self.is_sendable(*next),
-            Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
-                .into_iter()
-                .all(|ty| self.is_sendable(ty)),
-            Some(
-                Shape::Function { .. }
-                | Shape::ActorPid
-                | Shape::ActorReference
-                | Shape::BinaryPatternReference
-                | Shape::TcpSocket
-                | Shape::RawFile { .. }
-                | Shape::UdpSocket,
-            )
-            | None => true,
-        }
+        // A tuple can reference the same layout in several positions.
+        // Visit each shared or recursive shape once, including before
+        // a mailbox has acquired a nominal type. Immutable PCRE2
+        // programs are local to this process and can be shared.
+        !matches!(ty, Type::Shape(_)) || !self.contains_foreign_handle(ty)
     }
 
     /// Intersection of individual union alternatives. Atoms overlap when

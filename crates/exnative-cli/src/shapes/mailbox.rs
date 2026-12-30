@@ -94,6 +94,7 @@ impl Shapes {
             || self.mailbox.map_values.values().any(|&slot| slot == id.0)
     }
 
+    #[cfg(test)]
     pub(super) fn has_mailbox_slots(&self) -> bool {
         !self.mailbox.slots.is_empty()
     }
@@ -364,6 +365,36 @@ mod tests {
         assert_eq!(shapes.alternatives(&initial).len(), 2);
         assert_eq!(shapes.alternatives(&slot).len(), 3);
         assert_eq!(shapes.alternatives(&more).len(), 4);
+    }
+
+    #[test]
+    fn sendability_walks_shared_layouts_once_before_mailbox_inference() {
+        use std::sync::atomic::Ordering;
+
+        for depth in [8, 16, 32, 48] {
+            for sendable in [true, false] {
+                let mut shapes = Shapes::default();
+                let mut value = if sendable {
+                    Type::Integer
+                } else {
+                    shapes.foreign_handle("file")
+                };
+                // Each tuple refers twice to the same child. Expanding the
+                // graph into a tree would inspect 2^depth leaves.
+                for _ in 0..depth {
+                    value = shapes.tuple(vec![value, value]);
+                }
+                assert!(!shapes.has_mailbox_slots());
+                shapes.lookups.store(0, Ordering::Relaxed);
+                assert_eq!(shapes.is_sendable(value), sendable);
+                let lookups = shapes.lookups.load(Ordering::Relaxed);
+                // One predicate and one child lookup per distinct type.
+                assert!(
+                    (depth..=2 * (depth + 1)).contains(&lookups),
+                    "{lookups} lookups at depth {depth} (sendable={sendable})"
+                );
+            }
+        }
     }
 
     #[test]

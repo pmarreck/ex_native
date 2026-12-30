@@ -15933,7 +15933,11 @@ fn catch_subjects(
 }
 
 fn can_retain_exception_term(shapes: &Shapes, target: Target, ty: Type) -> bool {
-    !shapes.contains_foreign_handle(ty) && (target == Target::Native || shapes.is_sendable(ty))
+    if target == Target::Native {
+        !shapes.contains_foreign_handle(ty)
+    } else {
+        shapes.is_sendable(ty)
+    }
 }
 
 fn flattened_elements(shapes: &Shapes, root: Type) -> CanonicalTypes {
