@@ -13772,7 +13772,7 @@ impl Analyzer<'_> {
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
                 if let [Some((domain, storage))] = entries.as_slice()
                     && let Some((field, all_keys_present)) = match &key.kind {
-                        ExprKind::Atom(name) => self.known_map_field(&map, name).map(|f| (f, true)),
+                        ExprKind::Atom(name) => self.known_map_field(&map, name),
                         _ => self.computed_map_field(map.ty, key.ty),
                     }
                 {
@@ -15121,14 +15121,16 @@ impl Analyzer<'_> {
             .ok_or_else(|| self.reject("EXN-TYPE", "expected a typed map", &value.span))
     }
 
-    fn known_map_field(&self, expression: &TypedExpr, name: &str) -> Option<Type> {
+    fn known_map_field(&self, expression: &TypedExpr, name: &str) -> Option<(Type, bool)> {
         let mut expression = expression;
         let mut visited = BTreeSet::new();
+        let mut present = true;
         loop {
+            present &= !self.shapes.has_partial_fields(expression.ty);
             if let Some(Shape::Map(_, Some(fields))) = self.shapes.get(expression.ty)
                 && let Some(&field) = fields.get(name)
             {
-                return Some(field);
+                return Some((field, present));
             }
             match &expression.kind {
                 ExprKind::Block(items) => expression = items.last()?,
@@ -15138,7 +15140,9 @@ impl Analyzer<'_> {
                 ExprKind::Map(entries) => {
                     for (key, value) in entries.iter().rev() {
                         match &key.kind {
-                            ExprKind::Atom(atom) if atom == name => return Some(value.ty),
+                            ExprKind::Atom(atom) if atom == name => {
+                                return Some((value.ty, present));
+                            }
                             ExprKind::Atom(_) => {}
                             _ if self.shapes.overlaps(key.ty, Type::ATOM) => return None,
                             _ => {}

@@ -299,7 +299,18 @@ impl Analyzer<'_> {
                     storage
                 };
             };
-            fields.extend(known);
+            // A prior removal on the right can leave a matching key
+            // absent. In that case Map.merge retains the left value.
+            if self.shapes.has_partial_fields(map) {
+                for (name, value) in known {
+                    fields
+                        .entry(name)
+                        .and_modify(|old| *old = self.shapes.union([*old, value]))
+                        .or_insert(value);
+                }
+            } else {
+                fields.extend(known);
+            }
         }
         let result = self.shapes.map_literal(entries, Some(fields), false);
         if self.shapes.has_partial_fields(left) || self.shapes.has_partial_fields(right) {

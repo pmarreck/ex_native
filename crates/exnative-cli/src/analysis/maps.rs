@@ -403,7 +403,9 @@ impl Analyzer<'_> {
             MapsOperation::Intersect => {
                 layouts(self, &operands[0])?;
                 layouts(self, &operands[1])?;
-                operands[1].ty
+                // The first operand can exclude any key, including one
+                // that was guaranteed to occur in the second operand.
+                self.shapes.with_partial_fields(operands[1].ty)
             }
             MapsOperation::FromKeys => {
                 let keys = &operands[0];

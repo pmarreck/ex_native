@@ -301,6 +301,26 @@ defmodule NativeStdlibMap do
     IO.inspect({entries(kept), entries(rejected)})
     show(Map.merge(map, other))
     show(Map.merge(map, %{}))
+    # Removing a right-hand key leaves the left value, even when its
+    # type differs from the value that the right map used to store.
+    for key <- [:id, :keep] do
+      partial = :maps.remove(key, %{id: 3, keep: :yes})
+      merged = Map.merge(%{id: "kept"}, partial)
+      IO.inspect({Map.get(merged, :id), Map.get(merged, :keep), map_size(merged)})
+    end
+    removed = :maps.remove(:id, %{id: :right, keep: :yes})
+    case Map.get(Map.merge(%{id: :left}, removed), :id) do
+      :right -> IO.puts("unexpected replacement")
+      other -> IO.inspect(other)
+    end
+    common = :maps.intersect(%{a: 1}, %{a: :two, b: 3})
+    IO.inspect({Map.get(common, :a), Map.get(common, :b), Map.get(common, :b, :absent)})
+    IO.inspect(Map.get(Map.merge(%{b: "kept"}, common), :b))
+    try do
+      IO.inspect(common.b)
+    rescue
+      KeyError -> IO.puts("missing b")
+    end
     show(Map.merge(map, other, fn _key, value1, value2 -> value1 + value2 end))
     show(Map.intersect(map, other))
     show(Map.intersect(map, other, fn _key, value1, value2 -> value1 * value2 end))
