@@ -25,6 +25,14 @@ pub enum Shutdown {
     Graceful(Option<u64>),
 }
 
+impl Shutdown {
+    // A returned child map can lose either field independently.
+    // OTP treats an absent type as a worker.
+    pub fn for_child(explicit: Option<Self>, supervisor: bool) -> Self {
+        explicit.unwrap_or(Self::Graceful((!supervisor).then_some(5000)))
+    }
+}
+
 pub struct Options {
     pub strategy: Strategy,
     pub max_restarts: usize,
@@ -302,7 +310,32 @@ async fn run<M, R, D>(
 
 #[cfg(test)]
 mod tests {
-    use super::{RestartWindow, VecDeque};
+    use super::{RestartWindow, Shutdown, VecDeque};
+
+    #[test]
+    fn child_shutdown_after_removing_type_or_timeout() {
+        use Shutdown::{BrutalKill, Graceful};
+        let explicit = Some(Graceful(Some(17)));
+        for (present, timeout, expected) in [
+            (true, explicit, Some(17)),
+            (false, explicit, Some(17)),
+            (true, None, None),
+            (false, None, Some(5000)),
+            (false, Some(Graceful(None)), None),
+            (true, Some(Graceful(Some(0))), Some(0)),
+        ] {
+            let Graceful(actual) = Shutdown::for_child(timeout, present) else {
+                panic!("unexpected brutal kill")
+            };
+            assert_eq!(actual, expected);
+        }
+        for supervisor in [true, false] {
+            assert!(matches!(
+                Shutdown::for_child(Some(BrutalKill), supervisor),
+                BrutalKill
+            ));
+        }
+    }
 
     #[test]
     fn restart_attempts_on_the_oldest_second_still_count() {

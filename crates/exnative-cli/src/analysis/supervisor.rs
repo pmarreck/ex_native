@@ -299,6 +299,9 @@ impl Analyzer<'_> {
             && init.ready.is_some()
         {
             start_errors.insert(init.error);
+            if let Some(missing) = init.missing_key {
+                start_errors.insert(missing);
+            }
         }
         self.observed_exits.extend(start_errors.iter());
         let pid = self.shapes.actor_pid();

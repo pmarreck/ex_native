@@ -11,6 +11,7 @@ pub struct Initializer {
     pub ignore: bool,
     pub ready: Option<Ready>,
     pub error: Type,
+    pub missing_key: Option<Type>,
     pub field: Type,
     pub operation: &'static str,
 }
@@ -183,6 +184,16 @@ impl Analyzer<'_> {
         let field = self.shapes.union([Type::ATOM, Type::Integer]);
         let invalid = self.shapes.tuple(vec![Type::ATOM, field]);
         let error = self.shapes.tuple(vec![Type::ATOM, invalid]);
+        let missing_key = ready
+            .as_ref()
+            .and_then(|plan| plan.child)
+            .and_then(|child| {
+                self.shapes
+                    .alternatives(&child)
+                    .iter()
+                    .any(|&layout| self.shapes.has_partial_fields(layout))
+                    .then(|| self.shapes.tuple(vec![Type::ATOM, Type::ATOM]))
+            });
         self.supervisor_plan(
             children,
             Some(Initializer {
@@ -191,6 +202,7 @@ impl Analyzer<'_> {
                 ignore,
                 ready,
                 error,
+                missing_key,
                 field,
                 operation,
             }),

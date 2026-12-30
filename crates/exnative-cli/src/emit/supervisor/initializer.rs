@@ -6,7 +6,7 @@ use crate::shapes::Repr;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-fn read(
+fn lookup(
     map: Type,
     subject: &str,
     key: &str,
@@ -24,7 +24,7 @@ fn read(
     };
     let access =
         super::super::case::field_lookup(&op, subject, Type::ATOM, output.unwrap_or(field), repr);
-    format!("{{ let _key = {key:?}; ({access}).ok_or_else(_invalid)? }}")
+    format!("{{ let _key = {key:?}; {access} }}")
 }
 
 // Build factories inside the registered supervisor. The values are
@@ -45,10 +45,10 @@ pub(super) fn ready<'a>(
         {
             return default.to_owned();
         }
-        let value = read(flags, "flags", key, Some(init.field), repr);
+        let value = lookup(flags, "flags", key, Some(init.field), repr);
         let pattern = repr.shapes.pattern_for("valid", init.field, ty).unwrap();
         format!(
-            r#"match {value} {{ {pattern} => valid, bad => return Err(failure("supervisor_data", "invalid_{key}", bad)) }}"#
+            r#"match {value} {{ None => {default}, Some({pattern}) => valid, Some(bad) => return Err(failure("supervisor_data", "invalid_{key}", bad)) }}"#
         )
     };
     let strategy = option("strategy", Type::ATOM, r#""one_for_one""#);
@@ -136,24 +136,60 @@ pub(super) fn ready<'a>(
         if let Some(id) = union {
             write!(rust, "Shape{id}::V{variant}(child) => {{ ").unwrap();
         }
-        let start = read(layout, "child", "start", None, repr);
-        let id = read(layout, "child", "id", Some(Type::ATOM), repr);
-        if factories.clone().next().is_some_and(|index| {
+        // OTP checks required keys before validating any optional policy.
+        // The detail is an atom, unlike the {reason, value} validation errors.
+        let required = |key: &str, output| {
+            let value = lookup(layout, "child", key, output, repr);
+            if let Some(missing) = init.missing_key {
+                let reason = repr.shapes.convert(
+                    &format!(r#"crate::ExnShared::new(("start_spec", "missing_{key}"))"#),
+                    missing,
+                    repr.actor_exit,
+                );
+                format!("({value}).ok_or_else(|| ActorExitReason({reason}))?")
+            } else {
+                format!("({value}).ok_or_else(_invalid)?")
+            }
+        };
+        let id = required("id", Some(Type::ATOM));
+        let start = required("start", None);
+        write!(rust, "let _child_id = {id}; let start = {start}; ").unwrap();
+        // A removal or intersection can leave the key in the layout
+        // without leaving it in the actual child specification.
+        let Some(Shape::Map(_, Some(fields))) = repr.shapes.get(layout) else {
+            unreachable!("checked child specification")
+        };
+        let optional =
+            |key: &str| repr.shapes.has_partial_fields(layout) && fields.contains_key(key);
+        let missing = |key: &str| {
+            let field = lookup(layout, "child", key, None, repr);
+            format!("({field}).is_none()")
+        };
+        let supervisor = fields
+            .get("type")
+            .is_some_and(|&ty| repr.shapes.singleton_atom(ty) == Some("supervisor"));
+        let is_supervisor = if supervisor && optional("type") {
+            format!("!{}", missing("type"))
+        } else {
+            supervisor.to_string()
+        };
+        let integer_shutdown = factories.clone().next().is_some_and(|index| {
             matches!(
                 plan.children[index].shutdown,
                 crate::analysis::ChildShutdown::FromSpec { .. }
             )
-        }) {
-            let raw = read(layout, "child", "shutdown", Some(Type::Integer), repr);
-            let value = number("shutdown", raw, "start_spec", false);
+        });
+        if integer_shutdown {
+            let raw = lookup(layout, "child", "shutdown", Some(Type::Integer), repr);
+            let value = number("shutdown", "ms".into(), "start_spec", false);
             write!(
                 rust,
-                "let _shutdown = supervisor::Shutdown::Graceful(Some({value})); "
+                "let _shutdown = supervisor::Shutdown::for_child(match {raw} {{ Some(ms) => Some(supervisor::Shutdown::Graceful(Some({value}))), None => None }}, {is_supervisor}); "
             )
             .unwrap();
         }
         let duplicate = atom("_child_id");
-        write!(rust, "let _child_id = {id}; if !ids.insert(_child_id) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} let start = {start}; ").unwrap();
+        write!(rust, "if !ids.insert(_child_id) {{ return Err(failure(\"start_spec\", \"duplicate_child_name\", {duplicate})); }} ").unwrap();
         let select = factories.len() > 1;
         if select {
             rust.push_str("match start.2.len() { ");
@@ -193,7 +229,14 @@ pub(super) fn ready<'a>(
                     write!(rust, "let _input{factory}_{index} = {value}; ").unwrap();
                 }
             }
-            rust.push_str("children.push(");
+            let restart = optional("restart");
+            let shutdown = (!integer_shutdown && optional("shutdown"))
+                || (supervisor && optional("type") && !fields.contains_key("shutdown"));
+            rust.push_str(if restart || shutdown {
+                "let mut spec = "
+            } else {
+                "children.push("
+            });
             emit_child(
                 spec,
                 FactoryKind::Supervisor(factory),
@@ -203,7 +246,31 @@ pub(super) fn ready<'a>(
                 mappings,
                 repr,
             );
-            rust.push_str("); ");
+            if restart || shutdown {
+                rust.push_str("; ");
+                if restart {
+                    write!(
+                        rust,
+                        "if {} {{ spec.restart = supervisor::Restart::Permanent; }} ",
+                        missing("restart")
+                    )
+                    .unwrap();
+                }
+                if shutdown {
+                    let explicit = if fields.contains_key("shutdown") {
+                        format!(
+                            "if {} {{ None }} else {{ Some(spec.shutdown) }}",
+                            missing("shutdown")
+                        )
+                    } else {
+                        "None".into()
+                    };
+                    write!(rust, "spec.shutdown = supervisor::Shutdown::for_child({explicit}, {is_supervisor}); ").unwrap();
+                }
+                rust.push_str("children.push(spec); ");
+            } else {
+                rust.push_str("); ");
+            }
             if select {
                 rust.push_str("} ");
             }
