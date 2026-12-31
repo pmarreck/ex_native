@@ -281,20 +281,30 @@ impl Project {
         Ok(project)
     }
 
+    // Mix enters the package that is compiling the definition, even
+    // when a macro from a different package supplies its source file.
+    fn environment(&self, file: &str) -> Env {
+        let mut env = Env::new(file);
+        env.settings = self.settings.clone();
+        if let Some(settings) = &self.settings {
+            env.cwd = settings.package_root(file).map(Rc::from);
+        }
+        env
+    }
+
     pub fn expand(
         &self,
         library: &Library,
         source: &Source<'_>,
         loader: Loader,
     ) -> Expanded<Expansion> {
-        let mut env = Env::new(source.file);
+        let mut env = self.environment(source.file);
         env.discovering = self.discovering;
         env.relative_file = source.relative.into();
         env.loader = Some(loader);
         env.host = self.host.clone();
         env.library = library.clone();
         env.queries = self.queries.clone();
-        env.settings = self.settings.clone();
         env.compiling_app = self
             .settings
             .as_ref()
@@ -341,11 +351,10 @@ impl Project {
             let Some(contract) = &provider.protocol else {
                 continue;
             };
-            let mut env = Env::new(&provider.file);
+            let mut env = self.environment(&provider.file);
             env.library = library.clone();
             env.loader = Some(loader.clone());
             env.host = self.host.clone();
-            env.settings = self.settings.clone();
             let compiled = self
                 .modules
                 .iter()

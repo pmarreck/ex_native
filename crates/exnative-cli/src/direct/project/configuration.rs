@@ -106,13 +106,17 @@ pub(super) fn apply(
     out: &mut Compilation,
     specs: &mut [ApplicationSpec],
 ) -> Result<Settings, String> {
+    let for_project = |settings: Settings| {
+        settings
+            .with_environment(profile.environment.clone())
+            .with_project_root(root)
+    };
     let source = root.join(relative);
     if relative.as_os_str() == DEFAULT_CONFIG && !source.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Settings::default().with_environment(profile.environment.clone()));
+        return Ok(for_project(Settings::default()));
     }
     let file = utf8(&source)?;
-    let settings =
-        load(root, &source, profile, lib, out)?.with_environment(profile.environment.clone());
+    let settings = for_project(load(root, &source, profile, lib, out)?);
     let span = Span {
         file: file.into(),
         line: 1,

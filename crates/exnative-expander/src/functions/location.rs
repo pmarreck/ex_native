@@ -48,6 +48,7 @@ pub(super) fn kept(at: &Term) -> Option<(&Term, &Term)> {
 pub(super) fn definition_file(
     value: Term,
     cwd: Option<&std::path::Path>,
+    settings: Option<&crate::settings::Settings>,
 ) -> crate::Expanded<(Term, String)> {
     let (bytes, line) = match &value {
         Term::Binary(bytes) => (bytes, Term::int(0)),
@@ -60,12 +61,15 @@ pub(super) fn definition_file(
     let Ok(path) = std::str::from_utf8(bytes) else {
         return crate::unsupported("non-UTF-8 @file path");
     };
+    let project = || settings.and_then(|s| s.project_relative(path));
     let relative = cwd
         .and_then(|root| std::path::Path::new(path).strip_prefix(root).ok())
         .and_then(|p| p.to_str())
-        .unwrap_or(path);
+        .map(str::to_owned)
+        .or_else(project)
+        .unwrap_or_else(|| path.to_owned());
     Ok((
-        Term::tuple(vec![Term::binary(relative), line]),
+        Term::tuple(vec![Term::binary(&relative), line]),
         source_file(path, cwd),
     ))
 }

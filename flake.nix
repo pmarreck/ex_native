@@ -1353,6 +1353,16 @@
             defaults = { suffix = "-default-worker"; verified = false; };
           };
         };
+        framePaths = applicationFixture {
+          name = "frame-paths";
+          script = ./tests/m0/independent-frame-paths.sh;
+          project = ./tests/project/frame-paths.ex;
+          arm64Programs = {
+            actor = { suffix = "-actor"; verified = false; };
+            native = { suffix = "-native"; verified = false; };
+            mix = { suffix = "-mix"; verified = false; };
+          };
+        };
         reports = applicationFixture { name = "reports"; script = ./tests/m0/independent-reports.sh; };
         registry = applicationFixture { name = "registry"; script = ./tests/m0/independent-registry.sh; };
       };
@@ -11823,6 +11833,7 @@
       # Outside packages and checks, which every evaluation of the flake's
       # outputs reaches: the pilot needs the ca-derivations feature.
       legacyPackages.${system} = {
+        framePathComparison = applicationFixtures.framePaths.comparison;
         inherit raiseProfilesCheck regexJitCheck arm64JitSharing erlangSurveyCheck erlangManifestComparison erlangActorComparison;
         erlangNativeSurvey = pkgs.runCommand "exnative-erlang-native-survey" { nativeBuildInputs = [ pkgs.jq ]; } ''
           bash ${./tests/erlang/native_survey.sh} ${independentCompiler}/bin/exn ${erlangNativeProject} "$NIX_BUILD_CORES" >"$out"

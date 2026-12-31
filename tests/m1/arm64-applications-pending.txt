@@ -17,6 +17,9 @@ linux-arm64	erlang-native
 linux-arm64	etf-workers
 linux-arm64	ffi
 linux-arm64	file-stream
+linux-arm64	frame-paths-actor
+linux-arm64	frame-paths-mix
+linux-arm64	frame-paths-native
 linux-arm64	graphemes
 linux-arm64	in-place
 linux-arm64	io-stream
@@ -69,6 +72,9 @@ macos-arm64	erlang-native
 macos-arm64	etf-workers
 macos-arm64	ffi
 macos-arm64	file-stream
+macos-arm64	frame-paths-actor
+macos-arm64	frame-paths-mix
+macos-arm64	frame-paths-native
 macos-arm64	graphemes
 macos-arm64	in-place
 macos-arm64	io-stream

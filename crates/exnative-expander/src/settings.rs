@@ -26,6 +26,7 @@ pub struct Settings {
     configured: Values,
     environment: Option<String>,
     packages: Vec<(String, String, String)>,
+    project_root: Option<std::path::PathBuf>,
     // A compiler process can cache values with Application.put_env/3.
     // Only configured values belong in the runtime application defaults.
     writes: RefCell<Rc<Values>>,
@@ -46,6 +47,13 @@ impl Settings {
         self
     }
 
+    /// The entry project's canonical directory. Compiling an umbrella
+    /// child directly uses that child's root, even for shared dependencies.
+    pub fn with_project_root(mut self, root: &std::path::Path) -> Self {
+        self.project_root = Some(root.to_owned());
+        self
+    }
+
     fn package(&self, file: &str) -> Option<&(String, String, String)> {
         self.packages
             .iter()
@@ -58,9 +66,37 @@ impl Settings {
             .map(|(_, app, ver)| (app.as_str(), ver.as_str()))
     }
 
-    pub(crate) fn package_relative<'a>(&self, file: &'a str) -> Option<&'a str> {
-        let (root, _, _) = self.package(file)?;
-        std::path::Path::new(file).strip_prefix(root).ok()?.to_str()
+    pub(crate) fn package_root(&self, file: &str) -> Option<&std::path::Path> {
+        self.package(file).map(|(root, _, _)| root.as_ref())
+    }
+
+    // A sibling dependency is outside the compiling package. Keep its
+    // project-relative path in a frame instead of embedding the build root.
+    pub(crate) fn project_relative(&self, file: &str) -> Option<String> {
+        let path = std::path::Path::new(file);
+        if !path.is_absolute() {
+            return None;
+        }
+        // Leave external library locations such as GenServer alone.
+        let (package, app, _) = self.package(file)?;
+        let root = self.project_root.as_deref().unwrap_or(package.as_ref());
+        let mut prefix = std::path::PathBuf::new();
+        for base in root.ancestors() {
+            if base.parent().is_none() || base == std::path::Path::new("/nix/store") {
+                break;
+            }
+            if let Ok(tail) = path.strip_prefix(base) {
+                return prefix.join(tail).to_str().map(str::to_owned);
+            }
+            prefix.push("..");
+        }
+        // No shared project directory or volume. Avoid embedding a
+        // machine-specific checkout path or a Nix store reference.
+        let tail = path.strip_prefix(package).ok()?;
+        std::path::Path::new(app)
+            .join(tail)
+            .to_str()
+            .map(str::to_owned)
     }
 
     /// Mix compiles each dependency in its own directory. A relative
@@ -212,6 +248,47 @@ pub(crate) fn compile_env(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sibling_macro_keeps_its_dependency_directory_in_frames() {
+        let settings = Settings::default()
+            .with_project_root(std::path::Path::new("/work/app"))
+            .with_packages(vec![
+                ("/work/app/deps/a".into(), "a".into(), "1".into()),
+                ("/work/app".into(), "app".into(), "1".into()),
+                ("/work/app/deps/b".into(), "b".into(), "1".into()),
+                ("/work/shared".into(), "shared".into(), "1".into()),
+                (
+                    "/nix/store/hash-source".into(),
+                    "catalog".into(),
+                    "1".into(),
+                ),
+            ]);
+        let cwd = settings
+            .package_root("/work/app/deps/a/lib/client.ex")
+            .unwrap();
+        let provider = "/work/app/deps/b/lib/provider.ex";
+        assert_eq!(cwd, std::path::Path::new("/work/app/deps/a"));
+        assert!(std::path::Path::new(provider).strip_prefix(cwd).is_err());
+        assert_eq!(
+            settings.project_relative(provider).as_deref(),
+            Some("deps/b/lib/provider.ex")
+        );
+        assert_eq!(
+            settings
+                .project_relative("/work/shared/lib/shared.ex")
+                .as_deref(),
+            Some("../shared/lib/shared.ex")
+        );
+        assert_eq!(
+            settings
+                .project_relative("/nix/store/hash-source/lib/page.ex")
+                .as_deref(),
+            Some("catalog/lib/page.ex")
+        );
+        assert_eq!(settings.project_relative("lib/client.ex"), None);
+        assert_eq!(settings.project_relative("/application/external.ex"), None);
+    }
 
     #[test]
     fn application_asset_paths_join_segments_under_the_loaded_package() {
