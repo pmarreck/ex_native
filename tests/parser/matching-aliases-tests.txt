@@ -452,6 +452,7 @@ tests/project/exception-file-location/fixture.ex
 tests/project/exception-format-mfa/fixture.ex
 tests/project/file-helper-overlay/lib/main.ex
 tests/project/file-sync-descriptors/fixture.ex
+tests/project/frame-paths.ex
 tests/project/gen-server/actions.ex
 tests/project/gen-server/children.ex
 tests/project/gen-server/crash-report.ex

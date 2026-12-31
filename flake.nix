@@ -1421,6 +1421,8 @@
         "stream-without-enum-actor ${./tests/stdlib/native/stream_without_enum.ex} actor StreamWithoutEnum.main"
         "kept-native ${./tests/m0/independent-location.ex} native KeptDefinition.run"
         "kept-actor ${./tests/m0/independent-location.ex} actor KeptDefinition.run"
+        "frame-paths-native ${./tests/project/frame-paths.ex} native FramePaths.run"
+        "frame-paths-actor ${./tests/project/frame-paths.ex} actor FramePaths.run"
         "app-defaults-native ${./tests/project/application-defaults.ex} native AppClient.run"
         "app-defaults-actor ${./tests/project/application-defaults.ex} actor AppClient.run"
         "child-defaults-native ${./tests/project/child-defaults.ex} native ChildDefaults.run"

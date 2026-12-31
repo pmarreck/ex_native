@@ -179,6 +179,51 @@ fn uppercase_regex_warns_even_in_a_pruned_function() {
 }
 
 #[test]
+fn kept_and_attributed_definitions_use_the_compilation_directory() {
+    let source = r#"defmodule Provider do
+  defmacro __using__(_) do
+    quote location: :keep do
+      def kept, do: __ENV__.file
+    end
+  end
+end
+defmodule Client do
+  use Provider
+  @file __ENV__.file
+  def attributed, do: __ENV__.file
+end"#;
+    // A process can start at the filesystem root, where a sibling
+    // directory would still be inside the compilation directory.
+    for (root, file, expected) in [
+        ("/work/app", "/work/app/provider.ex", "provider.ex"),
+        ("/work/app", "provider.ex", "provider.ex"),
+        (
+            "/work/app",
+            "/work/sibling/provider.ex",
+            "/work/sibling/provider.ex",
+        ),
+        ("/", "/work/sibling/provider.ex", "work/sibling/provider.ex"),
+    ] {
+        let (forms, warnings) = parse_source(file, source).unwrap();
+        let mut flow = super::receivers::Flow::default();
+        flow.enter(0, &forms);
+        let mut refs = super::Lowering::default();
+        refs.report.source.files.push(file.into());
+        let result =
+            super::expand_file_from(&forms, file, std::path::Path::new(root), Default::default())
+                .unwrap();
+        let program = super::translate(file, result, warnings, refs, &mut flow, false).unwrap();
+        for name in ["kept", "attributed"] {
+            let function = program.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(
+                function.span.file, expected,
+                "{name} from {file} under {root}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_evaluated_module_output_is_reported() {
     let source = r#"defmodule Output do
   IO.write("compile ")

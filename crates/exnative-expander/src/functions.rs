@@ -204,11 +204,10 @@ pub(crate) fn store_definition(
         body
     };
     let mut def_meta = vec![Term::tuple(vec![Term::atom("line"), Term::int(e.line)])];
-    let source = match file {
-        Some(value) => Some(location::definition_file(value, e.cwd.as_deref())?),
-        None => keep
-            .map(|(item, path, _)| (item.clone(), location::source_file(path, e.cwd.as_deref()))),
-    };
+    let source = file
+        .or_else(|| keep.map(|(item, _)| item.clone()))
+        .map(|value| location::definition_file(value, e.cwd.as_deref()))
+        .transpose()?;
     let mut fun_env = e.clone();
     if let Some((mut item, path)) = source {
         // Keep the original path in __ENV__.file. The frame and Logger

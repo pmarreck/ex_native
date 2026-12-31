@@ -8,7 +8,7 @@ pub(super) fn restore(term: &mut Term) {
             if let [left, at, right] = items.as_mut_slice()
                 && list(at).is_some()
             {
-                if let Some((_, _, line)) = kept(at) {
+                if let Some((_, line)) = kept(at) {
                     *at = meta::prepend(
                         &meta::delete(&meta::delete(at, "keep"), "line"),
                         "line",
@@ -31,18 +31,20 @@ pub(super) fn restore(term: &mut Term) {
     }
 }
 
-pub(super) fn kept(at: &Term) -> Option<(&Term, &str, &Term)> {
+pub(super) fn kept(at: &Term) -> Option<(&Term, &Term)> {
     let keep @ Term::Tuple(pair) = get(at, "keep")? else {
         return None;
     };
     let [Term::Binary(file), line @ Term::Integer(_)] = pair.as_slice() else {
         return None;
     };
-    Some((keep, std::str::from_utf8(file).ok()?, line))
+    std::str::from_utf8(file).ok()?;
+    Some((keep, line))
 }
 
-/// @file supplies a path or a {path, line} pair. The payload records
-/// a relative name, while __ENV__.file resolves against the compiler cwd.
+/// Both @file and a kept quote can supply a {path, line} pair. The frame
+/// names files under the compilation directory relative to it, while
+/// __ENV__.file resolves against that directory.
 pub(super) fn definition_file(
     value: Term,
     cwd: Option<&std::path::Path>,
@@ -68,7 +70,7 @@ pub(super) fn definition_file(
     ))
 }
 
-pub(super) fn source_file(file: &str, cwd: Option<&std::path::Path>) -> String {
+fn source_file(file: &str, cwd: Option<&std::path::Path>) -> String {
     match cwd {
         Some(root) if std::path::Path::new(file).is_relative() => {
             root.join(file).to_string_lossy().into_owned()
