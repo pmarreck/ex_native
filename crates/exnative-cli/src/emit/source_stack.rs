@@ -86,8 +86,13 @@ pub(super) fn emit(
                 let argument = shapes.convert(&owned("*arguments", *ty, representation), *ty, failures.frame_argument);
                 write!(cases, "MatchExceptionTerm::V{member}(arguments) => {argument}, ").unwrap();
             }
+            // The exception enum and the argument map both have one entry
+            // per representation. Only non-argument variants need a fallback.
+            if layout.arguments.len() < representation.match_exception_terms.len() {
+                write!(cases, "_ => {arity}, ").unwrap();
+            }
             format!(
-                "if depth == 0 {{ match &failure.cause {{ RuntimeError::TypedFunctionClause {{ arguments, .. }} => match arguments.as_ref() {{ {cases} _ => {arity}, }}, _ => {arity}, }} }} else {{ {arity} }}"
+                "if depth == 0 {{ match &failure.cause {{ RuntimeError::TypedFunctionClause {{ arguments, .. }} => match arguments.as_ref() {{ {cases}}}, _ => {arity}, }} }} else {{ {arity} }}"
             )
         },
     );
