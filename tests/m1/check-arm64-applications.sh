@@ -16,9 +16,19 @@ compare_platform() {
         return 1
     }
     while IFS=$'\t' read -r name reference extra; do
-        [[ $name =~ ^[a-z0-9-]+$ && -n $reference && -z $extra ]] || return 1
+        [[ $name =~ ^[a-z0-9-]+$ && -n $reference ]] || return 1
         [[ ! -v seen[$name] ]] || return 1
         seen[$name]=1
+        if [[ $reference == '!' ]]; then
+            if [[ $extra != *[![:space:]]* || $extra == *$'\t'* ]]; then
+                echo "Missing or invalid exclusion reason for $name" >&2
+                return 1
+            fi
+            printf '%s\t%s\texcluded\n' "$platform" "$name" >> application-gaps || return 1
+            printf '%s\t%s\t-\t-\texcluded\t%s\n' "$platform" "$name" "$extra"
+            continue
+        fi
+        [[ -z $extra ]] || return 1
         if [[ $reference == - ]]; then
             printf '%s\t%s\n' "$platform" "$name" >> application-gaps || return 1
             printf '%s\t%s\t-\t-\tpending\n' "$platform" "$name"
@@ -62,6 +72,13 @@ expect_rejection() {
 }
 
 compare "$linux" "$mac"
+{ cat "$catalog"; printf 'unexplained\t!\t  \n'; } > missing-reason
+catalog=missing-reason expect_rejection 'Missing or invalid exclusion reason for unexplained' "$linux" "$mac"
+# An exclusion with a reason still needs a corresponding registry entry.
+awk -F '\t' 'BEGIN { OFS="\t" }
+    $1 == "project-source" { $2 = "!"; $3 = "Test exclusion with a reason" }
+    { print }' "$catalog" > reclassified-applications
+catalog=reclassified-applications expect_rejection 'application coverage changed' "$linux" "$mac"
 expect_rejection 'Unexpected application platform for linux-arm64' "$mac" "$linux"
 expect_rejection 'Unexpected application platform for macos-arm64' "$linux" "$linux"
 { cat "$catalog"; printf 'unmeasured\t-\n'; } > extended-applications

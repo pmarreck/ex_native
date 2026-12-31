@@ -1130,23 +1130,73 @@
           operatingSystemProcessIdApp localNodeApp iodataApp
           operatingSystemClockApp portableTermHashApp binaryBasicsApp;
       } // registryStartupApps;
-      closureFamilies = [
-        upstreamSourceApps
-        { inherit cScalars cCallbacks sharedLibraryApplication; }
-        { inherit emojiGraphemeApp graphemeRuleApp; }
-        { inherit unicodeCaseContextApp; }
-        { inherit stringNormalizationConformanceApp; }
-        runtimeApplications
-        numericApplications
-        mathApplications
-        snippetApplications
-        (patternApplications // { inherit conditionLoop; })
-        tailApplications
-        bitApplications
-        comprehensionApplications
-        processApplications
-        networkApplications
-      ];
+      # Every group in the closure audit has an ARM64 status. Reading
+      # the catalog inspects names and reasons only. The Linux AMD64
+      # products themselves are inputs only to the closure audit.
+      applicationAuditGroups = let
+        group = roots: { inherit roots; };
+        family = apps: group (builtins.attrValues apps);
+        excluded = reason: roots: { inherit roots reason; };
+      in {
+        compilers = excluded "sdkLinuxArm64HardwareCheck and macosSdkLinkCheck compile and run fixtures with the ARM64 toolchains."
+          [ portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64 ];
+        windows = excluded "windowsCompiler and windowsSdk exercise Windows AMD64. Windows ARM64 remains separate."
+          [ windowsAmd64Compiler windowsAmd64Sdk windowsSdkPrograms ];
+        macos = excluded "macosSdkCheck, macosSdkLinkCheck and macosArm64App.developmentCheck run on macOS and have no Linux form."
+          [ macosArm64Compiler macosSdk macosSdkCheck macosSdkLinkPrograms macosArm64App.development ];
+        wasi = excluded "wasiCompilerProbe checks the WASI compiler. arm64SdkExecution runs the guest output under Wasmtime."
+          [ wasiCompiler wasiCompilerBundle wasiSourceApplication ];
+
+        cli-preference = group [ cliPreference ];
+        runtime-code = group [ runtimeCodeEvidence ];
+        basic-examples = group [
+          applications.hello applications.calls applications.puts
+          applications.defaults applications.sigil applications.pruned
+        ];
+        standalone = group [ independentStandalone ];
+        applications = group [ independentApplications ];
+        enumerable = group [ independentEnumerable ];
+        projects = group [ independentProjects ];
+        project-source = group [ projectSourceNative ];
+        erlang = group [ independentErlang ];
+        erlang-functions = group [ independentErlangFunctions ];
+        erlang-manifest = group [ independentErlangManifest ];
+        erlang-actors = group [ independentErlangActors ];
+        erlang-native = group [ erlangNativeApplication ];
+        actor-transfer = group [ actorTransferSource ];
+        in-place = group [ inPlaceSource ];
+        supervisor = group [ supervisorApplication ];
+        rust-crate = group [ rustCrateExample ];
+        stdlib-version = group [ stdlibVersionMixApp ];
+        etf-workers = group [ etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker ];
+        prime-job = group [ primeJobWorker ];
+
+        stdlib-native = family stdlibNativeApplications;
+        upstream-direct = family upstreamDirectApps;
+        prerequisites = family independentPrerequisites;
+        io-stream = family ioStreamApps;
+        binary-input = family binaryInputApps;
+        utf8-bare = group stringUtf8Bare;
+        file-stream = group [ fileStreamEvidence.app fileStreamCountEvidence.app ];
+        values = family independentValues;
+        pruning = family pruningApplications;
+        actors = family actorApplications;
+        upstream-source = family upstreamSourceApps;
+        ffi = group [ cScalars cCallbacks sharedLibraryApplication ];
+        graphemes = group [ emojiGraphemeApp graphemeRuleApp ];
+        unicode-case = group [ unicodeCaseContextApp ];
+        string-normalization = group [ stringNormalizationConformanceApp ];
+        runtime = family runtimeApplications;
+        numeric = family numericApplications;
+        math = family mathApplications;
+        snippets = family snippetApplications;
+        patterns = family (patternApplications // { inherit conditionLoop; });
+        tail = family tailApplications;
+        bits = family bitApplications;
+        comprehensions = family comprehensionApplications;
+        processes = family processApplications;
+        network = family networkApplications;
+      };
       erlangManifestSources = pkgs.lib.fileset.toSource {
         root = ./tests/project/erlang-manifest;
         fileset = pkgs.lib.fileset.unions [
@@ -1268,7 +1318,7 @@
       '';
       # Run each fixture independently. Only the comparison may see both
       # build products. The closure audit follows each Rust derivation.
-      applicationFixture = { name, script, project ? null, arm64Output ? null }:
+      applicationFixture = { name, script, project ? null, arm64Programs ? {} }:
         let
           arguments = mode: "${./tests/m0/independent-observe.sh} ${mode}"
             + pkgs.lib.optionalString (project != null) " ${project}";
@@ -1280,9 +1330,16 @@
             bash ${script} ${arguments "oracle"}
           '';
         in {
-          inherit native name oracle project arm64Output;
+          inherit native name oracle project arm64Programs;
           comparison = pkgs.runCommand "exnative-${name}-comparison" {} ''
             diff -ru ${oracle} ${native}
+            # Once a fixture has per-program coverage, every host transcript
+            # needs a row, including those still waiting for an ARM64 run.
+            ${pkgs.lib.optionalString (arm64Programs != {}) ''
+              printf '%s\n' ${pkgs.lib.escapeShellArgs (builtins.attrNames arm64Programs)} > expected
+              find ${oracle} -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort > actual
+              diff -u expected actual
+            ''}
             touch "$out"
           '';
         };
@@ -1291,19 +1348,26 @@
           name = "callback-traces";
           script = ./tests/m0/independent-callback-traces.sh;
           project = ./tests/m0/callback-traces;
-          arm64Output = "callbacks";
+          arm64Programs = {
+            callbacks = { suffix = ""; verified = true; };
+            defaults = { suffix = "-default-worker"; verified = false; };
+          };
         };
         reports = applicationFixture { name = "reports"; script = ./tests/m0/independent-reports.sh; };
         registry = applicationFixture { name = "registry"; script = ./tests/m0/independent-registry.sh; };
       };
       # The guest receives only source. Pair its output with Elixir here.
-      # This inventory covers applicationFixtures, not the separate
-      # independentApplications, independentProjects or independentEnumerable.
-      arm64ApplicationCatalog = pkgs.writeText "arm64-applications.tsv"
-        (pkgs.lib.concatMapStrings (fixture:
-          let reference = if fixture.arm64Output == null then "-"
-            else "${fixture.oracle}/${fixture.arm64Output}";
-          in "${fixture.name}\t${reference}\n") (builtins.attrValues applicationFixtures));
+      arm64ApplicationCatalog = pkgs.writeText "arm64-applications.tsv" (
+        pkgs.lib.concatMapStrings (fixture:
+          if fixture.arm64Programs == {} then "${fixture.name}\t-\n"
+          else pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (output: program:
+            let reference = if program.verified then "${fixture.oracle}/${output}" else "-";
+            in "${fixture.name}${program.suffix}\t${reference}\n") fixture.arm64Programs)
+        ) (builtins.attrValues applicationFixtures)
+        + pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (name: entry:
+          let status = if entry ? reason then "!\t${entry.reason}" else "-";
+          in "${name}\t${status}\n") applicationAuditGroups)
+      );
       reportComparison = applicationFixtures.reports.comparison;
       projectSourceScript = ./tests/m0/independent-project-source.sh;
       # Feed the same generated Elixir to the parser corpus and actor
@@ -1863,27 +1927,9 @@
         # Follow the normal application builds too. Their differential
         # tests use Elixir separately and are deliberately outside roots.
         ${pkgs.lib.concatMapStringsSep "\n" (app:
-          "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots") ([
-            portableCompiler arm64Compiler sdkFixture sdkLinuxAmd64 sdkLinuxArm64
-            windowsAmd64Compiler windowsAmd64Sdk windowsSdkPrograms
-            macosArm64Compiler macosSdk macosSdkCheck macosSdkLinkPrograms macosArm64App.development
-            wasiCompiler wasiCompilerBundle wasiSourceApplication
-            cliPreference runtimeCodeEvidence
-            applications.hello applications.calls applications.puts
-            independentStandalone independentProjects independentEnumerable
-            independentApplications projectSourceNative independentErlang independentErlangFunctions independentErlangManifest independentErlangActors erlangNativeApplication
-            applications.defaults applications.sigil applications.pruned
-            actorTransferSource inPlaceSource supervisorApplication rustCrateExample stdlibVersionMixApp
-            etfWorker etfBinaryWorker etfIntegerWorker etfAtomWorker etfTermWorker primeJobWorker
-          ] ++ builtins.attrValues stdlibNativeApplications
-            ++ map (fixture: fixture.native) (builtins.attrValues applicationFixtures)
-            ++ builtins.attrValues upstreamDirectApps
-            ++ builtins.attrValues independentPrerequisites
-            ++ builtins.attrValues ioStreamApps
-            ++ builtins.attrValues binaryInputApps ++ stringUtf8Bare
-            ++ [ fileStreamEvidence.app fileStreamCountEvidence.app ]
-            ++ builtins.attrValues independentValues ++ builtins.attrValues pruningApplications ++ builtins.attrValues actorApplications
-            ++ pkgs.lib.concatMap builtins.attrValues closureFamilies)}
+          "echo ${builtins.unsafeDiscardOutputDependency app.drvPath} >> roots")
+          (map (fixture: fixture.native) (builtins.attrValues applicationFixtures)
+            ++ pkgs.lib.concatMap (entry: entry.roots) (builtins.attrValues applicationAuditGroups))}
         bash ${./nix/derivation-closure.sh} roots > inputs
         if grep -E '/[a-z0-9]{32}-(elixir|erlang|exnative-windows-amd64-frontend-fixture|exnative-frontend|exnative-compiled-frontend|exnative-(parser(-alias)?|project-(source|role))-oracle|exnative-parser-alias-join-frames|exnative-evaluator-recordings|exnative-expander-recordings)(-|\.)' inputs ${independentClosure}/store-paths; then
           echo "Elixir or Erlang in the independent compiler closure" >&2
@@ -11859,6 +11905,8 @@
           LANG = "C.UTF-8";
         } ''
           grep -Fx 'shared JIT matched' ${macosSdkLinkCheck}/jit.native.txt
+          diff -u ${macosSdkCheck}/captured-literal.txt ${macosSdkLinkCheck}/captured-literal.txt
+          grep -Fx 'café!' ${macosArm64App.developmentCheck}
           grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' ${macosSdkLinkCheck}/tls-loopback.txt
           grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' ${sdkLinuxArm64HardwareCheck}
           grep -Fx 'EXN_ARM64_SYSTEM_PROBE_PASSED' ${sdkLinuxArm64HardwareCheck}
