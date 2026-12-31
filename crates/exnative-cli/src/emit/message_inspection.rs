@@ -31,6 +31,7 @@ impl Inspectors {
             track_function: false,
             record_calls: false,
             warning_callers: None,
+            paths: None,
             ..representation
         };
         let error = if runtime_errors {

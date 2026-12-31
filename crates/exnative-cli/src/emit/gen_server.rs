@@ -157,7 +157,8 @@ pub(super) fn start<'a>(
     } else {
         rust.push_str("gen_server::registered(_actor, _server_name)");
     }
-    write!(rust, "; match if let Some(start) = _existing {{ start }} else {{ gen_server::start(_actor, _server_name, {relation}, {timeout}, move |_actor| Box::pin(async move {{ ").unwrap();
+    write!(rust, "; match if let Some(start) = _existing {{ start }} else {{ gen_server::start(_actor, _server_name, {relation}, {timeout}, move |_actor| ").unwrap();
+    representation.begin_actor_callback(rust);
     if let Some(directory) = &plan.options.directory {
         rust.push_str("{ let _actor_callback = _directory_key.clone(); match ");
         emit_protected(

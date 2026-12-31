@@ -157,7 +157,7 @@ fn reported_failure(expression: &TypedExpr) -> bool {
     )
 }
 
-fn collect_calls<'a>(
+pub(super) fn collect_calls<'a>(
     expression: &'a TypedExpr,
     origin: &'a FunctionId,
     tail: bool,
@@ -176,6 +176,29 @@ fn collect_calls<'a>(
             ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
                 ptr::eq(child, body.as_ref())
             }
+            // A callback starts a new stack. Its synthesized invocation
+            // must not add the site that installed it. Expressions that
+            // compute its arguments still belong to the installing actor.
+            ExprKind::SupervisorStart(plan) => {
+                plan.initialize
+                    .as_ref()
+                    .is_some_and(|init| ptr::eq(child, &init.call))
+                    || plan.children.iter().any(|spec| ptr::eq(child, &spec.start))
+            }
+            ExprKind::ApplicationStart(plan) => plan
+                .applications
+                .iter()
+                .filter_map(|app| app.callback.as_ref())
+                .any(|callback| {
+                    ptr::eq(child, &callback.tree.start)
+                        || callback.shutdown.iter().any(|state| {
+                            state
+                                .prepare
+                                .iter()
+                                .chain(&state.stop)
+                                .any(|call| ptr::eq(child, call))
+                        })
+                }),
             // Server callbacks execute on the child stack. The start
             // arguments and options are still evaluated by the parent.
             ExprKind::GenServerStart(plan) => {

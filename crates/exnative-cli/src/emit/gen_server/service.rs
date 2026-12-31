@@ -45,7 +45,9 @@ pub(super) fn run<'a>(
     let continuation_name =
         continuation.map_or_else(|| "()".into(), |layout| representation.rust_type(layout));
     let select = system::selector(plan, representation);
-    write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, {select}, move |_actor, _event, _state, _suspended| Box::pin(async move {{ match _event {{ ").unwrap();
+    write!(rust, "move |_actor, (_state, _next): ({state_name}, gen_server::Next<{continuation_name}>)| Box::pin(async move {{ gen_server::serve(_actor, _state, _next, {select}, move |_actor, _event, _state, _suspended| ").unwrap();
+    representation.begin_actor_callback(rust);
+    rust.push_str("match _event { ");
     if let Some(mail) = representation.actor_message {
         rust.push_str("gen_server::Event::Message(message) => match &message.0 { ");
 

@@ -56,10 +56,19 @@ pub(super) fn dispatchers<'a>(
                 spawns
             });
         let output = format!("Result<{result}, {error}>");
-        if erase_future {
-            writeln!(rust, "}}\n\nfn exn_dispatch_{dispatch}<'actor>(mut state: ExnDispatch{dispatch}, _actor: &'actor ActorContext{warning}) -> std::pin::Pin<Box<dyn std::future::Future<Output={output}> + Send + 'actor>> {{ Box::pin(async move {{").unwrap();
+        let path = if representation.tracks_callers(&group.members[0]) {
+            if erase_future {
+                ", _callers: &'actor CallerPath<'actor>"
+            } else {
+                ", _callers: &CallerPath<'_>"
+            }
         } else {
-            writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}{warning}) -> {output} {{").unwrap();
+            ""
+        };
+        if erase_future {
+            writeln!(rust, "}}\n\nfn exn_dispatch_{dispatch}<'actor>(mut state: ExnDispatch{dispatch}, _actor: &'actor ActorContext{warning}{path}) -> std::pin::Pin<Box<dyn std::future::Future<Output={output}> + Send + 'actor>> {{ Box::pin(async move {{").unwrap();
+        } else {
+            writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}{warning}{path}) -> {output} {{").unwrap();
         }
         rust.push_str("    'exn_dispatch: loop {\n        match state {\n");
         for member in &group.members {
@@ -160,9 +169,10 @@ pub(super) fn transfer<'a>(
         unreachable!("tail transfers emit tail calls");
     };
     let index = indices[target];
+    let traced = representation.tracks_callers(target);
     match mechanism {
         TailMechanism::Become => {
-            let prefix = if representation.warning_callers.is_some() {
+            let prefix = if representation.warning_callers.is_some() || traced {
                 "exn_with_caller"
             } else {
                 "exn"
@@ -195,12 +205,18 @@ pub(super) fn transfer<'a>(
     }
     if representation.actor_context && matches!(mechanism, TailMechanism::Become) {
         rust.push_str("_actor");
-        if representation.warning_callers.is_some() {
+        if representation.warning_callers.is_some() || traced {
             rust.push_str(", ");
         }
     }
     if representation.warning_callers.is_some() && matches!(mechanism, TailMechanism::Become) {
         rust.push_str("_warning_parent");
+        if traced {
+            rust.push_str(", ");
+        }
+    }
+    if traced && matches!(mechanism, TailMechanism::Become) {
+        rust.push_str("_callers");
     }
     rust.push_str(match mechanism {
         TailMechanism::Become => ")",

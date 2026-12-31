@@ -1285,6 +1285,7 @@
           '';
         };
       applicationFixtures = {
+        callbackTraces = applicationFixture "callback-traces" ./tests/m0/independent-callback-traces.sh;
         reports = applicationFixture "reports" ./tests/m0/independent-reports.sh;
         registry = applicationFixture "registry" ./tests/m0/independent-registry.sh;
       };

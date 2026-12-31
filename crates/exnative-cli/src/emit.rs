@@ -39,6 +39,7 @@ mod iodata;
 mod layout;
 mod library_frames;
 mod list_myers;
+mod live_callers;
 mod local_nodes;
 mod loop_label;
 mod map_keys;
@@ -243,6 +244,7 @@ struct Representation<'a> {
     /// The frontend's directory, whose files a frame names relative to it.
     frontend_directory: Option<&'a str>,
     warning_callers: Option<&'a time_warnings::Callers>,
+    paths: Option<&'a live_callers::Paths<'a>>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     /// The sites of arithmetic on an operand that may not be a number whose
     /// native report blames the operation (emit/arithmetic_blame.rs).
@@ -583,6 +585,7 @@ pub fn package(
             Some((&function.origin, (function.span.file.as_str(), file)))
         })
         .collect();
+    let paths = live_callers::Paths::collect(program);
     let warning_callers = capabilities
         .contains_key(&Capability::TIME_UNIT_WARNING)
         .then(|| time_warnings::collect(program));
@@ -767,6 +770,7 @@ pub fn package(
         compiled_frame_files: &compiled_frame_files,
         frontend_directory: program.frontend_directory.as_deref(),
         warning_callers: warning_callers.as_ref(),
+        paths: paths.as_ref(),
         native_float_multiply: &native_float_multiply,
         arithmetic_blame: &arithmetic_blame,
         replaced_callers: &replaced_callers,
@@ -1736,6 +1740,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             continue;
         }
         let looping = matches!(function.tail, FunctionTail::Loop);
+        let traced = representation.tracks_callers(id);
         let plan = cons_loop::plan(id, function, representation);
         let mut outline_raises = false;
         if capabilities.contains_key(&Capability::NON_TAIL_RECURSION)
@@ -1766,7 +1771,8 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 };
                 let ty = representation.rust_type(*ty);
                 // The caller for warnings passes its parameters on by name.
-                let named = plan.is_some() || looping || representation.warning_callers.is_some();
+                let named =
+                    plan.is_some() || looping || traced || representation.warning_callers.is_some();
                 if !named && moves::is_unread_parameter(*version) {
                     return format!("_: {ty}");
                 }
@@ -1791,13 +1797,15 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             format!("std::io::Result<{body_type}>")
         };
-        let (name, params) = if representation.warning_callers.is_some() {
+        let warnings = representation.warning_callers.is_some();
+        let (name, params) = if warnings || traced {
             let fallback = function
                 .params
                 .iter()
                 .map(|(version, _)| format!("v{version}"))
                 .chain(representation.actor_context.then_some("_actor".into()))
-                .chain(std::iter::once("\"<runtime>\"".into()))
+                .chain(warnings.then_some("\"<runtime>\"".into()))
+                .chain(traced.then_some("&CallerPath::ROOT".into()))
                 .collect::<Vec<_>>()
                 .join(", ");
             let await_result = if asynchronous.is_empty() {
@@ -1809,11 +1817,15 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 rust,
                 "{asynchronous}fn exn_{index}({params}) -> {result} {{ exn_with_caller_{index}({fallback}){await_result} }}"
             ).unwrap();
-            let params = if params.is_empty() {
-                "_warning_parent: &'static str".into()
-            } else {
-                format!("{params}, _warning_parent: &'static str")
-            };
+            let params = [
+                (!params.is_empty()).then_some(params.as_str()),
+                warnings.then_some("_warning_parent: &'static str"),
+                traced.then_some("_callers: &CallerPath<'_>"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
             (format!("exn_with_caller_{index}"), params)
         } else {
             (format!("exn_{index}"), params)
@@ -1843,8 +1855,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 } else {
                     ""
                 };
+                let path = if traced { ", _callers" } else { "" };
                 let call = format!(
-                    "exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}{warning}){await_result}"
+                    "exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}{warning}{path}){await_result}"
                 );
                 let result = program.dispatchers[dispatch].result;
                 if representation.shapes.same_repr(function.body.ty, result) {
@@ -1929,6 +1942,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     let entry = indices[&program.entry];
     if let Some(failures) = representation.actor_failures {
+        if paths.is_some() {
+            rust.push_str(include_str!("runtime/live_callers.rs"));
+        }
         source_stack::emit(&mut rust, failures, representation);
     }
     let entry_call = if actors {
@@ -5203,7 +5219,9 @@ fn expression<'a>(
             rust.push_str("{ let _actor_callback = ");
             case::operand(callback, indices, rust, line, mappings, representation);
             let result = representation.rust_type(body.ty);
-            write!(rust, "; hibernate::suspend(Box::new(move |_actor| Box::pin(async move {{ let _: {result} = ").unwrap();
+            rust.push_str("; hibernate::suspend(Box::new(move |_actor| ");
+            representation.begin_actor_callback(rust);
+            write!(rust, "let _: {result} = ").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str("; Ok(()) }))).await?; unreachable!() }");
         }
@@ -5264,7 +5282,17 @@ fn expression<'a>(
             } else {
                 ("", "")
             };
-            write!(rust, "{separator}{spawn}({initial}move |child| async move {{ let _actor = &child; let _result = {start}(async {{ Ok::<{result}, RuntimeError>(").unwrap();
+            write!(
+                rust,
+                "{separator}{spawn}({initial}move |child| async move {{ let _actor = &child; "
+            )
+            .unwrap();
+            representation.reset_callers(rust);
+            write!(
+                rust,
+                "let _result = {start}(async {{ Ok::<{result}, RuntimeError>("
+            )
+            .unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
             write!(rust, ") }}).await{finish}; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(error.source_error(), RuntimeError::Exited(_)) {{ let _ = error.report(true, false); }} }} }}").unwrap();
@@ -5775,9 +5803,14 @@ fn expression<'a>(
                 .as_ref()
                 .map(|module| format!("Some({module:?})"));
             let boundary = module.as_deref().unwrap_or("None");
+            let stack = if representation.paths.is_some() {
+                "handler_stack(_callers, "
+            } else {
+                "source_stack("
+            };
             write!(
                 rust,
-                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; if failure.partial {{ return Err(RuntimeError::UnsupportedStacktrace); }} source_stack(failure, failure.cause.has_exception_info(), {boundary}) }}"
+                "{{ let RuntimeError::Source(failure) = &_try_error else {{ return Err(RuntimeError::UnsupportedStacktrace); }}; if failure.partial {{ return Err(RuntimeError::UnsupportedStacktrace); }} {stack}failure, failure.cause.has_exception_info(), {boundary}) }}"
             )
             .unwrap();
         }
@@ -9950,6 +9983,7 @@ fn expression<'a>(
             rust.push_str(" }");
         }
         ExprKind::Call(id, args) => {
+            let path = representation.caller_arg(id, expr);
             let caller = representation
                 .warning_callers
                 .map(|sites| time_warnings::caller(sites, expr));
@@ -9972,7 +10006,7 @@ fn expression<'a>(
             }
             let prefix = if representation.in_message {
                 message_inspection::FUNCTION_PREFIX
-            } else if caller.is_some() {
+            } else if caller.is_some() || path.is_some() {
                 "exn_with_caller"
             } else {
                 "exn"
@@ -10002,12 +10036,18 @@ fn expression<'a>(
             }
             if representation.actor_context {
                 rust.push_str("_actor");
-                if caller.is_some() {
+                if caller.is_some() || path.is_some() {
                     rust.push_str(", ");
                 }
             }
             if let Some(caller) = caller {
                 rust.push_str(caller);
+                if path.is_some() {
+                    rust.push_str(", ");
+                }
+            }
+            if let Some(path) = path {
+                rust.push_str(&path);
             }
             if boxed {
                 rust.push(')');

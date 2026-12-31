@@ -492,14 +492,16 @@ check_translation() {
     (kernel 10.6.3.4) logger_backend.erl:104: :logger_backend.do_apply_filters/4
     (kernel 10.6.3.4) logger_backend.erl:89: :logger_backend.apply_filters/4
     (kernel 10.6.3.4) logger_backend.erl:35: :logger_backend.log_allowed/3
-    (native_logger_boot 0.1.0) lib/boot.ex:$((line + 10)): NativeLoggerBoot.main/0
-    probe.exs:7: (file)
 TEXT
     else
       cat <<'TEXT'
     (logger 1.20.5) frontend/native_helpers/logger_utils.ex:70: Logger.Utils.dispatch/5
     (logger 1.20.5) frontend/native_helpers/logger_utils.ex:41: Logger.Utils.translator/2
 TEXT
+    fi
+    echo "    (native_logger_boot 0.1.0) lib/boot.ex:$((line + 10)): NativeLoggerBoot.main/0"
+    if [[ $mode == oracle ]]; then
+      echo '    probe.exs:7: (file)'
     fi
     echo
   done <<'TEXT'
@@ -512,4 +514,4 @@ TEXT
 }
 check_translation | diff -u - "$out/failed-translator"
 # Compare all shared output after validating each complete trace.
-sed -i '/^    /{ /BrokenReporter.translate\/4/!d; }' "$out/failed-translator"
+sed -i -E '/^    /{ /(BrokenReporter\.translate\/4|NativeLoggerBoot\.main\/0)$/!d; }' "$out/failed-translator"

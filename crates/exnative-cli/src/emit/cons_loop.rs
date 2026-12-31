@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 pub(super) struct Plan<'a> {
     function: &'a LoweredFunction,
     sites: Vec<&'a TypedExpr>,
+    traced: bool,
 }
 
 fn after_bindings(body: &TypedExpr) -> &TypedExpr {
@@ -87,7 +88,11 @@ pub(super) fn plan<'a>(
         }
         sites.push(body);
     }
-    (!sites.is_empty()).then_some(Plan { function, sites })
+    (!sites.is_empty()).then_some(Plan {
+        function,
+        sites,
+        traced: representation.tracks_callers(id),
+    })
 }
 
 impl Plan<'_> {
@@ -106,7 +111,15 @@ impl Plan<'_> {
             }
             rust.push_str("), ");
         }
-        write!(rust, "}} let mut _pending = Vec::new(); let mut _answer = {{ let _heads = &mut _pending; (move || -> {result} {{ 'exn_self: loop {{ return Ok(").unwrap();
+        write!(rust, "}} let mut _pending = Vec::new(); let mut _answer = {{ let _heads = &mut _pending; (move || -> {result} {{ ").unwrap();
+        if self.traced {
+            rust.push_str("let mut _sites: Vec<&'static SourceFrame> = Vec::new(); ");
+        }
+        rust.push_str("'exn_self: loop { ");
+        if self.traced {
+            rust.push_str("let _callers = &_callers.enter(&_sites); ");
+        }
+        rust.push_str("return Ok(");
     }
 
     pub(super) fn finish(&self, rust: &mut String, rep: Representation<'_>) {
@@ -197,7 +210,20 @@ impl Plan<'_> {
             call_argument(arg, target, i, indices, rust, line, mappings, rep);
             rust.push_str(", ");
         }
-        rust.push_str("); _heads.push(_items); (");
+        rust.push_str("); _heads.push(_items); ");
+        // Only the latest distinct sites can be observed. Bound the extra
+        // trace storage even if every item comes from a different arm.
+        if self.traced
+            && let Some(origin) = rep.actor_frames.get(&actor_frames::site(tail))
+        {
+            let frame = source_frame(origin, &tail.span, rep);
+            write!(
+                rust,
+                "let _site = &{frame}; if _sites.last() != Some(&_site) {{ if _sites.len() == DEFAULT_BACKTRACE_DEPTH {{ _sites.remove(0); }} _sites.push(_site); }} "
+            )
+            .unwrap();
+        }
+        rust.push('(');
         for (version, _) in &self.function.params {
             write!(rust, "v{version}, ").unwrap();
         }

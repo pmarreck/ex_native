@@ -11,7 +11,8 @@ pub(super) fn emit<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    rust.push_str("move |_actor, _reason, _server_arg1, _message, _banner| Box::pin(async move { ");
+    rust.push_str("move |_actor, _reason, _server_arg1, _message, _banner| ");
+    representation.begin_actor_callback(rust);
     if let Some(callback) = &plan.terminate {
         rust.push_str("let _server_arg0 = _reason.0.clone(); let (_reason, _banner, _terminate_failed) = match ");
         Callback::Terminate.protect(callback, indices, rust, line, mappings, representation);

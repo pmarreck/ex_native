@@ -230,7 +230,8 @@ pub(super) fn emit_shutdown<'a>(
     let shapes = representation.shapes;
     for (index, state) in states.iter().enumerate() {
         let ty = representation.rust_type(state.state);
-        write!(rust, "let _prepare_shutdown{index} = |_state: {ty}| -> application::Prepare<ActorMessage, ActorExitReason, ActorDictionary> {{ Box::new(move |_actor| Box::pin(async move {{ ").unwrap();
+        write!(rust, "let _prepare_shutdown{index} = |_state: {ty}| -> application::Prepare<ActorMessage, ActorExitReason, ActorDictionary> {{ Box::new(move |_actor| ").unwrap();
+        representation.begin_actor_callback(rust);
         if let Some(prepare) = &state.prepare {
             rust.push_str("let _start_arg0 = _state.clone(); let _prepared = match ");
             emit_protected(prepare, indices, rust, line, mappings, representation);
@@ -252,7 +253,9 @@ pub(super) fn emit_shutdown<'a>(
             rust.push_str("let _prepared = _state; ");
         }
         if let Some(stop) = &state.stop {
-            rust.push_str("let _stop: application::Stop<ActorMessage, ActorExitReason, ActorDictionary> = Box::new(move |_actor| Box::pin(async move { let _start_arg0 = _prepared; let _ = ");
+            rust.push_str("let _stop: application::Stop<ActorMessage, ActorExitReason, ActorDictionary> = Box::new(move |_actor| ");
+            representation.begin_actor_callback(rust);
+            rust.push_str("let _start_arg0 = _prepared; let _ = ");
             emit_protected(stop, indices, rust, line, mappings, representation);
             rust.push_str("; })); Some(_stop)");
         } else {

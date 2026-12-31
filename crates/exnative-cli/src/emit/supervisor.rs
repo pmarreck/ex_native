@@ -116,7 +116,9 @@ pub(super) fn start<'a>(
     let mut rejected = String::from("unreachable!()");
     rust.push_str("match supervisor::start_link(_actor, _name, ");
     if let Some(init) = &plan.initialize {
-        rust.push_str("move |_actor| Box::pin(async move { match ");
+        rust.push_str("move |_actor| ");
+        representation.begin_actor_callback(rust);
+        rust.push_str("match ");
         emit_protected(&init.call, indices, rust, line, mappings, representation);
         let error = actor_exit_reason("error", representation);
         rust.push_str(" { Ok(initialized) => { ");
@@ -354,7 +356,7 @@ pub(super) fn emit_child<'a>(
         };
         write!(rust, "let _start_arg{index} = _child_arg{index}{clone}; ").unwrap();
     }
-    rust.push_str("Box::pin(async move { ");
+    representation.begin_actor_callback(rust);
     if let FactoryKind::Application(states) = factory {
         application::emit_shutdown(states, indices, rust, line, mappings, representation);
     }
