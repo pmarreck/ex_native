@@ -91,6 +91,22 @@ printf '[2080, 2080, 2080, 2080]\nshared JIT matched\n' > jit.expected
 diff -u jit.expected jit.out
 send_file jit-graph
 printf 'ARM64 SDK shared PCRE2 machine code matched in the ARM64 Linux guest\n'
+(
+    callback_project=/fixtures/callback-traces
+    # The guest's work directory shares RAM with the compiler. Record
+    # remaining memory after each build, including its retained files.
+    development() {
+        "$@"
+        grep '^MemAvailable:' /proc/meminfo
+    }
+    clean() { env -i "$@"; }
+    read -r started _ < /proc/uptime
+    grep '^MemAvailable:' /proc/meminfo
+    # shellcheck source=tests/m1/callback-traces-sdk.sh
+    . /fixtures/callback-traces-sdk.sh
+    read -r finished _ < /proc/uptime
+    printf 'ARM64 callback trace guest uptime before and after: %s %s\n' "$started" "$finished"
+)
 "$exn" build /fixtures/shared.ex --native --dynamic --release --out shared
 ./shared '/fixtures/library one.so' '/fixtures/library two.so' > shared.out
 printf '%s\n' library value 31 32 211 33 2.5 24 54 > shared.expected
@@ -108,4 +124,7 @@ printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConn
 cmp response.expected response
 wait "$server"
 printf 'ARM64 SDK Cargo build scripts and HTTP loopback passed in the ARM64 Linux guest\n'
+read -r elapsed _ < /proc/uptime
+printf 'ARM64 SDK guest uptime at completion: %s\n' "$elapsed"
+grep '^MemAvailable:' /proc/meminfo
 printf 'EXN_ARM64_SYSTEM_PROBE_PASSED\n'

@@ -221,6 +221,8 @@ frontend/stdlib/string.chars.version.requirement.ex Elixir.String.Chars.Version.
 frontend/stdlib/version.ex Elixir.Version
 frontend/stdlib/version.invalid_requirement_error.ex Elixir.Version.InvalidRequirementError
 frontend/stdlib/version.invalid_version_error.ex Elixir.Version.InvalidVersionError
+m0/callback-traces/lib/trace.ex Elixir.CallbackTrace
+m0/callback-traces/lib/trace.ex Elixir.CallbackWorker
 m0/hello.ex Elixir.Hello
 m0/independent-actor.ex Elixir.Independent.Actor
 m0/independent-branches.ex Elixir.Independent.Branches

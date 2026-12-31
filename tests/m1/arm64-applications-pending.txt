@@ -1,0 +1,4 @@
+linux-arm64	registry
+linux-arm64	reports
+macos-arm64	registry
+macos-arm64	reports

@@ -1268,27 +1268,42 @@
       '';
       # Run each fixture independently. Only the comparison may see both
       # build products. The closure audit follows each Rust derivation.
-      applicationFixture = name: script:
+      applicationFixture = { name, script, project ? null, arm64Output ? null }:
         let
-          native = independentTest name script "${./tests/m0/independent-observe.sh} rust" "";
+          arguments = mode: "${./tests/m0/independent-observe.sh} ${mode}"
+            + pkgs.lib.optionalString (project != null) " ${project}";
+          native = independentTest name script (arguments "rust") "";
           oracle = pkgs.runCommand "exnative-${name}-oracle" {
             nativeBuildInputs = [ elixir beam.erlang ];
             ERL_FLAGS = "+S 2:2";
           } ''
-            bash ${script} ${./tests/m0/independent-observe.sh} oracle
+            bash ${script} ${arguments "oracle"}
           '';
         in {
-          inherit native;
+          inherit native name oracle project arm64Output;
           comparison = pkgs.runCommand "exnative-${name}-comparison" {} ''
             diff -ru ${oracle} ${native}
             touch "$out"
           '';
         };
       applicationFixtures = {
-        callbackTraces = applicationFixture "callback-traces" ./tests/m0/independent-callback-traces.sh;
-        reports = applicationFixture "reports" ./tests/m0/independent-reports.sh;
-        registry = applicationFixture "registry" ./tests/m0/independent-registry.sh;
+        callbackTraces = applicationFixture {
+          name = "callback-traces";
+          script = ./tests/m0/independent-callback-traces.sh;
+          project = ./tests/m0/callback-traces;
+          arm64Output = "callbacks";
+        };
+        reports = applicationFixture { name = "reports"; script = ./tests/m0/independent-reports.sh; };
+        registry = applicationFixture { name = "registry"; script = ./tests/m0/independent-registry.sh; };
       };
+      # The guest receives only source. Pair its output with Elixir here.
+      # This inventory covers applicationFixtures, not the separate
+      # independentApplications, independentProjects or independentEnumerable.
+      arm64ApplicationCatalog = pkgs.writeText "arm64-applications.tsv"
+        (pkgs.lib.concatMapStrings (fixture:
+          let reference = if fixture.arm64Output == null then "-"
+            else "${fixture.oracle}/${fixture.arm64Output}";
+          in "${fixture.name}\t${reference}\n") (builtins.attrValues applicationFixtures));
       reportComparison = applicationFixtures.reports.comparison;
       projectSourceScript = ./tests/m0/independent-project-source.sh;
       # Feed the same generated Elixir to the parser corpus and actor
@@ -7670,12 +7685,14 @@
         rustflags = macosRustFlags;
       };
       macosSdkCheck = import ./nix/macos-sdk-check.nix {
+        callbackProject = applicationFixtures.callbackTraces.project;
         pkgs = darwin;
         sdk = macosSdk;
         inherit compilerNotices;
         cargoChannel = "release: 1.102.0-nightly";
       };
       macosSdkLinkPrograms = import ./nix/macos-sdk-check.nix {
+        callbackProject = applicationFixtures.callbackTraces.project;
         pkgs = darwin;
         sdk = macosSdk;
         inherit compilerNotices;
@@ -8132,6 +8149,8 @@
         install -m644 ${./tests/m1/sdk-macro.ex} root/fixtures/macro.ex
         install -m644 ${./tests/m1/sdk-jit.ex} root/fixtures/jit.ex
         cp ${./tests/m4}/{cons.ex,cons.expected,cons-sdk.sh} root/fixtures/
+        cp -r ${applicationFixtures.callbackTraces.project} root/fixtures/callback-traces
+        cp ${./tests/m1/callback-traces-sdk.sh} root/fixtures/callback-traces-sdk.sh
         install -m644 ${./tests/m1/sdk-capabilities.ex} root/fixtures/sdk-capabilities.ex
         cp -r ${./tests/tls/startup} root/fixtures/tls-startup
         install -m755 ${linuxArm64TlsLoopback} root/fixtures/tls-loopback
@@ -8185,6 +8204,11 @@
             grep -Fx 'TLS 1.2 and 1.3 verified hostname, ALPN and data' "$check.txt" >> "$out"
             grep -Fx EXN_ARM64_SYSTEM_PROBE_PASSED "$check.txt" >> "$out"
             receive_file jit-graph "$check.txt"
+            for profile in debug release; do
+              for workers in 1 4; do
+                receive_file "callback-traces-$profile-$workers" "$check.txt"
+              done
+            done
           elif test "$check" = capabilities; then
             test "$(grep -Fxc EXN_CAPABILITIES_LINUX_ARM64 "$check.txt")" = 1
             for file in graph missing present; do
@@ -11850,6 +11874,10 @@
           bash ${./tests/m1/check-capability-reports.sh} ${./tests/m1/arm64-capabilities.sh} \
             "$out/names" reference ${sdkLinuxArm64HardwareCheck.capabilities} ${macosSdkLinkCheck}/capabilities \
             ${./tests/m1/arm64-coverage-pending.txt} > "$out/sdk-capabilities.tsv"
+          bash ${./tests/m1/check-arm64-applications.sh} ${arm64ApplicationCatalog} \
+            ${./tests/m1/arm64-applications-pending.txt} \
+            ${sdkLinuxArm64HardwareCheck.capabilities} ${macosSdkLinkCheck}/capabilities \
+            > "$out/arm64-applications.tsv"
         '';
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stringUnicodeEvidence stringRangeSliceEvidence stringUtf8Evidence;

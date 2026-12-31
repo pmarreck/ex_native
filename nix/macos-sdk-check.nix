@@ -1,4 +1,4 @@
-{ pkgs, sdk, compilerNotices, cargoChannel, withDevelopmentLinker ? false }:
+{ pkgs, sdk, compilerNotices, cargoChannel, callbackProject, withDevelopmentLinker ? false }:
 let
   files = {
     macro = ../tests/m1/macos-arm64-macro.ex;
@@ -129,6 +129,13 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   (
     cp ${../tests/m4}/{cons.ex,cons.expected} .
     source ${../tests/m4/cons-sdk.sh}
+  )
+  (
+    callback_project=${callbackProject}
+    send_file() { cp "$1" "$out/capabilities/"; }
+    started=$SECONDS
+    source ${../tests/m1/callback-traces-sdk.sh}
+    echo "macOS callback trace builds and runs took $((SECONDS - started)) seconds"
   )
   development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
   cp -R ${../tests/tls/startup} tls-startup
