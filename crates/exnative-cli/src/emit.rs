@@ -187,6 +187,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     traced_atom: bool,
+    outline_raises: bool,
     cons: Option<&'a cons_loop::Plan<'a>>,
     diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
     /// Whether an error of this program shows a value on lines of its own.
@@ -605,6 +606,7 @@ pub fn package(
         .is_some_and(|failures| !failures.raised.is_empty() || !failures.library.is_empty());
     let representation = Representation {
         traced_atom: traced_atom::needed(program),
+        outline_raises: false,
         cons: None,
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         lays_out_terms: &std::cell::Cell::new(false),
@@ -1735,7 +1737,17 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         let looping = matches!(function.tail, FunctionTail::Loop);
         let plan = cons_loop::plan(id, function, representation);
+        let mut outline_raises = false;
+        if capabilities.contains_key(&Capability::NON_TAIL_RECURSION)
+            && !program.suspending.contains(id)
+            && !matches!(function.tail, FunctionTail::Dispatch(_))
+        {
+            function.body.walk(&mut |expr| {
+                outline_raises |= matches!(&expr.kind, ExprKind::Call(target, _) if target == id);
+            });
+        }
         let representation = Representation {
+            outline_raises,
             cons: plan.as_ref(),
             ..representation
         };
@@ -5791,6 +5803,14 @@ fn expression<'a>(
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::Raise(kind, message, origin) => {
+            // The slots for formatting a failure otherwise occur in every
+            // recursive frame, even on calls that never take this branch.
+            // Keep the original Result context for errors in the message.
+            let outline =
+                representation.outline_raises && !matches!(message.kind, ExprKind::Binary(_));
+            if outline {
+                rust.push_str("{ #[cold] #[inline(never)] fn _failed<T>(make: impl FnOnce() -> Result<T, RuntimeError>) -> Result<T, RuntimeError> { make() } return _failed(|| ");
+            }
             rust.push_str("{ let _message = ");
             expression(message, indices, rust, line, mappings, representation);
             let bytes = if representation.owned_binary {
@@ -5809,7 +5829,11 @@ fn expression<'a>(
                 &expr.span,
                 representation,
             );
-            write!(rust, "; return Err({error}); }}").unwrap();
+            if outline {
+                write!(rust, "; Err({error}) }}); }}").unwrap();
+            } else {
+                write!(rust, "; return Err({error}); }}").unwrap();
+            }
         }
         ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
