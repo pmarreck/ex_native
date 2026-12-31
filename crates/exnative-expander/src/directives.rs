@@ -359,20 +359,21 @@ fn alias(
         None => return Ok((None, e)),
     };
     if let Some(counter) = get(meta, "counter") {
-        e.macro_aliases.retain(|(key, _, _)| key != &new);
+        let aliases = std::rc::Rc::make_mut(&mut e.macro_aliases);
+        aliases.retain(|(key, _, _)| key != &new);
         if new != module {
-            e.macro_aliases
-                .push((new.clone(), counter.clone(), module.to_owned()));
+            aliases.push((new.clone(), counter.clone(), module.to_owned()));
         }
     }
+    let aliases = std::rc::Rc::make_mut(&mut e.aliases);
     if new == module {
-        e.aliases.retain(|(key, _)| *key != new);
+        aliases.retain(|(key, _)| *key != new);
         return Ok((None, e));
     }
-    if let Some(entry) = e.aliases.iter_mut().find(|(key, _)| *key == new) {
+    if let Some(entry) = aliases.iter_mut().find(|(key, _)| *key == new) {
         entry.1 = module.to_owned();
     } else {
-        e.aliases.push((new.clone(), module.to_owned()));
+        aliases.push((new.clone(), module.to_owned()));
     }
     Ok((Some(new), e))
 }

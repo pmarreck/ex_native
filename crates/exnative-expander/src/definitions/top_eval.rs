@@ -252,8 +252,9 @@ pub(super) fn nested_module(
     e.counter.set(e.counter.get() + 1);
     std::rc::Rc::make_mut(&mut e.context_modules).insert(0, child.clone());
     let key = format!("Elixir.{part}");
-    e.aliases.retain(|(name, _)| *name != key);
-    e.aliases.push((key, child.clone()));
+    let aliases = Rc::make_mut(&mut e.aliases);
+    aliases.retain(|(name, _)| *name != key);
+    aliases.push((key, child.clone()));
     Ok(super::Declaration {
         meta: child_meta,
         module: child,

@@ -8,14 +8,12 @@
 
 use exnative_syntax::term::Term;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::fragments::Pending;
 use super::payload::payload;
-use super::{
-    Declaration, ExpandedModule, Implementation, exception, fragments, guards, protocol, specs,
-};
+use super::{ExpandedModule, Implementation, exception, fragments, guards, protocol, specs};
 use crate::at_macro::{self, At};
 use crate::attributes::{self, Attributes};
 use crate::dispatch::{self, Import};
@@ -108,13 +106,13 @@ pub(super) fn compile(
     e.defined = Rc::clone(&definitions.stored);
     e.overrides = Default::default();
     e.used_private = Rc::new(RefCell::new(BTreeSet::new()));
-    let mut specs = specs::Specs::default();
+    let mut declarations = Vec::new();
     let mut exception = None;
     let mut hooks = std::collections::VecDeque::new();
     let mut in_callback = false;
     let mut form = body;
     loop {
-        let (steps, next) = collect(module, form, ExState::new(), e, &mut specs)?;
+        let (steps, next) = collect(module, form, ExState::new(), e)?;
         e = next;
         let mut queue: std::collections::VecDeque<Step> = steps.into();
         while let Some(mut step) = queue.pop_front() {
@@ -126,6 +124,7 @@ pub(super) fn compile(
                 | Step::Define(_, env)
                 | Step::Guard(_, env)
                 | Step::Generated(_, env)
+                | Step::WrittenSpec(_, _, env)
                 | Step::Spec(_, _, env) => {
                     env.loaded = e.loaded.clone();
                     env.compiled = e.compiled.clone();
@@ -237,15 +236,15 @@ pub(super) fn compile(
                         store(&form, &def_env, &mut definitions)?;
                     }
                 }
+                Step::WrittenSpec(name, value, env) => declarations.push((name, value, env)),
                 Step::Spec(name, value, spec_env) => {
                     for form in fragments::evaluate(module, &e, &value)? {
-                        specs.add(&name, &form, &spec_env)?;
+                        declarations.push((name.clone(), form, spec_env.clone()));
                     }
                 }
                 Step::Conditional(conditional, saved_s) => {
                     if let Some(branch) = conditional.select(module, &e)? {
-                        let (branch_steps, next_e) =
-                            collect(module, branch, *saved_s, e, &mut specs)?;
+                        let (branch_steps, next_e) = collect(module, branch, *saved_s, e)?;
                         e = next_e;
                         for sub in branch_steps.into_iter().rev() {
                             queue.push_front(sub);
@@ -266,6 +265,15 @@ pub(super) fn compile(
         };
         in_callback = true;
         form = hook.expand(meta, &e)?;
+    }
+    // A type can precede its defstruct. Resolve declarations in source order
+    // once the module has run, keeping the lexical environment at each site.
+    let mut specs = specs::Specs::default();
+    for (name, form, mut env) in declarations {
+        // A later child can supply struct fields, but its alias did not
+        // exist at this declaration. Refresh only the compiled payloads.
+        env.compiled = Rc::clone(&e.compiled);
+        specs.add(&name, &form, &env)?;
     }
     if let Some(implementation) = implementation {
         implementation.define(meta, &mut definitions)?;
@@ -302,48 +310,11 @@ pub(super) fn compile(
     })
 }
 
-/// What a module's body does as it runs, in order: an attribute set to its
-/// value, expanded, or a definition, with the environment its `def` or
-/// `defp` captured.
-enum Step {
-    Override(Term, Term),
-    Eval(Term),
-    Set {
-        name: String,
-        value: Term,
-        line: i64,
-    },
-    Nested(Declaration, Box<Env>),
-    Protocol(protocol::Contract, Box<Env>),
-    Define(Term, Box<Env>),
-    Guard(Term, Box<Env>),
-    Generated(Term, Box<Env>),
-    Spec(String, Term, Box<Env>),
-    Comprehension(Term, Vec<Env>),
-    /// Expanded fields and, for defexception, the macro invocation counter.
-    Struct {
-        counter: Option<Term>,
-        fields: Term,
-        site: defstruct::Site,
-    },
-    Conditional(fragments::Conditional, Box<ExState>),
-}
-
-fn nested(declaration: Declaration, form_meta: &Term, e: &Env) -> Step {
-    let mut captured = e.clone();
-    captured.line = meta::line(form_meta);
-    captured.imported = Rc::new(RefCell::new(BTreeMap::new()));
-    Step::Nested(declaration, Box::new(captured))
-}
+mod step;
+use step::{Step, nested};
 
 // @big_o {"function":"exnative_expander::definitions::body::collect","id":"body_pending","n":"expanded forms including macro results","work":"pending form visits excluding expansion and scope copies","model":"O(n)"}
-fn collect(
-    module: &str,
-    body: Term,
-    mut s: ExState,
-    mut e: Env,
-    specs: &mut specs::Specs,
-) -> Expanded<(Vec<Step>, Env)> {
+fn collect(module: &str, body: Term, mut s: ExState, mut e: Env) -> Expanded<(Vec<Step>, Env)> {
     let mut steps = Vec::new();
     // A macro can emit several declarations. Expand them one at a time
     // in the caller's evolving environment. In particular, use emits a
@@ -414,8 +385,9 @@ fn collect(
                 e.counter.set(e.counter.get() + 1);
                 if let Some(part) = short {
                     let key = format!("Elixir.{part}");
-                    e.aliases.retain(|(n, _)| *n != key);
-                    e.aliases.push((key, contract.name.clone()));
+                    let aliases = Rc::make_mut(&mut e.aliases);
+                    aliases.retain(|(n, _)| *n != key);
+                    aliases.push((key, contract.name.clone()));
                 }
                 let mut captured = e.clone();
                 captured.line = meta::line(form_meta);
@@ -484,7 +456,11 @@ fn collect(
                             (s, e) = (next_s, next_e);
                             steps.push(Step::Spec(name.to_owned(), expanded, Box::new(e.clone())));
                         } else {
-                            specs.add(name, value, &e)?;
+                            steps.push(Step::WrittenSpec(
+                                name.to_owned(),
+                                value.clone(),
+                                Box::new(e.clone()),
+                            ));
                         }
                         continue;
                     }

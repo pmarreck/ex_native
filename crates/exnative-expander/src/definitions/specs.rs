@@ -438,3 +438,6 @@ end
         assert!(modules[0].payload.is_err());
     }
 }
+
+#[cfg(test)]
+mod declaration_tests;

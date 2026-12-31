@@ -207,7 +207,7 @@ fn call_type(
             Ok(atom_node(pos, module))
         }
         ("{}", items) => Ok(ty(pos, "tuple", types(items, ctx)?)),
-        ("%", [struct_mod, map_form]) => struct_type(pos, struct_mod, map_form, ctx),
+        ("%", [struct_mod, map_form]) => struct_type(form, struct_mod, map_form, ctx),
         ("%{}", items) => {
             let fields = items
                 .iter()
@@ -270,9 +270,7 @@ fn call_type(
             name,
             vec![type_form(t1, ctx)?, type_form(t2, ctx)?],
         )),
-        ("keyword" | "as_boolean", [item]) => {
-            Ok(elixir_remote(pos, name, vec![type_form(item, ctx)?]))
-        }
+        ("keyword" | "as_boolean", [item]) => Ok(elixir_remote(name, vec![type_form(item, ctx)?])),
         (name, args) => Ok(Term::tuple(vec![
             Term::atom("user_type"),
             pos,
@@ -295,6 +293,7 @@ fn builtin_zero_arity(pos: Term, name: &str) -> Option<Term> {
         | "dynamic"
         | "float"
         | "fun"
+        | "function"
         | "identifier"
         | "integer"
         | "iodata"
@@ -319,7 +318,6 @@ fn builtin_zero_arity(pos: Term, name: &str) -> Option<Term> {
         | "string"
         | "term"
         | "timeout" => Some(ty(pos, name, vec![])),
-        "function" => Some(ty(pos, "fun", vec![])),
         "map" | "tuple" => Some(Term::tuple(vec![
             Term::atom("type"),
             pos,
@@ -327,16 +325,16 @@ fn builtin_zero_arity(pos: Term, name: &str) -> Option<Term> {
             Term::atom("any"),
         ])),
         "charlist" | "nonempty_charlist" | "keyword" | "struct" => {
-            Some(elixir_remote(pos, name, vec![]))
+            Some(elixir_remote(name, vec![]))
         }
         _ => None,
     }
 }
 
-fn elixir_remote(pos: Term, name: &str, args: Vec<Term>) -> Term {
+fn elixir_remote(name: &str, args: Vec<Term>) -> Term {
     Term::tuple(vec![
         Term::atom("remote_type"),
-        pos,
+        Term::int(0),
         Term::list(vec![
             atom_node(Term::int(0), "elixir"),
             atom_node(Term::int(0), name),
@@ -345,34 +343,8 @@ fn elixir_remote(pos: Term, name: &str, args: Vec<Term>) -> Term {
     ])
 }
 
-fn struct_type(
-    pos: Term,
-    struct_mod: &Term,
-    map_form: &Term,
-    ctx: &mut TypeContext<'_>,
-) -> Expanded<Term> {
-    let Some((Term::Atom(map_op), _, map_args)) = triple(map_form) else {
-        return unsupported("a struct type without a map body");
-    };
-    let Some(items) = list(map_args).filter(|_| map_op == "%{}") else {
-        return unsupported("a struct type without a map body");
-    };
-    let struct_value = if triple(struct_mod).is_some_and(|(h, _, _)| atom(h) == Some("_")) {
-        ty(pos.clone(), "atom", vec![])
-    } else {
-        atom_node(pos.clone(), &resolve_module(struct_mod, ctx.env)?)
-    };
-    let mut fields = Vec::with_capacity(items.len() + 1);
-    fields.push(ty(
-        pos.clone(),
-        "map_field_exact",
-        vec![atom_node(pos.clone(), "__struct__"), struct_value],
-    ));
-    for item in items {
-        fields.push(map_field(item, ctx)?);
-    }
-    Ok(ty(pos, "map", fields))
-}
+mod structs;
+use structs::struct_type;
 
 fn bitstring_type(pos: Term, segments: &[Term], ctx: &mut TypeContext<'_>) -> Expanded<Term> {
     let int_zero = || Term::tuple(vec![Term::atom("integer"), Term::int(0), Term::int(0)]);

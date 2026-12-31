@@ -208,10 +208,10 @@ pub struct Env {
     pub requires: Rc<Vec<String>>,
     /// The aliases `alias` and `require ..., as:` define, each the module
     /// an alias's atom stands for, in Elixir's order.
-    pub aliases: Vec<(String, String)>,
+    pub aliases: Rc<Vec<(String, String)>>,
     /// An alias installed by a macro is also visible to quoted references
     /// with that invocation counter, even after a caller alias shadows it.
-    pub macro_aliases: Vec<(String, Term, String)>,
+    pub macro_aliases: Rc<Vec<(String, Term, String)>>,
     /// The modules the file defined before the one being defined, which
     /// are loaded when it compiles, each with its public functions when
     /// the expander expanded it; its macros are in its payload, in
@@ -334,8 +334,8 @@ impl Env {
                 "Elixir.Application".to_owned(),
                 "Elixir.Kernel".to_owned(),
             ]),
-            aliases: Vec::new(),
-            macro_aliases: Vec::new(),
+            aliases: Rc::default(),
+            macro_aliases: Rc::default(),
             loaded: Rc::new(BTreeMap::new()),
             queries: None,
             config_env: None,
