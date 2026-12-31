@@ -303,6 +303,60 @@ end"#;
 }
 
 #[test]
+fn child_options_preserve_effects_even_for_overwritten_keys() {
+    // bind_quoted evaluates the full list in order at definition time.
+    // The project comparison checks runtime transcripts against Elixir.
+    // Compiler output is separate, so spell out its expected order here.
+    let ordered = "stdout: first\nmiddle\nlast";
+    let cases = [
+        (
+            r#"id: (IO.puts("first"); :old), shutdown: (IO.puts("middle"); 511),
+               id: (IO.puts("last"); {:worker, [], nil})"#,
+            ordered,
+        ),
+        (
+            r#"id: (IO.puts("first"); :old), unknown_option: (IO.puts("middle"); 1),
+               id: (IO.puts("last"); :new)"#,
+            ordered,
+        ),
+        (
+            r#"Keyword.put([id: :old], :id, (IO.puts("computed"); {:worker, [], nil}))"#,
+            "stdout: computed",
+        ),
+    ];
+    for provider in [
+        "GenServer",
+        "Agent",
+        "Task",
+        "Supervisor",
+        "DynamicSupervisor",
+    ] {
+        let init = match provider {
+            "GenServer" => "def init(x), do: {:ok, x}",
+            "Supervisor" | "DynamicSupervisor" => "def init(_), do: :ignore",
+            _ => "",
+        };
+        for (options, expected) in cases {
+            let source = format!(
+                r#"defmodule Ordered do
+  use {provider}, {options}
+  {init}
+  def main, do: {{child_spec(:one), child_spec(:two)}}
+end"#
+            );
+            let program = super::lower("ordered.ex", &source, Some(Default::default())).unwrap();
+            let output: Vec<_> = program
+                .warnings
+                .iter()
+                .filter(|w| w.code == "EXN-FRONTEND-OUTPUT")
+                .map(|w| w.message.as_str())
+                .collect();
+            assert_eq!(output, [expected], "{provider}: {options}");
+        }
+    }
+}
+
+#[test]
 fn generated_server_init_warns_at_the_module() {
     let source = "\ndefmodule ImplicitInit do\n  use GenServer\n  def main, do: init(7)\nend";
     let program = super::lower("implicit.ex", source, Some(Default::default())).unwrap();

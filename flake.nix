@@ -1801,6 +1801,9 @@
         passthru = { inherit projectSourceOracle; };
       } ''
         diff -ru ${projectSourceOracle} ${projectSourceNative}
+        bash ${./tests/m0/check-child-providers.sh} \
+          ${./crates/exnative-expander/src/macros} \
+          ${./tests/m0/independent-child-providers.txt} ${projectSourceNative}
         touch "$out"
       '';
       registryComparison = applicationFixtures.registry.comparison;

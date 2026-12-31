@@ -1,0 +1,8 @@
+# Decision 0010 requires independent implementations of injected functions.
+# Compare these providers by running child_spec/1 in both project modes.
+# This list never removes a module from expander comparison.
+Agent The worker start tuple and option updates come from our child builder.
+DynamicSupervisor Our builder sets supervisor type and uses our override logic.
+GenServer Our callback bodies and child specification run in the user program.
+Supervisor Our builder supplies the supervisor type and applies options itself.
+Task Our builder sets temporary restart before the caller overrides options.

@@ -18,6 +18,8 @@ defmodule Implicit do
     rescue
       error in RuntimeError ->
         true = error.message == "attempted to call GenServer #{inspect(expected)} but no handle_call/3 clause was provided"
+        [{__MODULE__, :handle_call, 3, info} | _] = __STACKTRACE__
+        IO.inspect({:call, info[:file], info[:line]})
         IO.puts("call rejected")
     end
 
@@ -26,6 +28,8 @@ defmodule Implicit do
     rescue
       error in RuntimeError ->
         true = error.message == "attempted to cast GenServer #{inspect(expected)} but no handle_cast/2 clause was provided"
+        [{__MODULE__, :handle_cast, 2, info} | _] = __STACKTRACE__
+        IO.inspect({:cast, info[:file], info[:line]})
         IO.puts("cast rejected")
     end
   end
