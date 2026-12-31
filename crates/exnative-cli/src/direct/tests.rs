@@ -2,6 +2,187 @@ use super::lower;
 use crate::analysis::{FunctionId, Target, analyze};
 
 #[test]
+fn recursive_state_can_forward_to_a_literal_base_state() {
+    use crate::analysis::Type;
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule States do
+  defp finish(n), do: n
+  defp walk(0, nil), do: finish(42)
+  defp walk(n, nil), do: walk(n - 1, 1)
+  defp walk(n, q) when n > 0, do: walk(n - 1, q)
+  defp walk(0, _q), do: walk(0, nil)
+  def main, do: IO.inspect(walk(5, nil))
+end
+"#;
+        for (base, next) in [
+            ("nil", "1"),
+            ("0", ":quoted"),
+            (r#""""#, ":quoted"),
+            ("{:state, 0}", ":quoted"),
+        ] {
+            let body = text
+                .replace("nil", base)
+                .replace("n - 1, 1)", &format!("n - 1, {next})"));
+            let source = lower("states.ex", &body, Some(Default::default())).unwrap();
+            for target in [Target::Native, Target::Actor] {
+                let program = analyze(
+                    &source.functions,
+                    &source.project,
+                    FunctionId::new("States", "main", 0),
+                    target,
+                )
+                .unwrap();
+                let mut checked = 0;
+                for f in program
+                    .functions
+                    .values()
+                    .filter(|f| f.origin.name == "walk")
+                {
+                    assert!(matches!(f.body.ty, Type::Integer));
+                    checked += 1;
+                }
+                assert!(checked >= 2);
+            }
+        }
+    });
+}
+
+#[test]
+fn recursive_batch_preserves_the_accumulator_in_tuple_patterns() {
+    use crate::analysis::Type;
+    use crate::shapes::Shape;
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule Batch do
+  defp reduce(0, acc), do: {:halt, {:early, [0 | acc]}}
+  defp reduce(item, acc), do: {:cont, [item | acc]}
+
+  defp consume(state, [item | rest], {:cont, acc}) do
+    command = reduce(item, acc)
+    consume(state, rest, command)
+  end
+
+  defp consume(state, [], {:cont, acc} = command) do
+    case next(state) do
+      {:halt, _} -> {:halted, acc}
+      {items, successor} -> consume(successor, items, command)
+      _ -> raise("bad batch")
+    end
+  end
+
+  defp consume(_state, _pending, {:halt, {:early, acc}}), do: {:halted, acc}
+
+  defp next([]), do: {:halt, []}
+  defp next([item | rest]), do: {[item], rest}
+  def main, do: IO.inspect(consume([1, 2], [], {:cont, []}))
+end
+"#;
+        let single = text.replace(
+            "command = reduce(item, acc)",
+            "command = {:cont, [item | acc]}",
+        );
+        for body in [single.as_str(), text] {
+            let source = lower("batch.ex", body, Some(Default::default())).unwrap();
+            for target in [Target::Native, Target::Actor] {
+                let program = analyze(
+                    &source.functions,
+                    &source.project,
+                    FunctionId::new("Batch", "main", 0),
+                    target,
+                )
+                .unwrap();
+                let shapes = &program.shapes;
+                let integers = |ty| matches!(shapes.list_element(ty), Some(Some(Type::Integer)));
+                let mut checked = 0;
+                for f in program
+                    .functions
+                    .values()
+                    .filter(|f| f.origin.name == "consume")
+                {
+                    let commands = shapes.alternatives(&f.params[2].1);
+                    if !commands.iter().any(|&ty| matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if integers(fields[1]))) {
+                        continue;
+                    }
+                    for &result in shapes.alternatives(&f.body.ty) {
+                        let Some(Shape::Tuple(fields)) = shapes.get(result) else {
+                            panic!("expected a halted tuple");
+                        };
+                        assert_eq!(fields.len(), 2);
+                        assert!(integers(fields[1]), "lost the accumulator in {result:?}");
+                        checked += 1;
+                    }
+                }
+                assert!(checked > 0, "missing nonempty accumulator");
+            }
+        }
+    });
+}
+
+#[test]
+fn callback_reentry_uses_the_outer_folds_integer_result() {
+    use crate::analysis::Type;
+    crate::compiler_stack::with_compiler_stack(|| {
+        let text = r#"
+defmodule T do
+  defp cycle(n), do: fold(n, 0, &outer/1)
+  defp fold(0, acc, _next), do: acc
+  defp fold(n, _acc, next), do: next.(n - 1)
+  defp outer(n), do: byte_size(fold(n, "x", &inner/1))
+  defp inner(n), do: <<cycle(n)::16>>
+  def main, do: IO.inspect(cycle(5))
+end
+"#;
+        let source = lower("fold.ex", text, Some(Default::default())).unwrap();
+        let cycle = FunctionId::new("T", "cycle", 1);
+        for target in [Target::Native, Target::Actor] {
+            let program = analyze(
+                &source.functions,
+                &source.project,
+                FunctionId::new("T", "main", 0),
+                target,
+            )
+            .unwrap();
+            assert!(matches!(program.functions[&cycle].body.ty, Type::Integer));
+        }
+    });
+}
+
+#[test]
+fn recursive_list_result_is_independent_of_clause_and_function_order() {
+    use crate::analysis::Type;
+    crate::compiler_stack::with_compiler_stack(|| {
+        let base = "def walk(0, acc), do: Enum.reverse(acc)";
+        let step = "def walk(n, acc) when n > 0, do: walk(n - 1, [n | acc])";
+        let main = "def main, do: IO.inspect(walk(5, []))";
+        for (a, b) in [(base, step), (step, base)] {
+            for lines in [[a, b, main], [main, a, b]] {
+                let text = format!("defmodule T do\n{}\nend\n", lines.join("\n"));
+                let source = lower("order.ex", &text, Some(Default::default())).unwrap();
+                for (target, name) in [(Target::Native, "native"), (Target::Actor, "actor")] {
+                    let program = analyze(
+                        &source.functions,
+                        &source.project,
+                        FunctionId::new("T", "main", 0),
+                        target,
+                    )
+                    .unwrap();
+                    let integers =
+                        |ty| matches!(program.shapes.list_element(ty), Some(Some(Type::Integer)));
+                    let mut walks = program
+                        .functions
+                        .values()
+                        .filter(|f| f.origin.name == "walk" && integers(f.params[1].1));
+                    let walk = walks.next().expect("missing nonempty accumulator");
+                    assert!(integers(walk.body.ty), "{name}: {text}");
+                    assert!(walks.next().is_none(), "{name}: {text}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn mix_helpers_read_build_configuration_without_becoming_runtime_functions() {
     use crate::wire::{Implementation, Node};
     use exnative_expander::library::Library;

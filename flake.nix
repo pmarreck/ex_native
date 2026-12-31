@@ -1345,6 +1345,8 @@
         "app-defaults-actor ${./tests/project/application-defaults.ex} actor AppClient.run"
         "child-defaults-native ${./tests/project/child-defaults.ex} native ChildDefaults.run"
         "child-defaults-actor ${./tests/project/child-defaults.ex} actor ChildDefaults.run"
+        "recursive-callback-native ${./tests/project/recursive-callback.ex} native RecursiveCallback.main"
+        "recursive-callback-actor ${./tests/project/recursive-callback.ex} actor RecursiveCallback.main"
         "recursive-catch-native ${./tests/project/recursive-catch.ex} native RecursiveCatch.run"
         "recursive-catch-actor ${./tests/project/recursive-catch.ex} actor RecursiveCatch.run"
         "recursive-prefix-native ${./tests/project/recursive-prefix.ex} native RecursivePrefix.run"

@@ -62,7 +62,7 @@ fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     Some(value)
 }
 
-fn tuple_head_tag(pattern: &Pattern) -> Option<(usize, &str)> {
+pub(super) fn tuple_head_tag(pattern: &Pattern) -> Option<(usize, &str)> {
     let PatternNode::Tuple { items } = &pattern.node else {
         return None;
     };

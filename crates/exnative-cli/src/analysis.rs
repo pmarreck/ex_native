@@ -6482,6 +6482,8 @@ fn lower_functions<'a>(
             pending_recursive_maps: BTreeMap::new(),
             recursive: BTreeSet::new(),
             stack: Vec::new(),
+            hint_base: 0,
+            hint_cycle: None,
             shapes,
             return_layouts,
             catches,
@@ -7032,6 +7034,8 @@ struct RecursiveMapReturn {
 }
 
 struct CallFrame {
+    arguments: Vec<Type>,
+    direct: bool,
     started_servers: BTreeSet<u32>,
     source: FunctionId,
     instance: FunctionId,
@@ -7117,6 +7121,9 @@ struct Analyzer<'a> {
     pending_recursive_maps: BTreeMap<FunctionId, RecursiveMapReturn>,
     recursive: BTreeSet<FunctionId>,
     stack: Vec<CallFrame>,
+    /// First frame in the current chain of direct calls.
+    hint_base: usize,
+    hint_cycle: Option<usize>,
     reachability: Reachability,
     shapes: Shapes,
     return_layouts: ReturnLayouts,
@@ -7303,6 +7310,20 @@ impl Analyzer<'_> {
         inputs: &[TypedExpr],
         call: &Span,
     ) -> Result<(FunctionId, Type), Diagnostic> {
+        // A call through a function value can start a nested reduction
+        // whose result has nothing to do with the outer accumulator.
+        let saved = std::mem::replace(&mut self.hint_base, self.stack.len());
+        let result = self.visit_body(id, inputs, call);
+        self.hint_base = saved;
+        result
+    }
+
+    fn visit_body(
+        &mut self,
+        id: &FunctionId,
+        inputs: &[TypedExpr],
+        call: &Span,
+    ) -> Result<(FunctionId, Type), Diagnostic> {
         let Some(&function) = self.definitions.get(id) else {
             return Err(self.reject("EXN-CALL", format!("no native definition for {id}"), call));
         };
@@ -7482,6 +7503,12 @@ impl Analyzer<'_> {
                     }
                 }
                 let definitions = self.definitions;
+                // If a callback closes a cycle, look at the direct calls
+                // made by this instance before the next callback. A nested
+                // fold may use an entirely different accumulator.
+                self.hint_cycle = self.stack[..self.hint_base]
+                    .iter()
+                    .rposition(|frame| frame.instance == instance);
                 let hint = match definitions[id].implementation.as_ref() {
                     Some(Implementation::Direct { params, body }) => {
                         let scope: Vec<_> =
@@ -7501,7 +7528,7 @@ impl Analyzer<'_> {
                                 .zip(captured.iter().copied())
                                 .collect();
                             for (pattern, ty) in clause.patterns.iter().zip(params) {
-                                hint_pattern_bindings(pattern, *ty, &mut scope);
+                                self.return_hint_bindings(pattern, *ty, &mut scope);
                             }
                             hints.extend(self.return_hint(&clause.body, &id.module, &scope));
                         }
@@ -7510,6 +7537,7 @@ impl Analyzer<'_> {
                     None => None,
                 };
                 inferred.extend(hint);
+                self.hint_cycle = None;
             }
             let result = declared
                 .or_else(|| (!inferred.is_empty()).then(|| self.shapes.union(inferred)))
@@ -7595,6 +7623,8 @@ impl Analyzer<'_> {
             None => BTreeMap::new(),
         };
         self.stack.push(CallFrame {
+            arguments: args,
+            direct: self.stack.len() > self.hint_base,
             started_servers: BTreeSet::new(),
             exports: BTreeSet::new(),
             impossible: BTreeSet::new(),
@@ -7615,6 +7645,7 @@ impl Analyzer<'_> {
             receivers,
         });
         self.active.insert(instance.clone(), Vec::new());
+        let args = &self.stack.last().unwrap().arguments;
         let implementation = function.implementation.as_ref().ok_or_else(|| {
             self.reject(
                 "EXN-CLAUSES",
@@ -7967,15 +7998,32 @@ impl Analyzer<'_> {
                     let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                     return Some(self.shapes.list(element));
                 }
-                // A forwarding body can inherit a result discovered at its
-                // callee's base clause. Tail lowering checks the final cycle.
-                let hints: Vec<_> = self
-                    .stack
+                // A state transition can forward to an earlier specialization.
+                // Skip frames whose parameters cannot accept this call.
+                if !self.stack.iter().any(|frame| frame.source == id) {
+                    return None;
+                }
+                let arguments: Vec<_> = args
                     .iter()
-                    .filter(|frame| frame.source == id)
-                    .flat_map(|frame| self.active[&frame.instance].iter().copied())
+                    .map(|arg| self.return_hint(arg, module, scope))
                     .collect();
-                (!hints.is_empty()).then(|| self.shapes.union(hints))
+                let accepts = |frame: &&CallFrame| {
+                    frame.source == id
+                        && arguments.iter().zip(&frame.arguments).all(|(arg, &ty)| {
+                            arg.is_none_or(|arg| self.shapes.may_match_exactly(arg, ty))
+                        })
+                };
+                let frame = if let Some(start) = self.hint_cycle {
+                    self.stack[start + 1..]
+                        .iter()
+                        .take_while(|frame| frame.direct)
+                        .find(accepts)?
+                } else {
+                    // Older specializations may still have an empty accumulator.
+                    self.stack[self.hint_base..].iter().rev().find(accepts)?
+                };
+                let hints = &self.active[&frame.instance];
+                (!hints.is_empty()).then(|| self.shapes.union(hints.iter().copied()))
             }
             _ => None,
         }
@@ -8106,17 +8154,42 @@ impl Analyzer<'_> {
         })
     }
 
-    fn return_hint_bindings(&self, pattern: &Pattern, layout: Type, scope: &mut Vec<(u32, Type)>) {
+    fn return_hint_bindings(
+        &mut self,
+        pattern: &Pattern,
+        layout: Type,
+        scope: &mut Vec<(u32, Type)>,
+    ) {
         match &pattern.node {
+            PatternNode::Alias { left, right } => {
+                self.return_hint_bindings(left, layout, scope);
+                self.return_hint_bindings(right, layout, scope);
+            }
             PatternNode::Variable {
                 version: Some(version),
             } => scope.push((*version, layout)),
-            PatternNode::Tuple { items }
-                if let Some(Shape::Tuple(fields)) = self.shapes.get(layout)
-                    && items.len() == fields.len() =>
-            {
-                for (item, &field) in items.iter().zip(fields) {
-                    self.return_hint_bindings(item, field, scope);
+            PatternNode::Tuple { items } => {
+                let tag = pattern::tuple_head_tag(pattern).map(|(_, tag)| tag);
+                let rows: Vec<_> = self
+                    .shapes
+                    .alternatives(&layout)
+                    .iter()
+                    .filter_map(|&ty| {
+                        let Shape::Tuple(fields) = self.shapes.get(ty)? else {
+                            return None;
+                        };
+                        (fields.len() == items.len()
+                            && tag
+                                .is_none_or(|tag| self.shapes.may_have_tuple_tag(layout, ty, tag)))
+                        .then(|| fields.clone())
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    return;
+                }
+                for (index, item) in items.iter().enumerate() {
+                    let ty = self.shapes.union(rows.iter().map(|fields| fields[index]));
+                    self.return_hint_bindings(item, ty, scope);
                 }
             }
             _ => {}
@@ -8900,7 +8973,7 @@ impl Analyzer<'_> {
                 .is_some_and(|(level, site)| *level == depth && site == &expr.id);
             let saved = self.catches.direct;
             self.catches.direct = direct.then_some(depth);
-            let result = self.lower_call(id, adapter, args, &expr.span);
+            let result = self.lower_call_site(id, adapter, args, &expr.span, true);
             self.catches.direct = saved;
             result?
         };
@@ -10106,6 +10179,17 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.lower_call_site(id, adapter, args, span, false)
+    }
+
+    fn lower_call_site(
+        &mut self,
+        id: FunctionId,
+        adapter: Option<Adapter>,
+        args: Vec<TypedExpr>,
+        span: &Span,
+        direct: bool,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         let args = match self.unless_raises(args) {
             Ok(args) => args,
             Err(statements) => return Ok(Self::raising(statements)),
@@ -10213,7 +10297,11 @@ impl Analyzer<'_> {
                 if self.target == Target::Native {
                     self.refine_call_tuple_arguments(&id, &mut args);
                 }
-                let (instance, ty) = self.visit(&id, &args, span)?;
+                let (instance, ty) = if direct {
+                    self.visit_body(&id, &args, span)?
+                } else {
+                    self.visit(&id, &args, span)?
+                };
                 if id.module == "proplists"
                     && id.name == "to_map"
                     && args.len() == 1
@@ -15785,20 +15873,6 @@ pub fn cond_failure_span<'a>(kind: &'a ExprKind, shapes: &Shapes) -> Option<&'a 
         None
     } else {
         clauses.last().map(|(condition, _)| &condition.span)
-    }
-}
-
-// Variables a clause parameter pattern binds to the whole argument.
-fn hint_pattern_bindings(pattern: &Pattern, ty: Type, scope: &mut Vec<(u32, Type)>) {
-    match &pattern.node {
-        PatternNode::Variable {
-            version: Some(version),
-        } => scope.push((*version, ty)),
-        PatternNode::Alias { left, right } => {
-            hint_pattern_bindings(left, ty, scope);
-            hint_pattern_bindings(right, ty, scope);
-        }
-        _ => {}
     }
 }
 
