@@ -130,4 +130,18 @@ check_tail_result 2 $'1\n2\n'
 check_tail_result 1000000 $'2\n2\n'
 assert_graph tail-results '.capabilities | has("tail-dispatcher") and has("tail-dispatcher-result-union") and has("non-tail-recursion")'
 
+for mode in native actor; do
+    workers=(1)
+    if [[ $mode == actor ]]; then workers+=(4); fi
+    for key in "cons-$mode" "cons-$mode-debug"; do
+        executable=$(artifact "$key" executable) || exit
+        for count in "${workers[@]}"; do
+            timeout "${test_backstop:-10m}" env -i EXN_WORKER_THREADS="$count" "$executable" >"$stdout" 2>"$stderr" ||
+                { cat "$stderr" >&2; die "failed $key with $count workers"; }
+            diff -u "$fixtures/cons.expected" "$stdout" || die "list construction differs in $key"
+            expect_bytes "$stderr" ''
+        done
+    done
+done
+
 printf 'Debug and release tail transfers passed with bounded native stack and address space\n'

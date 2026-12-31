@@ -126,6 +126,10 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   printf '%s\n' "$max_datagram" > "$out/udp-kernel-limit.txt"
   # This SDK propagates libiconv separately. The clean linker environment supplies it explicitly.
   development_path=${pkgs.lib.makeBinPath [ networkLinker pkgs.stdenv.cc ]}
+  (
+    cp ${../tests/m4}/{cons.ex,cons.expected} .
+    source ${../tests/m4/cons-sdk.sh}
+  )
   development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
   cp -R ${../tests/tls/startup} tls-startup
   development CC=/unavailable CMAKE=/unavailable "$exn" build tls-startup --actor \

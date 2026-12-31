@@ -8128,6 +8128,7 @@
         install -m755 ${./tests/m1/sdk-arm64-system-init.sh} root/init
         install -m644 ${./tests/m1/sdk-macro.ex} root/fixtures/macro.ex
         install -m644 ${./tests/m1/sdk-jit.ex} root/fixtures/jit.ex
+        cp ${./tests/m4}/{cons.ex,cons.expected,cons-sdk.sh} root/fixtures/
         install -m644 ${./tests/m1/sdk-capabilities.ex} root/fixtures/sdk-capabilities.ex
         cp -r ${./tests/tls/startup} root/fixtures/tls-startup
         install -m755 ${linuxArm64TlsLoopback} root/fixtures/tls-loopback
@@ -8722,7 +8723,15 @@
         cargoVendor = bigintVendor;
         release = false;
       };
+      consApp = mode: release: applicationTargetWith mode tailFixtures "cons" "ConsLoop.main/0"
+        ({ inherit release; } // (if mode == "actor"
+          then { actorVendor = actorBigintVendor; }
+          else { cargoVendor = bigintVendor; }));
       tailApplications = {
+        cons-native = consApp "native" true;
+        cons-native-debug = consApp "native" false;
+        cons-actor = consApp "actor" true;
+        cons-actor-debug = consApp "actor" false;
         tail-cycles = applicationFor tailFixtures "cycles" "NativeTailCycles.main/0" bigintVendor;
         tail-cycles-debug = debugTail "NativeTailCycles.main/0";
         tail-inferred = applicationFor tailFixtures "cycles" "NativeTailCycles.inferred_conditionals/0" bigintVendor;
@@ -8742,6 +8751,8 @@
       } ''
         rustc ${tailFixtures}/stack-control.rs --edition=2024 --target ${target} \
           -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes -o stack-control
+        HOME="$TMPDIR" ERL_FLAGS='+S 2:2' elixir -r ${tailFixtures}/cons.ex -e 'ConsLoop.main()' > cons.reference
+        diff -u ${tailFixtures}/cons.expected cons.reference
         bash ${./tests/m4/check.sh} ${cliHelpersFor "tail"}/cli-helpers.sh ${tailFixtures} ${applicationPaths "m4-tail" tailApplications} "$PWD/stack-control"
         touch "$out"
       '';

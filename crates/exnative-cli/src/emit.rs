@@ -13,6 +13,7 @@ mod case_label;
 mod certain_rescue;
 mod clause_report;
 mod comprehension;
+mod cons_loop;
 mod decode_packet;
 mod default_value;
 mod diagnostic_text;
@@ -186,6 +187,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     traced_atom: bool,
+    cons: Option<&'a cons_loop::Plan<'a>>,
     diagnostic_shapes: &'a std::cell::RefCell<BTreeSet<usize>>,
     /// Whether an error of this program shows a value on lines of its own.
     lays_out_terms: &'a std::cell::Cell<bool>,
@@ -603,6 +605,7 @@ pub fn package(
         .is_some_and(|failures| !failures.raised.is_empty() || !failures.library.is_empty());
     let representation = Representation {
         traced_atom: traced_atom::needed(program),
+        cons: None,
         diagnostic_shapes: &std::cell::RefCell::new(BTreeSet::new()),
         lays_out_terms: &std::cell::Cell::new(false),
         message_inspections: &program.message_inspections,
@@ -1731,6 +1734,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             continue;
         }
         let looping = matches!(function.tail, FunctionTail::Loop);
+        let plan = cons_loop::plan(id, function, representation);
+        let representation = Representation {
+            cons: plan.as_ref(),
+            ..representation
+        };
         // A dispatcher has the body of its functions, and what moves in them.
         let _moves = (!matches!(function.tail, FunctionTail::Dispatch(_))).then(|| {
             moves::FunctionScope::enter(representation.shapes, &function.body, &function.params)
@@ -1739,14 +1747,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             .params
             .iter()
             .map(|(version, ty)| {
-                let mutable = if looping || moves::is_changed(*version) {
+                let mutable = if plan.is_some() || looping || moves::is_changed(*version) {
                     "mut "
                 } else {
                     ""
                 };
                 let ty = representation.rust_type(*ty);
                 // The caller for warnings passes its parameters on by name.
-                let named = looping || representation.warning_callers.is_some();
+                let named = plan.is_some() || looping || representation.warning_callers.is_some();
                 if !named && moves::is_unread_parameter(*version) {
                     return format!("_: {ty}");
                 }
@@ -1836,7 +1844,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 }
             }
             FunctionTail::Ordinary | FunctionTail::Loop => {
-                if looping {
+                if looping && plan.is_none() {
                     rust.push_str("    'exn_self: loop { ");
                 }
                 // A self tail call reuses its frame but starts a new source invocation.
@@ -1854,7 +1862,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     (false, true) => ("    ", "\n}\n\n"),
                     (false, false) => ("    Ok(", ")\n}\n\n"),
                 };
-                rust.push_str(start);
+                if let Some(plan) = &plan {
+                    plan.start(&mut rust, &result, representation);
+                } else {
+                    rust.push_str(start);
+                }
                 let value = rust.len();
                 expression(
                     &function.body,
@@ -1865,7 +1877,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     representation,
                 );
                 case::without_braces(&function.body, &mut rust, value);
-                rust.push_str(end);
+                if let Some(plan) = &plan {
+                    plan.finish(&mut rust, representation);
+                } else {
+                    rust.push_str(end);
+                }
             }
         }
         mappings.push(Mapping {
@@ -4286,6 +4302,31 @@ fn list_values<'a>(
     rust.push(']');
 }
 
+fn block_prefix<'a>(
+    prefix: &'a [TypedExpr],
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    for item in prefix {
+        if matches!(item.kind, ExprKind::Atom(_)) {
+            continue;
+        }
+        let statement = rust.len();
+        rust.push_str("let _ = ");
+        let start = rust.len();
+        expression(item, indices, rust, line, mappings, representation);
+        if case::ungroup(rust, start) {
+            // Reading a place has no effect.
+            rust.truncate(statement);
+        } else {
+            rust.push_str("; ");
+        }
+    }
+}
+
 fn expression<'a>(
     expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
@@ -4299,6 +4340,14 @@ fn expression<'a>(
         node: &expr.id,
         source: &expr.span,
     });
+    // Plain assignments bypass the full case emitter. Transfer where
+    // the bound body is emitted so both paths retain the same bindings.
+    if let Some(plan) = representation.cons
+        && let Some(site) = plan.site(expr)
+    {
+        plan.transfer((site, expr), indices, rust, line, mappings, representation);
+        return;
+    }
     if let Some(vacated) = moves::take_vacated(expr) {
         rust.push_str("{ let _taken = ");
         expression(expr, indices, rust, line, mappings, representation);
@@ -8916,18 +8965,14 @@ fn expression<'a>(
             rust.push_str("let _tail = ");
             expression(tail, indices, rust, line, mappings, representation);
             rust.push_str("; ");
-            let shapes = representation.shapes;
-            if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(tail.ty) {
-                rust.push_str("match _tail { ");
-                for (index, (&member, &layout)) in members.iter().zip(layouts).enumerate() {
-                    let value = prepend_cons(items, member, layout, shapes);
-                    let result = shapes.convert(&value, layout, expr.ty);
-                    write!(rust, "Shape{id}::V{index}(_tail) => {{ {result} }}, ").unwrap();
-                }
-                rust.push('}');
-            } else {
-                rust.push_str(&prepend_cons(items, tail.ty, expr.ty, shapes));
-            }
+            cons_result(
+                rust,
+                items,
+                tail.ty,
+                layouts,
+                expr.ty,
+                representation.shapes,
+            );
             rust.push_str(" }");
         }
         ExprKind::List { items, tail } => {
@@ -9871,21 +9916,7 @@ fn expression<'a>(
             }
             rust.push_str("{ ");
             if let Some((last, prefix)) = items.split_last() {
-                for item in prefix {
-                    if matches!(item.kind, ExprKind::Atom(_)) {
-                        continue;
-                    }
-                    let statement = rust.len();
-                    rust.push_str("let _ = ");
-                    let start = rust.len();
-                    expression(item, indices, rust, line, mappings, representation);
-                    if case::ungroup(rust, start) {
-                        // Reading a place has no effect.
-                        rust.truncate(statement);
-                    } else {
-                        rust.push_str("; ");
-                    }
-                }
+                block_prefix(prefix, indices, rust, line, mappings, representation);
                 let start = rust.len();
                 expression(last, indices, rust, line, mappings, representation);
                 case::ungroup(rust, start);
@@ -10879,6 +10910,27 @@ fn tuple_size(value: &str, ty: Type, error: &str, representation: Representation
             result
         }
         _ => format!("return Err({error})"),
+    }
+}
+
+fn cons_result(
+    rust: &mut String,
+    items: &[TypedExpr],
+    tail: Type,
+    layouts: &[Type],
+    result_ty: Type,
+    shapes: &Shapes,
+) {
+    if let (Repr::Shape(id), Some(Shape::Union(members))) = shapes.layout(tail) {
+        rust.push_str("match _tail { ");
+        for (index, (&member, &layout)) in members.iter().zip(layouts).enumerate() {
+            let value = prepend_cons(items, member, layout, shapes);
+            let result = shapes.convert(&value, layout, result_ty);
+            write!(rust, "Shape{id}::V{index}(_tail) => {{ {result} }}, ").unwrap();
+        }
+        rust.push('}');
+    } else {
+        rust.push_str(&prepend_cons(items, tail, result_ty, shapes));
     }
 }
 

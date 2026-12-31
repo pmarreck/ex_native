@@ -75,6 +75,13 @@ esac
 printf 'café!\n' > run.expected
 diff -u run.expected run.out
 printf 'ARM64 SDK nested application exec matched expected output\n'
+(
+    cp /fixtures/cons.ex /fixtures/cons.expected .
+    development() { "$@"; }
+    clean() { env -i "$@"; }
+    # shellcheck source=tests/m4/cons-sdk.sh
+    . /fixtures/cons-sdk.sh
+)
 "$exn" build /fixtures/jit.ex --actor --entry SdkJit.main/0 --release \
     --warnings-as-errors --workers 4 --out jit --print-reachability > jit-graph
 subject=$(printf '%032768d' 0 | tr 0 a)

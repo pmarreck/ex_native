@@ -238,7 +238,11 @@ fn emit_case<'a>(
                 mappings,
                 representation,
             );
-        } else if clause.body.diverges() {
+        } else if clause.body.diverges()
+            || representation
+                .cons
+                .is_some_and(|plan| plan.leaves_case(&clause.body))
+        {
             expression(&clause.body, indices, rust, line, mappings, representation);
             rust.push_str("; ");
         } else {

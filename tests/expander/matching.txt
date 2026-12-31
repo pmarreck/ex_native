@@ -390,6 +390,7 @@ m3/tuple-guards.ex Elixir.NativeTupleArity
 m3/tuple-unions.ex Elixir.NativeTupleUnions
 m3/with.ex Elixir.NativeWith
 m3/with.ex Elixir.NativeWithRecord
+m4/cons.ex Elixir.ConsLoop
 m4/cycles.ex Elixir.NativeTailCycles
 m4/cycles.ex Elixir.NativeTailParity
 m4/cycles.ex Elixir.NativeTailParityPeer
