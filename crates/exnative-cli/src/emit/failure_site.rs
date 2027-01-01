@@ -86,6 +86,7 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         ),
         ExprKind::BitBuild(parts) if !parts.iter().any(BitPart::may_fail) => FailureSite::Missing,
         ExprKind::BitBuild { .. }
+        | ExprKind::BooleanNot { .. }
         | ExprKind::HasFunctionArity { .. }
         | ExprKind::RegexJit(_, None)
         | ExprKind::StrictFloat { .. } => FailureSite::Place,
@@ -249,7 +250,6 @@ pub(super) fn failure_site(expression: &TypedExpr) -> FailureSite {
         | ExprKind::FloatBinary { .. }
         | ExprKind::ShortBoolean { .. }
         | ExprKind::StrictBoolean { .. }
-        | ExprKind::BooleanNot { .. }
         | ExprKind::Discard { .. }
         | ExprKind::KeyExceptionMessage { .. }
         | ExprKind::ForCollect { .. }

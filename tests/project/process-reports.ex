@@ -32,6 +32,7 @@ defmodule ProcessReports do
   def root_division, do: root(:division)
   def root_conversion, do: root(:conversion)
   def root_head, do: root(:head)
+  def root_negated, do: root(:negated)
 
   def spawned_raise, do: ended(spawn(fn -> outer(:raise) end))
   def spawned_key, do: ended(spawn(fn -> outer(:key) end))
@@ -49,6 +50,8 @@ defmodule ProcessReports do
   def spawned_last, do: ended(spawn(fn -> {:ok, last_conversion("x")} end))
   def root_last, do: {:ok, last_conversion("x")}
   def spawned_head, do: ended(spawn(fn -> outer(:head) end))
+  def spawned_negated, do: ended(spawn(fn -> outer(:negated) end))
+  def spawned_opposite, do: ended(spawn(fn -> {:ok, opposite(flag(zero([])))} end))
   def spawned_clause, do: ended(spawn(fn -> {:ok, zero(Map.keys(Map.new([{:id, 1}])))} end))
 
   def spawned_match,
@@ -95,6 +98,11 @@ defmodule ProcessReports do
   def inner(:division), do: div(1, zero([]))
   def inner(:head), do: hd(empty(zero([])))
 
+  def inner(:negated) do
+    negated = not flag(zero([]))
+    {:negated, negated}
+  end
+
   def inner(:conversion) do
     number = String.to_integer(text(zero([])))
     number + 1
@@ -129,6 +137,9 @@ defmodule ProcessReports do
   def zero([]), do: 0
   def text(0), do: "x"
   def text(_), do: "1"
+  def opposite(value), do: not value
+  def flag(0), do: nil
+  def flag(_), do: true
   def empty(0), do: []
   def empty(number), do: [number]
 

@@ -7815,19 +7815,27 @@ fn expression<'a>(
             }
         }
         ExprKind::BooleanNot(value) => {
+            let error = "RuntimeError::BifArgument(\"\")";
+            let origin = representation.actor_frames.get(&actor_frames::site(expr));
+            let error = match origin {
+                Some(origin) if representation.reports_places => {
+                    Cow::Owned(partial_error(error, origin, &expr.span, representation))
+                }
+                _ => Cow::Borrowed(error),
+            };
             rust.push_str("{ let _operand = ");
             expression(value, indices, rust, line, mappings, representation);
             let atom = match representation.shapes.repr(value.ty) {
                 Repr::Atom => Some("_operand".into()),
                 Repr::Shape(id) => representation.shapes.alternatives(&value.ty).iter().position(|ty| ty.is_atom()).map(|member| {
-                    format!("match _operand {{ Shape{id}::V{member}(atom) => atom, _ => return Err(RuntimeError::BifArgument(\"\")) }}")
+                    format!("match _operand {{ Shape{id}::V{member}(atom) => atom, _ => return Err({error}) }}")
                 }),
                 _ => None,
             };
             if let Some(atom) = atom {
-                write!(rust, "; match {atom} {{ \"true\" => \"false\", \"false\" => \"true\", _ => return Err(RuntimeError::BifArgument(\"\")) }} }}").unwrap();
+                write!(rust, "; match {atom} {{ \"true\" => \"false\", \"false\" => \"true\", _ => return Err({error}) }} }}").unwrap();
             } else {
-                rust.push_str("; return Err(RuntimeError::BifArgument(\"\")); }");
+                write!(rust, "; return Err({error}); }}").unwrap();
             }
         }
         ExprKind::BadBoolean {
