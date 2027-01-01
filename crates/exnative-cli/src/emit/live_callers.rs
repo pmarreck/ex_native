@@ -40,14 +40,7 @@ impl<'a> Paths<'a> {
         for &id in &functions {
             let function = &program.functions[id];
             if !function.native_helper {
-                actor_frames::collect_calls(
-                    &function.body,
-                    &function.origin,
-                    true,
-                    &|_, _| false,
-                    true,
-                    &mut frames,
-                );
+                actor_frames::collect_callers(program, function, &mut frames);
             }
         }
         Some(Self { functions, frames })

@@ -1419,6 +1419,8 @@
         "unread-values-actor ${./tests/project/unread-values.ex} actor UnreadValues.main"
         "raising-parts ${./tests/project/raising-parts.ex} native RaisingParts.main"
         "raising-parts-actor ${./tests/project/raising-parts.ex} actor RaisingParts.main"
+        "raising-branches ${./tests/project/raising-branches.ex} native RaisingBranches.main"
+        "raising-branches-actor ${./tests/project/raising-branches.ex} actor RaisingBranches.main"
         "raised-again ${./tests/project/raised-again.ex} native RaisedAgain.main"
         "raised-again-actor ${./tests/project/raised-again.ex} actor RaisedAgain.actor"
         "report-values ${./tests/project/report-values.ex} native ReportValues.main"

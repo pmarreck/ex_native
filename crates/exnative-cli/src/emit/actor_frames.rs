@@ -1,7 +1,8 @@
 use super::failure_site::{FailureSite, failure_site};
 use crate::analysis::Capability;
 use crate::analysis::{
-    ExprKind, FunctionId, MatchFailure, Program, ReplacementOrigin, TypedExpr, actor_division_name,
+    ExprKind, FunctionId, LoweredFunction, MatchFailure, Program, ReplacementOrigin, TypedExpr,
+    actor_division_name,
 };
 use crate::wire::DirectFloatFrame;
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,14 +60,7 @@ pub(super) fn collect(
         };
         for function in program.functions.values() {
             let callers = !native_float_frames || function.origin_verified;
-            collect_calls(
-                &function.body,
-                &function.origin,
-                true,
-                &selected,
-                callers,
-                &mut frames,
-            );
+            Calls::new(program, function, &selected, callers).collect(&mut frames);
         }
     }
     // A native report blames arithmetic on an operand that was not a number
@@ -104,14 +98,7 @@ pub(super) fn replaced_callers(program: &Program) -> Frames<'_> {
         tail && (library() || builtin())
     };
     for function in program.functions.values() {
-        collect_calls(
-            &function.body,
-            &function.origin,
-            true,
-            &selected,
-            false,
-            &mut frames,
-        );
+        Calls::new(program, function, &selected, false).collect(&mut frames);
     }
     frames
 }
@@ -157,73 +144,161 @@ fn reported_failure(expression: &TypedExpr) -> bool {
     )
 }
 
-pub(super) fn collect_calls<'a>(
-    expression: &'a TypedExpr,
-    origin: &'a FunctionId,
-    tail: bool,
-    select: &dyn Fn(&TypedExpr, bool) -> bool,
-    callers: bool,
+/// Live and unwinding traces agree on which calls keep their caller.
+pub(super) fn collect_callers<'a>(
+    program: &'a Program,
+    function: &'a LoweredFunction,
     frames: &mut Frames<'a>,
 ) {
-    if select(expression, tail)
-        || (callers && !tail && matches!(expression.kind, ExprKind::Call(..)))
-    {
-        frames.insert(site(expression), origin);
+    Calls::new(program, function, &|_, _| false, true).collect(frames);
+}
+
+/// The calls and failures of a function that get its frame.
+struct Calls<'a, 's> {
+    program: &'a Program,
+    function: &'a LoweredFunction,
+    /// Whether an expression gets a frame, given whether it is in tail
+    /// position.
+    select: &'s dyn Fn(&TypedExpr, bool) -> bool,
+    /// Whether each call that is in no tail position gets one.
+    callers: bool,
+}
+
+impl<'a, 's> Calls<'a, 's> {
+    fn new(
+        program: &'a Program,
+        function: &'a LoweredFunction,
+        select: &'s dyn Fn(&TypedExpr, bool) -> bool,
+        callers: bool,
+    ) -> Self {
+        Self {
+            program,
+            function,
+            select,
+            callers,
+        }
     }
-    for child in expression.children() {
-        let child_is_tail = match &expression.kind {
-            // Invocation starts a fresh actor stack.
-            ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
-                ptr::eq(child, body.as_ref())
-            }
-            // A callback starts a new stack. Its synthesized invocation
-            // must not add the site that installed it. Expressions that
-            // compute its arguments still belong to the installing actor.
-            ExprKind::SupervisorStart(plan) => {
-                plan.initialize
-                    .as_ref()
-                    .is_some_and(|init| ptr::eq(child, &init.call))
-                    || plan.children.iter().any(|spec| ptr::eq(child, &spec.start))
-            }
-            ExprKind::ApplicationStart(plan) => plan
-                .applications
-                .iter()
-                .filter_map(|app| app.callback.as_ref())
-                .any(|callback| {
-                    ptr::eq(child, &callback.tree.start)
-                        || callback.shutdown.iter().any(|state| {
-                            state
-                                .prepare
-                                .iter()
-                                .chain(&state.stop)
-                                .any(|call| ptr::eq(child, call))
-                        })
-                }),
-            // Server callbacks execute on the child stack. The start
-            // arguments and options are still evaluated by the parent.
-            ExprKind::GenServerStart(plan) => {
-                ptr::eq(child, &plan.init)
-                    || plan
-                        .report_policy
-                        .as_ref()
-                        .is_some_and(|call| ptr::eq(child, call))
-                    || plan
-                        .terminate
-                        .as_ref()
-                        .is_some_and(|call| ptr::eq(child, call))
-                    || plan.callbacks.iter().any(|c| ptr::eq(child, &c.invocation))
-                    || plan.actions.as_ref().is_some_and(|actions| {
-                        actions
-                            .received
-                            .iter()
-                            .chain(&actions.continued)
-                            .any(|event| ptr::eq(child, &event.invocation))
-                    })
-            }
-            kind => tail && is_tail_child(kind, child),
+
+    fn collect(&self, frames: &mut Frames<'a>) {
+        self.visit(&self.function.body, true, true, frames);
+    }
+
+    /// `replaceable` tells whether a call here can take the place of the
+    /// function's frame: nothing around it, such as a `try`, needs the frame.
+    fn visit(
+        &self,
+        expression: &'a TypedExpr,
+        tail: bool,
+        replaceable: bool,
+        frames: &mut Frames<'a>,
+    ) {
+        if (self.select)(expression, tail)
+            || (self.callers && !tail && matches!(expression.kind, ExprKind::Call(..)))
+        {
+            frames.insert(site(expression), &self.function.origin);
+        }
+        for child in expression.children() {
+            let child_is_tail = child_starts_stack(&expression.kind, child).unwrap_or_else(|| {
+                tail && is_tail_child(&expression.kind, child)
+                    || replaceable && self.never_returns(&expression.kind, child)
+            });
+            let replaceable =
+                child_is_tail || replaceable && keeps_no_frame(&expression.kind, child);
+            self.visit(child, child_is_tail, replaceable, frames);
+        }
+    }
+
+    /// Whether `child` is a call that the BEAM compiler knows never to
+    /// return. It removes all code after the call, which is then in tail
+    /// position wherever it stands.
+    fn never_returns(&self, parent: &ExprKind, child: &TypedExpr) -> bool {
+        let ExprKind::Block(items) = parent else {
+            return false;
         };
-        collect_calls(child, origin, child_is_tail, select, callers, frames);
+        items
+            .last()
+            .is_some_and(|last| matches!(last.kind, ExprKind::Unreachable))
+            && is_tail_child(parent, child)
+            && matches!(&child.kind, ExprKind::Call(target, _)
+            if self.program.functions.get(target).is_some_and(|target| {
+                target.beam_proves_no_return
+                    && target.origin.module == self.function.origin.module
+            }))
     }
+}
+
+/// Whether nothing in `parent` needs the frame of the function while `child`
+/// runs, and `child` runs in the function itself.
+fn keeps_no_frame(parent: &ExprKind, child: &TypedExpr) -> bool {
+    match parent {
+        ExprKind::Block(_)
+        | ExprKind::Case { .. }
+        | ExprKind::Cond(_)
+        | ExprKind::Discard(_)
+        | ExprKind::ShortBoolean(..)
+        | ExprKind::Call(..)
+        | ExprKind::Tuple(_)
+        | ExprKind::List { .. } => true,
+        ExprKind::TryHandle { body, .. } | ExprKind::TryAfter { body, .. } => {
+            !ptr::eq(child, body.as_ref())
+        }
+        _ => false,
+    }
+}
+
+/// Whether `child` runs on a stack of its own, for the kinds that start one.
+fn child_starts_stack(parent: &ExprKind, child: &TypedExpr) -> Option<bool> {
+    Some(match parent {
+        // Invocation starts a fresh actor stack.
+        ExprKind::ActorSpawn { body, .. } | ExprKind::ActorHibernate { body, .. } => {
+            ptr::eq(child, body.as_ref())
+        }
+        // A callback starts a new stack. Its synthesized invocation
+        // must not add the site that installed it. Expressions that
+        // compute its arguments still belong to the installing actor.
+        ExprKind::SupervisorStart(plan) => {
+            plan.initialize
+                .as_ref()
+                .is_some_and(|init| ptr::eq(child, &init.call))
+                || plan.children.iter().any(|spec| ptr::eq(child, &spec.start))
+        }
+        ExprKind::ApplicationStart(plan) => plan
+            .applications
+            .iter()
+            .filter_map(|app| app.callback.as_ref())
+            .any(|callback| {
+                ptr::eq(child, &callback.tree.start)
+                    || callback.shutdown.iter().any(|state| {
+                        state
+                            .prepare
+                            .iter()
+                            .chain(&state.stop)
+                            .any(|call| ptr::eq(child, call))
+                    })
+            }),
+        // Server callbacks execute on the child stack. The start
+        // arguments and options are still evaluated by the parent.
+        ExprKind::GenServerStart(plan) => {
+            ptr::eq(child, &plan.init)
+                || plan
+                    .report_policy
+                    .as_ref()
+                    .is_some_and(|call| ptr::eq(child, call))
+                || plan
+                    .terminate
+                    .as_ref()
+                    .is_some_and(|call| ptr::eq(child, call))
+                || plan.callbacks.iter().any(|c| ptr::eq(child, &c.invocation))
+                || plan.actions.as_ref().is_some_and(|actions| {
+                    actions
+                        .received
+                        .iter()
+                        .chain(&actions.continued)
+                        .any(|event| ptr::eq(child, &event.invocation))
+                })
+        }
+        _ => return None,
+    })
 }
 
 fn placed_failure(expression: &TypedExpr) -> bool {
@@ -328,18 +403,12 @@ pub(super) fn clients(program: &Program) -> Frames<'_> {
     }
     for id in &clients {
         let function = &program.functions[*id];
-        collect_calls(
-            &function.body,
-            &function.origin,
-            true,
-            &|expr, tail| {
-                !tail
-                    && (synchronous(expr)
-                        || matches!(&expr.kind, ExprKind::Call(target, _) if clients.contains(target)))
-            },
-            false,
-            &mut frames,
-        );
+        let selected = |expr: &TypedExpr, tail: bool| {
+            !tail
+                && (synchronous(expr)
+                    || matches!(&expr.kind, ExprKind::Call(target, _) if clients.contains(target)))
+        };
+        Calls::new(program, function, &selected, false).collect(&mut frames);
     }
     frames
 }
