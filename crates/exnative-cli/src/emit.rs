@@ -9611,6 +9611,11 @@ fn expression<'a>(
             rust.push_str("{ let _attempt = ");
             emit_protected(body, indices, rust, line, mappings, representation);
             rust.push_str("; ");
+            if !*on_error && cleanup.diverges() {
+                // Its error replaces whatever the body did.
+                expression(cleanup, indices, rust, line, mappings, representation);
+                return rust.push_str(" }");
+            }
             if *on_error {
                 rust.push_str("if _attempt.is_err() { ");
             }

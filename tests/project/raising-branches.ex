@@ -3,6 +3,8 @@ defmodule RaisingBranches do
   # every branch, so the call takes the place of its caller in the stack.
   def main do
     caught("after", fn -> in_after(yes()) end)
+    caught("after without a branch", fn -> only_after() end)
+    caught("after an error", fn -> after_error() end)
     caught("if", fn -> in_if(yes()) end)
     caught("if in a clause", fn -> in_clause(yes()) end)
     caught("bound if", fn -> bound(yes()) end)
@@ -34,6 +36,28 @@ defmodule RaisingBranches do
       end
 
     {:after, result}
+  end
+
+  def only_after do
+    result =
+      try do
+        shown("body")
+      after
+        fail("only after")
+      end
+
+    {:only_after, result}
+  end
+
+  def after_error do
+    result =
+      try do
+        raise "the first error"
+      after
+        fail("the second error")
+      end
+
+    {:after_error, result}
   end
 
   def in_if(stop) do
