@@ -15250,6 +15250,28 @@ impl Analyzer<'_> {
             .collect()
     }
 
+    /// A literal list can establish which occurrence supplies an atom.
+    /// Keep the lookup itself, including evaluation of the default and
+    /// later entries. An earlier unknown key can shadow a known one.
+    fn literal_keyword_atom(&self, list: &TypedExpr, key: &TypedExpr) -> Option<Type> {
+        let wanted = self.shapes.singleton_atom(key.ty)?;
+        let ExprKind::List { items, tail: None } = &list.kind else {
+            return None;
+        };
+        for item in items {
+            let ExprKind::Tuple(pair) = &item.kind else {
+                return None;
+            };
+            let [name, value] = pair.as_slice() else {
+                return None;
+            };
+            if self.shapes.singleton_atom(name.ty)? == wanted {
+                return value.ty.is_atom().then_some(value.ty);
+            }
+        }
+        None
+    }
+
     fn keyword_get(
         &mut self,
         list: TypedExpr,
@@ -15315,6 +15337,11 @@ impl Analyzer<'_> {
             }
         }
         let output = self.shapes.union(values);
+        let output = if output.is_atom() {
+            self.literal_keyword_atom(&list, &key).unwrap_or(output)
+        } else {
+            output
+        };
         self.record_capability(Capability::KEYWORD_LOOKUP, "typed keyword lookup");
         Ok((
             output,

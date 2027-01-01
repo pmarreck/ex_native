@@ -1414,6 +1414,8 @@
         changed "$file" missing-arity.ex
       '';
       projectSourceArgs = [
+        "keyword-choice-native ${./tests/project/keyword-choice.ex} native KeywordChoice.main"
+        "keyword-choice-actor ${./tests/project/keyword-choice.ex} actor KeywordChoice.main"
         "empty-options-native ${./tests/project/empty-options.ex} native EmptyOptions.main"
         "empty-options-actor ${./tests/project/empty-options.ex} actor EmptyOptions.main"
         "binary-copy-native ${./tests/project/binary-copy.ex} native BinaryCopy.main"
