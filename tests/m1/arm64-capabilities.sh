@@ -48,7 +48,7 @@ for platform in linux-arm64 macos-arm64; do
               error("invalid capability path from " + $entry)
           else {tested: $expected, reachable: keys} end;
         [witness($plain; "SdkCapabilities.main/0";
-            ["argv", "bit-construction", "bit-segments", "bit-writer", "boolean-strict", "comparison",
+            ["argv", "binary-copy", "bit-construction", "bit-segments", "bit-writer", "boolean-strict", "comparison",
              "exception-message", "io-inspection", "mfa-text", "module-availability", "pattern-assignment",
              "regex-captures", "regex-escape", "regex-metadata", "regex-replace", "regex-replace-callback",
              "regex-run-options", "regex-scan", "regex-split", "regex-version",

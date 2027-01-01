@@ -4,12 +4,45 @@
 #[derive(Debug)]
 enum RuntimeError {
     SystemLimit,
+    BifArgument(&'static str),
+    BinaryCopyCount,
+    ArgumentRange(&'static str),
 }
 
 include!("runtime/binary.rs");
 include!("runtime/binary_pieces.rs");
 include!("runtime/bits.rs");
 include!("runtime/bits_write.rs");
+include!("runtime/binary_copy.rs");
+
+#[test]
+fn a_single_copy_releases_the_source_buffer() {
+    for explicit in [false, true] {
+        let bytes = crate::ExnShared::new(vec![0xff; 1 << 20]);
+        let weak = crate::ExnShared::downgrade(&bytes);
+        let slice = Binary::Buffer(bytes).byte_slice(123, 80);
+        assert!(weak.upgrade().is_some());
+        let copy = if explicit {
+            binary_copy(slice, binary_copy_count(1).unwrap()).unwrap()
+        } else {
+            let copy = binary_copy_once(Some(slice.as_bytes())).unwrap();
+            drop(slice);
+            copy
+        };
+        assert!(weak.upgrade().is_none());
+        assert_eq!(copy.as_bytes(), &[0xff; 80]);
+    }
+    assert!(matches!(
+        binary_copy_count(-1),
+        Err(RuntimeError::ArgumentRange("2nd"))
+    ));
+    assert!(matches!(
+        binary_copy_once(None),
+        Err(RuntimeError::BifArgument(
+            "  * 1st argument: not a binary\n"
+        ))
+    ));
+}
 
 struct Random(u64);
 

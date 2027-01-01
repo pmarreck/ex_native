@@ -19,7 +19,6 @@ bigint
 binary-assembly
 binary-atom-parsing
 binary-capitalize
-binary-copy
 binary-cut
 binary-ends-with
 binary-first-match

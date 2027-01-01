@@ -762,6 +762,7 @@ pub enum Adapter {
     StreamTransform(stream::Stage),
     StreamFromSource(&'static str),
     StreamComposition(&'static str),
+    BinaryCopyOnce,
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -2014,6 +2015,7 @@ impl Adapter {
             ("exnative_bif", "stream_delegated", 1) => {
                 Some(Self::StreamTransform(stream::Stage::Delegated))
             }
+            ("binary", "copy", 1) => Some(Self::BinaryCopyOnce),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("binary", function, arity) => {
                 binary_functions::resolve(function, arity).map(Self::BinaryFunction)
@@ -2716,6 +2718,7 @@ impl Adapter {
             Self::StreamTake => "Stream.take/2",
             Self::StreamTransform(stage) => stage.label(),
             Self::StreamFromSource(label) | Self::StreamComposition(label) => label,
+            Self::BinaryCopyOnce => "binary.copy/1",
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -3022,7 +3025,7 @@ impl Adapter {
             Self::StreamTake | Self::StreamTransform(_) => Capability::STREAM_TRANSFORM,
             Self::StreamFromSource(_) => Capability::STREAM_SOURCE_HELPER,
             Self::StreamComposition(_) => Capability::STREAM_COMPOSITION,
-            Self::BinaryCopy => Capability::BINARY_COPY,
+            Self::BinaryCopyOnce | Self::BinaryCopy => Capability::BINARY_COPY,
             Self::TupleSize
             | Self::TupleElement
             | Self::ErlangElement
@@ -4023,7 +4026,9 @@ impl TypedExpr {
                 nested.as_ref().map(|diff| &diff.callback),
             ),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
-            ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
+            ExprKind::BinaryCopy(text, count) => {
+                (from_ref(text), count.as_deref().map_or(&[], from_ref), None)
+            }
             ExprKind::TupleSet { tuple, value, .. } => (from_ref(tuple), from_ref(value), None),
             ExprKind::DynamicTupleSet(operation) => {
                 let (first, second) = if operation.zero_based {
@@ -5834,7 +5839,7 @@ pub enum ExprKind {
         hit: Option<Type>,
         origin: Option<FunctionId>,
     },
-    BinaryCopy(Box<TypedExpr>, Box<TypedExpr>),
+    BinaryCopy(Box<TypedExpr>, Option<Box<TypedExpr>>),
     Variable(u32),
     CaseValue {
         subject: usize,
@@ -14041,6 +14046,10 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::BinaryCopyOnce => {
+                let binary = args.next().expect("resolved binary copy arity");
+                (Type::Binary, ExprKind::BinaryCopy(Box::new(binary), None))
+            }
             Adapter::BinaryCopy => {
                 let binary = args.next().expect("resolved binary copy arity");
                 let count = args.next().expect("resolved binary copy arity");
@@ -14050,7 +14059,7 @@ impl Analyzer<'_> {
                 self.require_integer(adapter, &count)?;
                 (
                     Type::Binary,
-                    ExprKind::BinaryCopy(Box::new(binary), Box::new(count)),
+                    ExprKind::BinaryCopy(Box::new(binary), Some(Box::new(count))),
                 )
             }
             Adapter::ListDuplicate => {

@@ -88,7 +88,7 @@ impl ExprKind {
                 };
                 (function, &call.value, call.encoding.as_deref())
             }
-            Self::BinaryCopy(binary, count) => ("copy", binary, Some(count.as_ref())),
+            Self::BinaryCopy(binary, count) => ("copy", binary, count.as_deref()),
             // The others report errors in a match specification, too.
             Self::Ets(call) => {
                 let function = match call.operation {

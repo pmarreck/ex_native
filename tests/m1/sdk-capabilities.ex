@@ -1,6 +1,8 @@
 defmodule SdkCapabilities do
   def main do
     [word] = System.argv()
+    bytes = <<0, word::binary, 255>>
+    IO.inspect({:binary.copy(bytes), :binary.copy(bytes, 0), :binary.copy(word, 2)})
     regex(word)
     flag = word == "missing"
     IO.inspect({:erlang.xor(flag, false), :erlang.and(flag, true), :erlang.or(flag, false)})

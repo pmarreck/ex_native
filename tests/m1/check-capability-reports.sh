@@ -38,7 +38,7 @@ cat "$linux/graph" "$linux/graph" > changed/graph
 expect_rejection 'graphs exactly once' changed "$mac"
 jq '.entry = "Other.main/0"' "$linux/graph" > changed/graph
 expect_rejection 'graphs exactly once' changed "$mac"
-for edit in 'del(.capabilities["mfa-text"])' 'del(.capabilities["typed-list"])'; do
+for edit in 'del(.capabilities["binary-copy"])' 'del(.capabilities["mfa-text"])' 'del(.capabilities["typed-list"])'; do
     jq "$edit" "$linux/graph" > changed/graph
     expect_rejection 'missing capability path' changed "$mac"
 done

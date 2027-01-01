@@ -9245,7 +9245,33 @@ fn expression<'a>(
             let read = list_endpoint("_list", list.ty, expr.ty, *end, *empty, &fallback, shapes);
             write!(rust, "{read} }}").unwrap();
         }
-        ExprKind::BinaryCopy(binary, count) => {
+        ExprKind::BinaryCopy(binary, None) => {
+            rust.push_str("{ let _binary = ");
+            expression(binary, indices, rust, line, mappings, representation);
+            let copy = references::variants(
+                "&_binary",
+                binary.ty,
+                "_value",
+                representation.shapes,
+                |value, ty| {
+                    match ty {
+                        Type::Binary => format!("binary_copy_once(Some(({value}).as_bytes()))"),
+                        Type::Bitstring => format!(
+                            "{{ let view = ({value}).bit_view(); if view.bits.is_multiple_of(8) {{
+                                binary_copy_once(Some(view.binary_slice(0, view.bits).as_bytes()))
+                            }} else {{
+                                Err(RuntimeError::BifArgument(\"  * 1st argument: is a bitstring (expected a binary)\\n\"))
+                            }} }}"
+                        ),
+                        _ => "binary_copy_once(None)".into(),
+                    }
+                },
+            );
+            let body = format!("({copy})?");
+            let body = located_body(expr, &["_binary"], body, representation);
+            write!(rust, "; {body} }}").unwrap();
+        }
+        ExprKind::BinaryCopy(binary, Some(count)) => {
             rust.push_str("{ let _binary = ");
             expression(binary, indices, rust, line, mappings, representation);
             rust.push_str("; let _count = ");
