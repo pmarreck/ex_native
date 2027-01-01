@@ -1457,6 +1457,8 @@
         "inspect-forms-actor ${./tests/project/inspect-forms.ex} actor InspectForms.run"
         "uncaught-key-native ${./tests/project/uncaught-key.ex} native UncaughtKey.run"
         "uncaught-key-actor ${./tests/project/uncaught-key.ex} actor UncaughtKey.run"
+        "main-exits-native ${./tests/project/main-exits.ex} native MainExits.run"
+        "main-exits-actor ${./tests/project/main-exits.ex} actor MainExits.run"
         "unmatched-calls-native ${./tests/project/unmatched-calls.ex} native UnmatchedCalls.run"
         "unmatched-calls-actor ${./tests/project/unmatched-calls.ex} actor UnmatchedCalls.run"
         "failing-calls-native ${./tests/project/failing-calls.ex} native FailingCalls.run"

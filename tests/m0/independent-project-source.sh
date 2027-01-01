@@ -14,12 +14,12 @@ if [[ $mode == rust ]]; then
 fi
 mkdir "$out"
 export HOME=$PWD
-# Each public function of uncaught-key.ex without arguments, except run/0,
-# stops on an error. Elixir's side takes them from the compiled module, and
+# Each public function of uncaught-key.ex and main-exits.ex without arguments,
+# except run/0, stops on an error or exit. Elixir's side takes them from the compiled module, and
 # the other side from the source. Each writes its list, so the comparison
 # fails if one side misses a case.
 compiled_cases() {
-  elixir -pa "$1" -e 'for {name, 0} <- UncaughtKey.__info__(:functions), do: IO.puts(name)'
+  elixir -pa "$1" -e "for {name, 0} <- $2.__info__(:functions), do: IO.puts(name)"
 }
 source_cases() {
   sed -nE 's/^ *def +([a-z_][A-Za-z0-9_]*[?!]?) *(\( *\))?( +do|,|$).*/\1/p' "$1"
@@ -68,7 +68,7 @@ while (( $# )); do
       if [[ $name == uncaught-key-* ]]; then
         # Leave out the frames of the evaluator, and the log entry of a
         # process, which has a time and a process ID.
-        compiled_cases "$name" | target_cases "$target" >"$out/$name.cases"
+        compiled_cases "$name" UncaughtKey | target_cases "$target" >"$out/$name.cases"
         mapfile -t functions <"$out/$name.cases"
         for function in "${functions[@]}"; do
           rc=0
@@ -82,6 +82,16 @@ while (( $# )); do
             # Elixir pads the lines of this report with spaces.
             sed -i 's/ *$//' "$out/$name-$function.err"
           fi
+        done
+      fi
+      if [[ $name == main-exits-* ]]; then
+        compiled_cases "$name" MainExits | grep -vx run | LC_ALL=C sort >"$out/$name.cases"
+        mapfile -t functions <"$out/$name.cases"
+        for function in "${functions[@]}"; do
+          rc=0
+          elixir -pa "$name" -e "MainExits.$function()" \
+            >"$out/$name-$function.out" 2>"$out/$name-$function.err" || rc=$?
+          echo "$rc" >"$out/$name-$function.status"
         done
       fi
       if [[ $name == report-values* ]]; then
@@ -436,6 +446,18 @@ BANNER
             head -n "$skipped" "$name-$function/stderr" | diff -u child-report -
           fi
           tail -n "+$((skipped + 1))" "$name-$function/stderr" >"$out/$name-$function.err"
+        done
+      fi
+      if [[ $name == main-exits-* ]]; then
+        source_cases "$file" | grep -vx run | LC_ALL=C sort >"$out/$name.cases"
+        mapfile -t functions <"$out/$name.cases"
+        for function in "${functions[@]}"; do
+          exn emit-rust "$file" "--$target" --entry "MainExits.$function/0" --out-dir "$name-$function"
+          cargo build --offline --frozen --manifest-path "$name-$function/Cargo.toml"
+          rc=0
+          env -i PATH=/unavailable EXN_WORKER_THREADS=1 "$name-$function/target/debug/exnative-application" \
+            >"$out/$name-$function.out" 2>"$out/$name-$function.err" || rc=$?
+          echo "$rc" >"$out/$name-$function.status"
         done
       fi
       if [[ $name == report-values* ]]; then

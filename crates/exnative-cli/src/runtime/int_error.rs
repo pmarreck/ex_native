@@ -583,7 +583,7 @@ impl RuntimeError {
     // `blame` marks the program's top-level report, where Elixir applies
     // Exception.blame/3; a crashed process's report does not.
     fn report(&self, include_source: bool, blame: bool) -> std::process::ExitCode {
-        if let Self::Exited(reason) = self
+        if let Self::Exited(reason) = self.source_error()
             && let Some(status) = reason.exit_status()
         {
             return match status {
