@@ -1414,6 +1414,8 @@
         changed "$file" missing-arity.ex
       '';
       projectSourceArgs = [
+        "empty-options-native ${./tests/project/empty-options.ex} native EmptyOptions.main"
+        "empty-options-actor ${./tests/project/empty-options.ex} actor EmptyOptions.main"
         "binary-copy-native ${./tests/project/binary-copy.ex} native BinaryCopy.main"
         "binary-copy-actor ${./tests/project/binary-copy.ex} actor BinaryCopy.main"
         "stream-without-enum ${./tests/stdlib/native/stream_without_enum.ex} native StreamWithoutEnum.main"

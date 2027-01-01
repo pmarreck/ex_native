@@ -25,6 +25,7 @@ mod bit_build;
 mod bit_fold;
 mod collectable;
 mod collection_extrema;
+mod collection_into;
 mod collection_zip;
 mod decode_packet;
 pub mod dictionary;
@@ -12294,22 +12295,7 @@ impl Analyzer<'_> {
                 let source = FunctionId::new("ExNative.Native.MapSet", method, args.len());
                 return self.lower_call(source, None, args.collect(), span);
             }
-            Adapter::CollectionInto(label) => {
-                let name = if label.starts_with("Enum.") {
-                    let source = args.as_slice()[0].ty;
-                    if self.shapes.function_arity(source) == Some(2)
-                        || matches!(self.shapes.get(source), Some(Shape::Struct { module, .. }) if module != "Elixir.Range")
-                    {
-                        "enum_into_protocol"
-                    } else {
-                        "enum_into"
-                    }
-                } else {
-                    "into"
-                };
-                let source = FunctionId::new("ExNative.Native.CollectionInto", name, args.len());
-                return self.lower_call(source, None, args.collect(), span);
-            }
+            Adapter::CollectionInto(label) => return self.lower_collection_into(label, args, span),
             Adapter::EnumFromSource(label)
             | Adapter::EnumFinite(label)
             | Adapter::EnumOrdering(label)
